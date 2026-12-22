@@ -34,6 +34,14 @@ optional `cli`, `migrations/`, `tests/`, and one `register(registry)` function. 
 adding the folder and one line in `src/page/app.py`. If another module must change, stop and
 redesign. `tests/sample/` is a small working example.
 
+## Documentation
+
+`docs/architecture.md` is how the owner understands the code. Update it in the same change as the
+code: what each file and public name does, how it is used, what it connects to, and the diagrams. Give
+each new module its own section. Write for someone who has not read the code.
+`tests/unit/test_documentation.py` fails when a file or public name is missing, but it cannot tell
+whether the text is still true, so reread the parts you touched.
+
 ## Engineering rules
 
 1. Services import nothing from Discord, MCP, Claude or any adapter, and do not use the database

@@ -19,6 +19,7 @@ Settings are environment variables, listed in [.env.example](.env.example).
 
 ## Documents
 
+- [Architecture](docs/architecture.md): what each part does, how it is used and how it connects
 - [Build guide](docs/BUILD_GUIDE.md): what is being built, and in which order
 - [Decisions](docs/decisions.md): choices made since the guide
 - [Runbook](docs/runbook.md): setup, backup, restore and problems
