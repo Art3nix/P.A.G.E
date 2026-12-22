@@ -221,3 +221,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# P.A.G.E: runtime data and private files never belong in Git
+*.sqlite3
+*.sqlite3-*
+/data/
+/backups/
+/private/
+brain/private/
