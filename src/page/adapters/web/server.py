@@ -1,0 +1,263 @@
+"""The web server. It listens on this machine only, and passes every request to the core."""
+
+import json
+import socket
+from collections.abc import Awaitable, Callable
+from contextlib import closing, suppress
+from importlib.resources import files
+
+import uvicorn
+from anyio import fail_after, to_thread
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from starlette.applications import Starlette
+from starlette.middleware import Middleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Route
+
+from page.adapters.web.access import (
+    COOKIE,
+    cookie_value,
+    is_from_the_page,
+    is_key,
+    is_signed_in,
+    sign_in_key,
+)
+from page.core.errors import PageError
+from page.core.instant import MAX_SENTENCE, InstantRoute
+from page.core.logging import log_failure, logged_action
+from page.core.modules import Modules, State
+from page.core.runner import ToolRunner
+
+HOST = "127.0.0.1"
+LARGEST_BODY = 64 * 1024
+TIME_LIMIT_SECONDS = 10
+_SIGNED_IN_SECONDS = 90 * 24 * 3600
+_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src data:;"
+        " connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store",
+}
+_STATIC = {
+    "/": ("index.html", "text/html"),
+    "/page.js": ("page.js", "text/javascript"),
+    "/page.css": ("page.css", "text/css"),
+}
+_STATUS = {
+    "approval_required": 409,
+    "not_found": 404,
+    "not_signed_in": 401,
+    "not_from_page": 403,
+    "too_large": 413,
+    "timed_out": 504,
+}
+
+type _Endpoint = Callable[[Request], Awaitable[Response]]
+
+
+class _Body(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class _Login(_Body):
+    key: str
+
+
+class _RunTool(_Body):
+    input: dict[str, object] = Field(default_factory=dict[str, object])
+    approved: bool = False
+
+
+class _Switch(_Body):
+    on: bool
+
+
+class _Say(_Body):
+    text: str = Field(max_length=MAX_SENTENCE)
+    request_key: str = Field(max_length=100)
+
+
+def create_app(modules: Modules, key: str) -> Starlette:
+    """Build the web application. `key` is what the owner signs in with."""
+    runner = ToolRunner(modules)
+    instant = InstantRoute(modules, runner)
+
+    async def static(request: Request) -> Response:
+        name, kind = _STATIC[request.url.path]
+        return Response((files(__package__) / "static" / name).read_bytes(), media_type=kind)
+
+    async def login(request: Request) -> Response:
+        body = await _read(request, _Login)
+        if not is_key(body.key, key):
+            raise PageError("not_signed_in", "That is not the sign-in key.")
+        response = JSONResponse({})
+        response.set_cookie(
+            COOKIE,
+            cookie_value(key),
+            max_age=_SIGNED_IN_SECONDS,
+            httponly=True,
+            samesite="strict",
+            secure=request.url.scheme == "https",
+        )
+        return response
+
+    async def logout(_: Request) -> Response:
+        response = JSONResponse({})
+        response.delete_cookie(COOKIE)
+        return response
+
+    def describe_state() -> object:
+        modules.refresh()
+        return {
+            "timezone": modules.settings.timezone,
+            "examples": instant.examples(),
+            "modules": [
+                {
+                    "name": module.name,
+                    "state": module.state.value,
+                    "error": module.error.message if module.error else None,
+                    "panel": module.state is State.ON
+                    and module.registry is not None
+                    and module.registry.panel is not None,
+                }
+                for module in modules.all
+            ],
+        }
+
+    async def state(_: Request) -> Response:
+        return await _answer(describe_state)
+
+    async def run_tool(request: Request) -> Response:
+        body = await _read(request, _RunTool)
+        name = request.path_params["name"]
+
+        def work() -> object:
+            modules.refresh()
+            return runner.run(name, body.input, approved=body.approved).model_dump(mode="json")
+
+        return await _answer(work)
+
+    async def switch(request: Request) -> Response:
+        body = await _read(request, _Switch)
+        name = request.path_params["name"]
+
+        def work() -> object:
+            with logged_action("module.switch"):
+                modules.switch(name, on=body.on)
+            return describe_state()
+
+        return await _answer(work)
+
+    async def say(request: Request) -> Response:
+        body = await _read(request, _Say)
+
+        def work() -> object:
+            modules.refresh()
+            reply = instant.answer(body.text, body.request_key)
+            return {"text": reply.text, "tool": reply.tool}
+
+        return await _answer(work)
+
+    async def panel(request: Request) -> Response:
+        name = request.path_params["name"]
+        for registry in modules.active:
+            if registry.module == name and registry.panel is not None:
+                return Response(registry.panel.read_bytes(), media_type="text/javascript")
+        raise PageError("not_found", f"{name} has no panel.")
+
+    def route(path: str, endpoint: _Endpoint, method: str, *, public: bool = False) -> Route:
+        async def guarded(request: Request) -> Response:
+            try:
+                _check_access(request, None if public else key)
+                response = await endpoint(request)
+            except PageError as error:
+                status = _STATUS.get(error.code, 400)
+                response = JSONResponse(
+                    {"code": error.code, "message": error.message}, status_code=status
+                )
+            except Exception as error:
+                log_failure("web.request", type(error).__name__)
+                response = JSONResponse(
+                    {"code": "crashed", "message": "Something went wrong. See the log."},
+                    status_code=500,
+                )
+            response.headers.update(_HEADERS)
+            return response
+
+        return Route(path, guarded, methods=[method])
+
+    return Starlette(
+        routes=[
+            *(route(path, static, "GET", public=True) for path in _STATIC),
+            route("/api/login", login, "POST", public=True),
+            route("/api/logout", logout, "POST"),
+            route("/api/state", state, "GET"),
+            route("/api/say", say, "POST"),
+            route("/api/tools/{name}", run_tool, "POST"),
+            route("/api/modules/{name}", switch, "POST"),
+            route("/modules/{name}/panel.js", panel, "GET"),
+        ],
+        middleware=[
+            Middleware(
+                TrustedHostMiddleware,
+                allowed_hosts=modules.settings.allowed_hosts,
+                www_redirect=False,
+            )
+        ],
+    )
+
+
+def serve(modules: Modules) -> None:
+    """Run the web server until it is stopped."""
+    app = create_app(modules, sign_in_key(modules.settings.data_dir))
+    try:
+        listener = socket.create_server((HOST, modules.settings.web_port))
+    except OSError:
+        raise PageError(
+            "port_in_use",
+            f"Port {modules.settings.web_port} is taken. Is the page already running?",
+        ) from None
+    # Uvicorn's own logs would include addresses, so it logs through ours, which drops them.
+    config = uvicorn.Config(app, log_config=None, access_log=False, server_header=False)
+    # Ctrl+C is the normal way to stop, not an error.
+    with closing(listener), suppress(KeyboardInterrupt):
+        uvicorn.Server(config).run(sockets=[listener])
+
+
+def _check_access(request: Request, key: str | None) -> None:
+    """Refuse strangers and other websites. `key` is None where signing in is not needed."""
+    if key is not None and not is_signed_in(request, key):
+        raise PageError("not_signed_in", "Sign in first.")
+    if request.method == "POST" and not is_from_the_page(request):
+        raise PageError("not_from_page", "This request did not come from the page.")
+
+
+async def _read[Model: BaseModel](request: Request, model: type[Model]) -> Model:
+    body = b""
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > LARGEST_BODY:
+            raise PageError("too_large", "That is too much text.")
+    try:
+        return model.model_validate(json.loads(body))
+    except (ValidationError, ValueError, RecursionError):
+        raise PageError("request_invalid", "The page sent something unexpected.") from None
+
+
+async def _answer(work: Callable[[], object]) -> Response:
+    """Do blocking work in a thread, and stop waiting if it hangs.
+
+    Python cannot stop a thread, so work that hangs may still finish later.
+    """
+    try:
+        with fail_after(TIME_LIMIT_SECONDS):
+            return JSONResponse(await to_thread.run_sync(work, abandon_on_cancel=True))
+    except TimeoutError:
+        raise PageError(
+            "timed_out", "That took too long. It may still finish, so check before you retry."
+        ) from None

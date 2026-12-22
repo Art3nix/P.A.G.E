@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>P.A.G.E</title>
+  <link rel="stylesheet" href="/page.css">
+  <link rel="icon" href="data:,">
+  <script type="module" src="/page.js"></script>
+</head>
+<body>
+  <header>
+    <h1>P.A.G.E</h1>
+    <button type="button" id="logout" hidden>Sign out</button>
+  </header>
+  <main>
+    <p id="notice" role="status" aria-live="polite" hidden></p>
+
+    <form id="login" class="card" hidden>
+      <h2>Sign in</h2>
+      <p class="muted">Run <code>page key</code> where P.A.G.E is installed to see the key.</p>
+      <div class="row">
+        <label class="grow">Key
+          <input name="key" type="password" autocomplete="current-password" required>
+        </label>
+        <button class="primary">Sign in</button>
+      </div>
+    </form>
+
+    <div id="app" hidden>
+      <section class="card">
+        <h2>Command</h2>
+        <div id="talk" class="talk" aria-live="polite"></div>
+        <form id="say" class="row">
+          <input name="text" class="grow" maxlength="500" autocomplete="off" required
+            aria-label="Command">
+          <button class="primary">Send</button>
+        </form>
+        <div id="examples" class="row"></div>
+      </section>
+      <div id="panels"></div>
+      <section class="card">
+        <h2>Modules</h2>
+        <ul id="modules" class="list"></ul>
+      </section>
+    </div>
+  </main>
+
+  <dialog id="approval" aria-labelledby="approval-title">
+    <h2 id="approval-title">Approve this?</h2>
+    <p id="approval-text"></p>
+    <form method="dialog" class="row">
+      <button value="no" autofocus>Cancel</button>
+      <button value="yes" class="danger">Approve</button>
+    </form>
+  </dialog>
+</body>
+</html>

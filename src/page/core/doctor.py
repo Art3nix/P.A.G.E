@@ -2,14 +2,15 @@
 
 import sqlite3
 import stat
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
 from page.core.db import Database
 from page.core.errors import PageError
-from page.core.migrations import Migration, pending_migrations
+from page.core.migrations import pending_migrations
+from page.core.modules import Module, Modules, State, core_migrations
 
 
 @dataclass(frozen=True)
@@ -19,7 +20,9 @@ class Check:
     detail: str
 
 
-def examine(database: Database, migrations: Sequence[Migration]) -> list[Check]:
+def examine(modules: Modules) -> list[Check]:
+    """Check everything. A failed module is one failed check and hides nothing else."""
+    database = modules.database
     checks = [
         _run("sqlite", _check_sqlite),
         _run("data folder", lambda: _check_private(database.path.parent, "folder")),
@@ -27,7 +30,10 @@ def examine(database: Database, migrations: Sequence[Migration]) -> list[Check]:
     ]
     if checks[-1].ok:
         checks.append(_run("database content", lambda: _check_content(database)))
-        checks.append(_run("migrations", lambda: _check_migrations(database, migrations)))
+        checks.append(_run("migrations", lambda: _check_migrations(database)))
+    checks += [_check_module(module) for module in modules.all]
+    if database.path.is_file():
+        checks.append(_run("leftover data", lambda: _check_leftovers(modules)))
     return checks
 
 
@@ -67,9 +73,24 @@ def _check_content(database: Database) -> str:
     return "intact, WAL mode"
 
 
-def _check_migrations(database: Database, migrations: Sequence[Migration]) -> str:
+def _check_migrations(database: Database) -> str:
     with database.read() as connection:
-        pending = pending_migrations(connection, migrations)
+        pending = pending_migrations(connection, core_migrations())
     if pending:
         raise PageError("migrations_pending", f"{len(pending)} pending; run `page migrate`")
-    return "up to date"
+    return "the core is up to date"
+
+
+def _check_module(module: Module) -> Check:
+    detail = module.error.message if module.error else module.state.value
+    return Check(f"module {module.name}", module.state is not State.FAILED, detail)
+
+
+def _check_leftovers(modules: Modules) -> str:
+    names = modules.leftovers()
+    if not names:
+        return "none"
+    return (
+        f"{', '.join(names)} left data behind and is not installed. "
+        "Harmless; `page module purge` deletes it"
+    )

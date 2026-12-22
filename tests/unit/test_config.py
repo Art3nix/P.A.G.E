@@ -18,6 +18,9 @@ def test_defaults_are_neutral() -> None:
         ("PAGE_TIMEZONE", "../secret"),
         ("PAGE_LOG_LEVEL", "secret"),
         ("PAGE_UNKNOWN", "secret"),
+        ("PAGE_WEB_PORT", "80"),
+        ("PAGE_WEB_HOSTS", "*"),
+        ("PAGE_WEB_HOSTS", "secret.example:8765"),
     ],
 )
 def test_errors_name_the_variable_but_not_the_value(name: str, value: str) -> None:
@@ -25,3 +28,8 @@ def test_errors_name_the_variable_but_not_the_value(name: str, value: str) -> No
         load_settings({name: value})
     assert name in caught.value.message
     assert value not in caught.value.message
+
+
+def test_extra_hosts_are_added_to_this_machine() -> None:
+    settings = load_settings({"PAGE_WEB_HOSTS": "Page.example, other.example"})
+    assert settings.allowed_hosts == ["127.0.0.1", "localhost", "page.example", "other.example"]

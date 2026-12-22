@@ -20,6 +20,32 @@ Newest last. Where a decision differs from the build guide, the decision wins.
 8. **Backups are not encrypted yet.** Decide on encryption and an off-server copy before real data
    exists.
 
+## Phase 1
+
+These replace Phase 1 of the build guide, which was an inbox.
+
+9. **Phase 1 tests the core.** P.A.G.E decides how each request is answered: by fixed rules, by a
+   local model, or by a stronger model in the cloud. Two modules prove it, a focus timer and a
+   thinking partner. There is no inbox. The interface is a web page, and speech comes last.
+10. **P.A.G.E has its own router and its own loop for tool calls,** behind an interchangeable model
+    provider. It no longer depends on one vendor's agent as its brain.
+11. **A module fails alone.** Each is imported, registered and migrated separately. This replaces
+    decision 4: migrations are all-or-nothing per module, no longer for everything together.
+12. **One database file, locked per module.** A connection given to a module can use only tables that
+    start with the module's name, enforced by SQLite's authorizer. Separate files were rejected:
+    they would need a separate backup each, and those could not be made at the same moment.
+13. **Modules never import each other.** The guide allowed the other module's service. A lookup by
+    name comes with the first two modules that need each other.
+14. **Removing a module never deletes data.** `page module purge` does, after a backup.
+15. **The instant route uses written patterns, not a trained classifier.** A tool runs only when the
+    whole sentence matches. A tool that needs approval cannot have patterns. Keep it to about five
+    patterns per tool: looser wording is a model's job.
+16. **The web page is plain HTML and JavaScript served by Python,** without a build step. It listens
+    on `127.0.0.1` only and still asks for a key, because any program or website on the machine could
+    otherwise reach it.
+17. **New dependencies:** `hassil` for sentence patterns, and `starlette` with `uvicorn` for the web
+    page. `httpx2` is needed only by Starlette's test client.
+
 ## Findings for later phases (checked December 2026)
 
 - **MCP Python SDK:** version 2 is current. `FastMCP` is now `MCPServer`, and older examples fail.

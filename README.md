@@ -3,7 +3,8 @@
 Personal Assistant Generally Essential: a single-user assistant with its own core and data, and
 replaceable interfaces.
 
-**Status:** Phase 0, the foundation. It has no assistant features yet.
+**Status:** Phase 1 in progress. There is a focus timer with a web page and typed commands that need
+no model. Local and cloud models, a thinking partner and speech come next.
 
 ## Try it
 
@@ -13,6 +14,8 @@ Needs Linux and [uv](https://docs.astral.sh/uv/).
 uv sync
 uv run page migrate    # create the database
 uv run page doctor     # check that everything is healthy
+uv run page key        # show the sign-in key for the web page
+uv run page web        # open http://127.0.0.1:8765
 ```
 
 Settings are environment variables, listed in [.env.example](.env.example).

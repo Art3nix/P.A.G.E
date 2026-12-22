@@ -4,13 +4,23 @@ version = "0.1.0"
 description = "P.A.G.E: a single-user personal assistant with its own core and replaceable interfaces."
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = ["pydantic>=2.12"]
+dependencies = [
+    "hassil>=3.13",
+    "pydantic>=2.12",
+    "starlette>=1.0",
+    "uvicorn>=0.40",
+]
 
 [project.scripts]
 page = "page.adapters.cli:main"
 
 [dependency-groups]
-dev = ["pyright>=1.1.414", "pytest>=9.0", "ruff>=0.15"]
+dev = [
+    "httpx2>=2.18",
+    "pyright>=1.1.414",
+    "pytest>=9.0",
+    "ruff>=0.15",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -38,7 +48,7 @@ ignore = ["TRY003"]
 "src/page/modules/*/tests/**" = ["S101"]
 
 [tool.pyright]
-include = ["src", "tests"]
+include = ["conftest.py", "src", "tests"]
 extraPaths = ["tests"]
 pythonVersion = "3.12"
 typeCheckingMode = "strict"

@@ -1,16 +1,18 @@
 """Settings, read from environment variables and validated once at startup."""
 
+import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from page.core.errors import PageError
 
 PREFIX = "PAGE_"
 DATABASE_NAME = "page.sqlite3"
+_HOST_NAME = re.compile(r"[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?")
 
 
 def _default_data_dir() -> Path:
@@ -23,6 +25,9 @@ class Settings(BaseModel):
     data_dir: Path
     timezone: str = "UTC"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    web_port: int = Field(default=8765, ge=1024, le=65535)
+    web_hosts: str = ""
+    """Extra host names, separated by commas, under which the web page may be opened."""
 
     @field_validator("data_dir")
     @classmethod
@@ -39,6 +44,18 @@ class Settings(BaseModel):
         except (ZoneInfoNotFoundError, ValueError, OSError) as error:
             raise ValueError("must be an IANA time zone name") from error
         return value
+
+    @field_validator("web_hosts")
+    @classmethod
+    def _host_names(cls, value: str) -> str:
+        if value and not all(_HOST_NAME.fullmatch(host.strip()) for host in value.split(",")):
+            raise ValueError("must be host names separated by commas, without ports or wildcards")
+        return value
+
+    @property
+    def allowed_hosts(self) -> list[str]:
+        extra = [host.strip().lower() for host in self.web_hosts.split(",") if host.strip()]
+        return ["127.0.0.1", "localhost", *extra]
 
     @property
     def zone(self) -> ZoneInfo:

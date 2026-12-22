@@ -1,15 +1,18 @@
 """The commands as the owner runs them, with the sample module installed."""
 
+import io
+import re
 import sqlite3
 import stat
 from contextlib import closing
 from pathlib import Path
 
 import pytest
-import sample
-from fakes import FakeClock
+from fakes import FakeClock, sample_source, source
 
 from page.adapters.cli import run
+from page.core.modules import BUILT_IN_COMMANDS
+from page.core.registry import Registry
 
 
 class Page:
@@ -17,13 +20,14 @@ class Page:
         self.data_dir = data_dir
         self.database = data_dir / "page.sqlite3"
         self._clock = clock
+        self.sources = [sample_source()]
 
     def __call__(self, *arguments: str | Path) -> int:
         return run(
             [str(argument) for argument in arguments],
             {"PAGE_DATA_DIR": str(self.data_dir)},
             self._clock,
-            [sample.register],
+            self.sources,
         )
 
     def greetings(self) -> list[str]:
@@ -120,3 +124,65 @@ def test_errors_are_short_and_have_no_stack_trace(
 def test_bad_settings_are_reported(capsys: pytest.CaptureFixture[str]) -> None:
     assert run(["doctor"], {"PAGE_TIMEZONE": "nowhere"}) == 1
     assert "PAGE_TIMEZONE" in capsys.readouterr().err
+
+
+def _broken(_: Registry) -> None:
+    raise RuntimeError
+
+
+def test_a_broken_module_does_not_stop_the_commands(
+    page: Page, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    page.sources = [source("broken", _broken), sample_source()]
+    assert page("migrate") == 1
+    assert "broken: broken cannot start (RuntimeError)" in capsys.readouterr().err
+    assert page("greet", "Ada") == 0
+    assert page("backup", tmp_path / "backups") == 0
+    assert page("doctor") == 1
+    assert page("module", "off", "broken") == 0
+    assert page("doctor") == 0
+    assert page("migrate") == 0
+
+
+def test_purge_makes_a_backup_and_asks_first(
+    page: Page, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    page("migrate")
+    page("greet", "Ada")
+    purge = ("module", "purge", "sample", "--backup", tmp_path / "backups")
+    monkeypatch.setattr("sys.stdin", io.StringIO("sample\n"))
+    assert page(*purge) == 1  # Still switched on.
+    page("module", "off", "sample")
+    monkeypatch.setattr("sys.stdin", io.StringIO("yes\n"))
+    assert page(*purge) == 1
+    assert page.greetings() == ["Hello, Ada"]
+
+    monkeypatch.setattr("sys.stdin", io.StringIO("sample\n"))
+    assert page(*purge) == 0
+    with pytest.raises(sqlite3.OperationalError):
+        page.greetings()
+    [backup] = (tmp_path / "backups").iterdir()
+    restored = Page(tmp_path / "restored", FakeClock())
+    restored("restore", backup)
+    assert restored.greetings() == ["Hello, Ada"]
+
+
+def test_every_built_in_command_is_reserved(page: Page, capsys: pytest.CaptureFixture[str]) -> None:
+    page.sources = []
+    with pytest.raises(SystemExit):
+        page("--help")
+    listed = re.findall(r"^    ([a-z]+) ", capsys.readouterr().out, re.MULTILINE)
+    assert set(listed) == BUILT_IN_COMMANDS
+
+
+def test_the_sign_in_key_is_private_and_can_be_replaced(
+    page: Page, capsys: pytest.CaptureFixture[str]
+) -> None:
+    page("key")
+    first = capsys.readouterr()
+    page("key")
+    assert capsys.readouterr().out == first.out
+    page("key", "--new")
+    assert capsys.readouterr().out != first.out
+    assert stat.S_IMODE((page.data_dir / "web-key").stat().st_mode) == 0o600
+    assert first.out.strip() not in first.err
