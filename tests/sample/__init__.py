@@ -21,7 +21,7 @@ def _configure_greet(parser: ArgumentParser) -> None:
 def register(registry: Registry) -> None:
     context = registry.context
     service = GreetingService(SqliteGreetings(context.database), context.clock, _SilentNotifier())
-    registry.add_migrations("sample", files("sample") / "migrations")
+    registry.add_migrations(files("sample") / "migrations")
     registry.add_tool(
         Tool("greeting_add", "Save a greeting.", Access.ADD, AddGreeting, service.add)
     )

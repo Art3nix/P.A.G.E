@@ -45,10 +45,18 @@ def configure_logging(level: str, stream: TextIO | None = None) -> None:
     """Send all logs, including those of libraries, through the safe formatter to stderr."""
     handler = logging.StreamHandler(stream or sys.stderr)
     handler.setFormatter(SafeFormatter())
+    # A log that cannot be written must never stop the work, or print the record that failed.
+    logging.raiseExceptions = False
     root = logging.getLogger()
     root.handlers[:] = [handler]
     root.setLevel(logging.WARNING)
     logging.getLogger(LOGGER_NAME).setLevel(level)
+
+
+def log_failure(action: str, error_code: str) -> None:
+    """Log one failure that is not part of a running action."""
+    fields = {"action": action, "status": "failed", "error_code": error_code}
+    logging.getLogger(LOGGER_NAME).warning("", extra=fields)
 
 
 @contextmanager

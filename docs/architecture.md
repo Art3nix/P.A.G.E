@@ -6,84 +6,158 @@ here.
 
 ## The big picture
 
-Arrows show the main "uses" connections. Solid parts exist now; dashed parts come in later phases.
+Arrows show the main "uses" connections. Solid parts exist now; dashed parts come in later steps.
 
 ```mermaid
 flowchart TD
-  owner([Owner]) --> cli
+  owner([Owner]) --> webpage[web page] & cli
   subgraph adapters [adapters: the outside world]
-    cli[cli]
-    mcp[MCP server]:::later
-    discord[Discord notifier]:::later
+    cli[cli: the page command]
+    web[web: server and page]
+    models[model providers]:::later
+    discord[messages and calls]:::later
   end
-  scheduler[scheduler]:::later
+  webpage --> web
   app[app: lists the modules]
-  modules[modules: inbox and others]:::later
   subgraph core [core: shared building blocks]
-    registry[registry]
-    tools[migrations, backup, doctor]
-    basics[config, clock, logging, errors, ports]
-    db[db]
+    instant[instant: typed sentences]
+    router[router: picks a model]:::later
+    runner[runner: runs a tool]
+    loader[modules: loads each module on its own]
+    registry[registry: what one module offers]
+    db[db: one file, locked per module]
+  end
+  subgraph features [modules: one folder each]
+    focus[focus]
+    thinking[thinking partner]:::later
   end
   file[(page.sqlite3)]
   cli --> app
-  mcp --> app
-  scheduler --> app
-  scheduler --> discord
-  app --> modules
-  modules --> registry
-  cli --> tools
-  registry --> tools
-  registry --> basics
-  tools --> db
+  cli --> web
+  web --> instant & runner
+  web -.-> router
+  router -.-> models
+  router -.-> runner
+  instant --> runner
+  runner --> loader
+  app --> loader
+  loader --> focus
+  loader -.-> thinking
+  focus --> registry
   registry --> db
   db --> file
   classDef later stroke-dasharray: 5 5
 ```
 
-Three rules keep this easy to extend:
+Four rules keep this easy to extend:
 
 1. **Dependencies point inwards.** `core` knows nothing about modules or adapters, and modules know
-   nothing about adapters. Replacing Discord or the model therefore leaves the features untouched.
-2. **A module announces itself.** It calls the registry, and adapters read the registry. Adapters
-   never import a module.
-3. **Only `app` knows every module.** Adding one means adding a folder and one line there.
+   nothing about adapters. Replacing the web page or a model therefore leaves the features untouched.
+2. **A module announces itself.** It fills a registry, and adapters read that. Adapters never import
+   a module.
+3. **Modules never import each other.** So a broken or missing one cannot take another with it.
+4. **Only `app` lists the modules.** Adding one means adding a folder and one line there.
 
 `tests/unit/test_architecture.py` checks the import rules.
 
-## What happens when a command runs
+## What happens when you type a sentence
 
-This is `page greet Ada`, from the sample module in `tests/sample/`. A real module works the same way.
+This is "focus on tea for 25 minutes", typed on the web page. No model is involved.
 
 ```mermaid
 sequenceDiagram
   actor Owner
-  participant cli as adapters/cli
-  participant app
-  participant module as module: register
-  participant service
-  participant repository
+  participant web as adapters/web/server
+  participant instant as core/instant
+  participant runner as core/runner
+  participant service as focus/service
+  participant repository as focus/repository
   participant db as core/db
-  Owner->>cli: page greet Ada
-  cli->>cli: load_settings, configure_logging
-  cli->>app: build_registry
-  app->>module: register(registry)
-  module-->>app: tools, commands, jobs, migrations
-  cli->>service: run the command
-  service->>repository: save
-  repository->>db: write (one transaction)
-  service-->>cli: result
-  cli-->>Owner: Hello, Ada
+  Owner->>web: focus on tea for 25 minutes
+  web->>web: signed in? sent by our page?
+  web->>instant: answer(sentence)
+  instant->>instant: match the patterns of every module that is on
+  instant->>runner: run("focus_start", task: tea, minutes: 25)
+  runner->>runner: check the input, the approval, and log
+  runner->>service: start
+  service->>repository: add
+  repository->>db: write (one transaction, focus tables only)
+  service-->>instant: the session
+  instant-->>web: "Focusing on tea for 25 minutes."
+  web-->>Owner: the answer
 ```
 
-If something expected goes wrong, any layer raises `PageError`. The CLI prints its message and exits
-with 1. The log gets only the error code.
+A button on the page skips `instant` and goes straight to `runner`. A sentence that matches nothing
+gets "I don't understand that yet"; a later step gives those to a model.
+
+If something expected goes wrong, any layer raises `PageError`. The page or the command shows its
+message, and the log gets only the error code.
+
+## How modules stay independent
+
+Every module is loaded on its own when P.A.G.E starts, and ends up in one of three states:
+
+```mermaid
+flowchart LR
+  source[one line in app] --> off{switched off?}
+  off -- yes --> OFF[off: its code is not even imported]
+  off -- no --> load[import, register, compare its migrations]
+  load -- all fine --> ON[on]
+  load -- anything goes wrong --> FAILED[failed: shows the reason]
+```
+
+| If a module... | Then... |
+| --- | --- |
+| cannot be imported, or crashes while registering | It is `failed`. Everything else works, including backup and doctor |
+| crashes while running a tool | That one call fails with a short message |
+| hangs | The page stops waiting after 10 seconds. The other modules keep answering |
+| has a broken migration | Its own tables stay as they were. The other modules are still migrated |
+| uses a name that another module already has | The one later in the list is `failed` |
+| has a broken panel | Its card says so. The rest of the page works |
+
+This protects against mistakes, not against hostile code: all modules run in one process.
+
+## The database
+
+There is one file. Each module has its own tables in it, whose names start with the module's name,
+and its own numbered migrations.
+
+```mermaid
+flowchart LR
+  subgraph file [page.sqlite3]
+    history[schema_migrations: what was applied, per module]
+    switches[core_modules: what is switched off]
+    f[focus_sessions]
+    t[thinking_...]:::later
+  end
+  focus[focus] --> f
+  thinking[thinking partner]:::later -.-> t
+  core[core] --> history & switches
+  classDef later stroke-dasharray: 5 5
+```
+
+A module's connection is locked to its own tables. SQLite itself refuses to read or change any other,
+so one file is as safe as a file for each module, and one backup still holds everything at the same
+moment.
+
+| When you... | the database... |
+| --- | --- |
+| add a module | gets that module's tables after `page migrate`. Existing tables do not change |
+| switch a module off | stays the same. Switching it on again finds everything |
+| remove a module from the code | keeps its tables. `page doctor` mentions them as leftover data |
+| run `page module purge <name>` | loses that module's tables, after a backup and a confirmation |
 
 ## Commands
 
 | Command | What it does | Main function |
 | --- | --- | --- |
-| `page migrate` | Creates the database or brings it up to date | `migrate` |
+| `page web` | Runs the web page, for this machine only | `serve` |
+| `page key` | Shows the sign-in key of the web page. `--new` replaces it | `sign_in_key` |
+| `page say <sentence>` | Runs a typed sentence from a terminal | `InstantRoute.answer` |
+| `page module list` | Shows every module and its state | `Modules.all` |
+| `page module on <name>`, `off <name>` | Switches a module, keeping its data | `Modules.switch` |
+| `page module purge <name> --backup <folder>` | Deletes the data of a module that is off or removed | `Modules.purge` |
+| `page migrate` | Creates the database or brings it up to date | `Modules.migrate` |
 | `page doctor` | Checks health and changes nothing | `examine` |
 | `page backup <folder>` | Copies the live database into a new file | `back_up` |
 | `page restore <file>` | Restores a backup, never overwriting a database | `restore` |
@@ -92,45 +166,126 @@ The [runbook](runbook.md) shows when to use them.
 
 ## Files and functions
 
-### `app.py`: puts the parts together
+### `app.py`: lists the modules
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `MODULES` | The list of installed modules, one line each. Empty until Phase 1 | `build_registry`, `cli` |
-| `build_registry` | Creates the shared context, then lets every module register | `cli` |
+| `MODULES` | The installed modules, one line each | `cli` |
 
 ### `adapters/cli.py`: the `page` command
 
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `main` | Entry point of the installed `page` command | The shell |
-| `run` | Loads settings, builds the registry, runs one command and returns the exit code | `main`, tests |
+| `run` | Loads settings and modules, runs one command and returns the exit code | `main`, tests |
 
-### `core/registry.py`: what modules offer
+### `adapters/web/server.py`: the web server
+
+It listens on this machine only. Reaching it from another device needs a private network in front.
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `Registry` | Collects everything modules add, and refuses duplicate names | Modules, adapters |
-| `Context` | Settings, clock and database, which modules build their services from | Modules |
-| `Tool` | An action the model can call: input model, handler and access level | Modules, later the MCP server |
-| `Access` | `READ`, `ADD` or `NEEDS_APPROVAL`: whether the owner must approve a tool call | `Tool` |
+| `serve` | Opens the port and runs until stopped | `cli` |
+| `create_app` | Builds the web application from the modules and the sign-in key | `serve`, tests |
+| `HOST` | The only address it listens on, `127.0.0.1` | `serve`, `cli` |
+| `TIME_LIMIT_SECONDS` | How long the page waits for one answer | This file |
+| `LARGEST_BODY` | The largest request it accepts | This file |
+
+| Address | What it does | Passes to |
+| --- | --- | --- |
+| `GET /`, `/page.js`, `/page.css` | The page itself. The only part that needs no sign-in, apart from signing in | |
+| `POST /api/login`, `/api/logout` | Signs a browser in or out | `access.py` |
+| `GET /api/state` | The modules with their states, and example sentences | `Modules`, `InstantRoute` |
+| `POST /api/say` | Answers a typed sentence | `InstantRoute` |
+| `POST /api/tools/<name>` | Runs one tool. Answers 409 with the exact effect if it needs approval | `ToolRunner` |
+| `POST /api/modules/<name>` | Switches a module on or off | `Modules` |
+| `GET /modules/<name>/panel.js` | The panel of a module that is on | `Registry.panel` |
+
+The files in `adapters/web/static/` are the page: `index.html` is the structure, `page.css` the look,
+and `page.js` the behaviour. `page.js` loads the panel of each module and gives it four functions:
+`run` (run a tool, asking for approval if needed), `say` (show a notice), `fail` (show an error) and
+`time` (show a time in the configured zone).
+
+### `adapters/web/access.py`: who may use the page
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `sign_in_key` | Reads the key from the data folder, creating it on first use | `cli`, `serve` |
+| `replace_key` | Makes a new key, which signs every device out after a restart | `cli` |
+| `is_key` | Compares a typed key with the real one | `create_app` |
+| `cookie_value` | What a signed-in browser holds instead of the key | `create_app` |
+| `is_signed_in` | Whether a request has that cookie | `create_app` |
+| `is_from_the_page` | Whether a change came from our page and not from another website | `create_app` |
+| `COOKIE`, `KEY_NAME` | The names of the cookie and of the key file | `create_app`, this file |
+
+### `core/modules.py`: loads the modules
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `Modules` | Loads every module on its own and gives access to those that work. `all` lists them, `tool` and `command` find something by name, `migrate`, `switch` and `purge` change things, `leftovers` finds data of removed modules, and `refresh` notices changes by another process | Everything outside modules |
+| `ModuleSource` | A module's name and how to import it | `app`, tests |
+| `installed` | The source of a module in `src/page/modules/` | `app` |
+| `Module` | One module with its state, its registry and the reason if it failed | `cli`, `web`, `doctor` |
+| `State` | `ON`, `OFF` or `FAILED` | `Module` |
+| `MigrationResult` | What `Modules.migrate` did for one module | `cli` |
+| `core_migrations` | The migrations of the core's own tables, in `core/schema/` | `Modules`, `doctor` |
+| `BUILT_IN_COMMANDS` | Command names that modules cannot use | This file, tests |
+
+### `core/registry.py`: what one module offers
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `Registry` | Collects what one module adds: `add_migrations`, `add_tool`, `add_phrase`, `add_command`, `add_job` and `set_panel` | Modules, `Modules` |
+| `Context` | Settings, clock and a database locked to the module, to build its service from | Modules |
+| `Tool` | An action: input model, handler, access level, and what it would do if it needs approval | Modules, `runner` |
+| `Access` | `READ`, `ADD` or `NEEDS_APPROVAL`: whether the owner must approve a call | `Tool`, `runner` |
 | `Command` | A subcommand of `page` | Modules, `cli` |
-| `Job` | Work for the scheduler. Timing is added in Phase 5 | Modules, later the scheduler |
-| `Register` | The type of a module's `register` function | `app`, `cli` |
+| `Job` | Work for the scheduler, which comes later | Modules |
+| `Register` | The type of a module's `register` function | `core/modules.py` |
+
+### `core/runner.py`: runs a tool
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `ToolRunner` | `run` finds a tool, checks the input and the approval, logs, and turns a crash into a short error. Every caller goes through it | `web`, `instant`, `cli` |
+| `ApprovalRequiredError` | Says that the owner must approve a call, and exactly what it would do | `ToolRunner`, `web` |
+
+### `core/instant.py`: answers without a model
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `InstantRoute` | `answer` runs the tool whose pattern matches the whole sentence. If none does, or two tools do, it runs nothing. `examples` lists sentences that work now | `web`, `cli` |
+| `Reply` | The answer, and which tool ran | `web`, `cli` |
+| `MAX_SENTENCE` | The longest sentence it reads | `web` |
+
+### `core/phrases.py`: sentence patterns
+
+Patterns are matched by the `hassil` library, which Home Assistant uses for voice commands. They are
+rules, so there is nothing to train.
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `Phrase` | A few patterns for one tool, how to word the answer, and an example | Modules |
+| `Number`, `Text` | What a slot such as `{minutes}` or `{task}` accepts | Modules |
+| `compile_phrase` | Checks the patterns and the example at startup | `Registry` |
+| `CompiledPhrase` | A phrase that is ready to match | `Registry`, `instant` |
+| `match_phrase` | Returns the tool arguments in a sentence, or nothing | `instant` |
 
 ### `core/config.py`: settings
 
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `load_settings` | Reads and checks the `PAGE_*` environment variables | `cli` |
-| `Settings` | The checked values, plus the database path and time zone | `app`, modules |
+| `Settings` | The checked values, plus the database path, time zone and allowed host names | `cli`, `web`, modules |
 | `PREFIX`, `DATABASE_NAME` | `PAGE_` and `page.sqlite3` | This file |
 
 ### `core/db.py`: the database connection
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `Database` | `create()` makes a private file, `read()` gives a read-only connection, and `write()` runs one all-or-nothing transaction | Repositories, `migrations`, `backup`, `doctor` |
+| `Database` | `create()` makes a private file, `read()` gives a read-only connection, and `write()` runs one all-or-nothing transaction. `for_module()` gives the same file locked to one module's tables | Repositories, `core/modules.py`, `migrations`, `backup`, `doctor` |
+| `owns` | Whether a table belongs to a module, judged by its name | `migrations`, `core/modules.py` |
+| `restricted` | Locks an open connection to one module for a while | `migrations`, `core/modules.py` |
 | `BUSY_TIMEOUT_SECONDS` | How long a writer waits for another one | This file |
 
 ### `core/migrations.py`: changes to the database structure
@@ -139,8 +294,8 @@ The [runbook](runbook.md) shows when to use them.
 | --- | --- | --- |
 | `Migration` | One numbered SQL file of one module, with its checksum | The functions below |
 | `load_migrations` | Reads a module's SQL files and checks their numbering | `Registry` |
-| `pending_migrations` | Lists what is not applied yet, and refuses edited or newer history | `migrate`, `doctor` |
-| `migrate` | Applies everything pending in one transaction | `cli` |
+| `pending_migrations` | Lists what is not applied yet, and refuses edited or newer history | `migrate`, `core/modules.py`, `doctor` |
+| `migrate` | Applies what one module has pending, in one transaction and locked to its tables | `core/modules.py` |
 
 ### `core/backup.py`: copies of the database
 
@@ -153,7 +308,7 @@ The [runbook](runbook.md) shows when to use them.
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `examine` | Runs every check: SQLite, file privacy, database content and migrations | `cli` |
+| `examine` | Runs every check: SQLite, file privacy, database content, migrations, every module, and leftover data | `cli` |
 | `Check` | The result of one check | `cli` |
 
 ### `core/clock.py`: time
@@ -162,14 +317,15 @@ The [runbook](runbook.md) shows when to use them.
 | --- | --- | --- |
 | `SystemClock` | The real clock. Tests use a fake one | `cli` |
 | `to_storage`, `from_storage` | Convert between a time and the UTC text in the database | Repositories, `migrations` |
-| `to_local`, `from_local` | Convert between UTC and the owner's wall-clock time | Nothing yet; first needed to show times |
+| `to_local`, `from_local` | Convert between UTC and the owner's wall-clock time | Services |
 
 ### `core/logging.py`: logs without private text
 
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `configure_logging` | Sends every log line through the safe formatter | `cli` |
-| `logged_action` | Wraps an action and logs its duration, status and error code | `cli` |
+| `logged_action` | Wraps an action and logs its duration, status and error code | `cli`, `runner`, `web` |
+| `log_failure` | Logs one failure that is not part of a running action | `core/modules.py`, `instant`, `web` |
 | `SafeFormatter` | Drops everything except the allowed fields | `configure_logging` |
 | `LOGGER_NAME` | The name of P.A.G.E's logger | This file |
 
@@ -178,33 +334,90 @@ The [runbook](runbook.md) shows when to use them.
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `Clock` | The interface of anything that tells the time | Services, `migrations`, `backup` |
-| `Notifier` | The interface of anything that sends the owner a message | Services; the Discord version comes later |
+| `Notifier` | The interface of anything that sends the owner a message | Services; a real one comes later |
 | `PageError` | An expected failure: a code for the log and a message for people | Everything |
 
 ## Inside a module
 
-There are no real modules yet; the inbox comes first, in Phase 1. Each one looks like this:
-
 ```mermaid
 flowchart LR
-  register --> tools & cli & service
+  register --> tools & service & repository & panel[panel.js]
   tools --> service
-  cli --> service
   service --> models
   service -. interface .-> repository
-  repository --> db[core/db]
+  repository --> db[core/db, own tables only]
+  panel -. through the web server .-> tools
 ```
 
 | File | Job |
 | --- | --- |
+| `__init__` | `register(registry)`: one function that puts the parts below together |
 | `models` | The shapes of inputs and results |
-| `service` | All the logic. Knows only interfaces, so it can be tested without a database |
+| `service` | All the logic. Knows only interfaces, so it does not depend on a database |
 | `repository` | The only code that reads or writes the module's tables |
-| `tools` | Lets the model call the service |
-| `cli` | Lets the owner call the service from a terminal |
+| `tools` | The actions, and the sentences that run them |
+| `cli` | Optional: extra commands for a terminal |
+| `panel.js` | Optional: the module's card on the web page |
 | `migrations/` | The module's tables, as numbered SQL files |
 | `tests/` | The module's tests |
-| `register` | One function that adds all of this to the registry |
 
-Every module gets its own section on this page: what it is for, its tools and commands, its tables,
-and which other modules it uses.
+The name of a module has only lowercase letters and digits. Every module gets its own section below.
+
+## Module: focus
+
+A timer for one task at a time, and a list of what was worked on today.
+
+```mermaid
+stateDiagram-v2
+  [*] --> running: start
+  running --> paused: pause
+  paused --> running: resume
+  running --> finished: finish, or time is up
+  paused --> finished: finish
+```
+
+Nothing counts down in the background. A session stores when it was last resumed, and the rest is
+worked out when somebody looks. So a timer survives restarts and still ends at the right moment.
+
+| Tool | What it does | Example sentence | Access |
+| --- | --- | --- | --- |
+| `focus_start` | Starts a session of 1 to 180 minutes, 50 if not given | "focus on the report for 25 minutes" | add |
+| `focus_pause` | Pauses it | "pause the timer" | add |
+| `focus_resume` | Continues it | "resume the timer" | add |
+| `focus_finish` | Ends it now | "finish the timer" | add |
+| `focus_status` | Shows the open session | "how much time is left" | read |
+| `focus_today` | Lists the sessions that started today, with the total | "how much did I focus today" | read |
+| `focus_delete` | Deletes one session | None, on purpose | needs approval |
+
+- **Table:** `focus_sessions`. The database itself allows only one session that is not finished.
+- **Other modules it uses:** none.
+
+### `modules/focus/models.py`: shapes
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `StartFocus`, `ChosenSession`, `DeleteFocus`, `NoInput` | The inputs of the tools | `tools`, `service` |
+| `SessionView` | A session as it stands right now, with the time left | `service`, `panel.js` |
+| `FocusStatus`, `FocusToday`, `Deleted` | The other results | `service`, `panel.js` |
+| `Session` | A session as stored | `service`, `repository` |
+| `Status` | `RUNNING`, `PAUSED` or `FINISHED` | All of the above |
+| `DEFAULT_MINUTES`, `LONGEST_MINUTES` | 50 and 180 | `StartFocus` |
+
+### `modules/focus/service.py`: the logic
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `FocusService` | One method per tool: `start`, `pause`, `resume`, `finish`, `status`, `today` and `delete`, plus `describe_delete` for the approval question. Repeating a call is safe | `tools` |
+| `Sessions` | The interface of where sessions are kept | `FocusService` |
+
+### `modules/focus/repository.py`: the table
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `SqliteSessions` | Reads and writes `focus_sessions`. A change is saved only if the session is still as it was read | `register` |
+
+### `modules/focus/tools.py`: tools and sentences
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_tools` | Adds the tools and sentences above to the registry | `register` |

@@ -6,7 +6,18 @@ from pathlib import Path
 import page
 
 SOURCE = Path(page.__file__).parent
-OUTSIDE_WORLD = {"anthropic", "discord", "mcp", "httpx", "requests", "socket", "urllib"}
+OUTSIDE_WORLD = {
+    "anthropic",
+    "discord",
+    "httpx",
+    "httpx2",
+    "mcp",
+    "requests",
+    "socket",
+    "starlette",
+    "urllib",
+    "uvicorn",
+}
 
 
 def imports_of(source: str) -> set[str]:
@@ -36,9 +47,9 @@ def violations(path: Path, source: str) -> list[str]:
                 problems.append(f"{path}: {name} belongs in an adapter")
         if area == "core" and inner[:1] == ["modules"]:
             problems.append(f"{path}: core must not know modules")
-        crosses_modules = module and inner[:1] == ["modules"] and inner[1:2] != [module]
-        if crosses_modules and inner[2:3] not in (["service"], ["models"]):
-            problems.append(f"{path}: {name} bypasses the other module's service")
+        if module and inner[:1] == ["modules"] and inner[1:2] != [module]:
+            # Otherwise a broken or missing module would take this one down with it.
+            problems.append(f"{path}: {name} imports another module")
         if path.name == "service.py" and (parts[0] == "sqlite3" or name.startswith("page.core.db")):
             problems.append(f"{path}: services must not use the database directly")
     return problems
@@ -61,7 +72,7 @@ def test_the_guard_catches_each_kind_of_mistake() -> None:
     assert violations(service, "from mcp.server import MCPServer")
     assert violations(service, "from page.adapters import cli")
     assert violations(service, "from page.core.db import Database")
-    assert violations(service, "from page.modules.memory.repository import X")
+    assert violations(service, "from page.modules.memory.service import MemoryService")
+    assert violations(service, "import starlette")
     assert violations(Path("core/x.py"), "from page.modules import inbox")
-    assert not violations(service, "from page.modules.memory.service import MemoryService")
     assert not violations(service, "from page.modules.inbox.models import Note")

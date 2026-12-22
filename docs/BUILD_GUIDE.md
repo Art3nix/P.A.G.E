@@ -137,6 +137,8 @@ Adding a module means adding a folder and one registration line. If you must edi
 
 ### Phase 1: one thin slice (inbox)
 
+> Replaced. See Phase 1 in [decisions.md](decisions.md).
+
 1. Inbox service: capture, list, mark reviewed, delete.
 2. Capture stores the raw text at once and asks for no category.
 3. CLI commands and MCP tools over the same service.

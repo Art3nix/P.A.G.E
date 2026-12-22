@@ -2,6 +2,9 @@
 
 Each module numbers its own files: 0001_create.sql, 0002_add_column.sql, and so on. An applied file
 is recorded with its checksum, and P.A.G.E refuses to continue if that file changes later.
+
+Modules are migrated one at a time, each in its own transaction and locked to its own tables. A
+broken migration therefore stops only its own module.
 """
 
 import hashlib
@@ -12,7 +15,7 @@ from dataclasses import dataclass
 from importlib.resources.abc import Traversable
 
 from page.core.clock import to_storage
-from page.core.db import Database
+from page.core.db import Database, owns, restricted
 from page.core.errors import PageError
 from page.core.ports import Clock
 
@@ -70,7 +73,10 @@ def load_migrations(module: str, folder: Traversable) -> list[Migration]:
 def pending_migrations(
     connection: sqlite3.Connection, migrations: Iterable[Migration]
 ) -> list[Migration]:
-    """Return what is not applied yet, after checking that history matches the code."""
+    """Return what is not applied yet, after checking that history matches the code.
+
+    Pass the migrations of one module at a time, so that a problem is reported for that module only.
+    """
     history_exists = connection.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'"
     ).fetchone()
@@ -102,7 +108,7 @@ def pending_migrations(
 
 
 def migrate(database: Database, migrations: Sequence[Migration], clock: Clock) -> list[Migration]:
-    """Apply everything that is pending in one transaction, so a failure changes nothing."""
+    """Apply one module's pending migrations in one transaction, so a failure changes nothing."""
     database.create()
     with database.write() as connection:
         pending = pending_migrations(connection, migrations)
@@ -124,6 +130,7 @@ def migrate(database: Database, migrations: Sequence[Migration], clock: Clock) -
 
 
 def _apply(connection: sqlite3.Connection, migration: Migration) -> None:
+    outside = _structure_outside(connection, migration.module)
     # Not executescript(): it commits first, which would break the all-or-nothing transaction.
     for statement in _split_statements(migration):
         if _TRANSACTION_CONTROL.match(statement):
@@ -131,11 +138,27 @@ def _apply(connection: sqlite3.Connection, migration: Migration) -> None:
                 "migration_invalid", f"Migration {migration.label} must not control transactions."
             )
         try:
-            connection.execute(statement)
+            with restricted(connection, migration.module):
+                connection.execute(statement)
         except sqlite3.Error as error:
             raise PageError(
                 "migration_failed", f"Migration {migration.label} failed: {error}. Nothing changed."
             ) from None
+    # Renaming a table is the one change that could still leave the module's own names.
+    if _structure_outside(connection, migration.module) != outside:
+        raise PageError(
+            "migration_invalid",
+            f"Migration {migration.label} changes something outside {migration.module}.",
+        )
+
+
+def _structure_outside(connection: sqlite3.Connection, module: str) -> set[tuple[str, str]]:
+    rows = connection.execute("SELECT name, coalesce(sql, '') FROM sqlite_master")
+    return {
+        (name, sql)
+        for name, sql in rows
+        if not owns(module, name) and not name.startswith("sqlite_")
+    }
 
 
 def _split_statements(migration: Migration) -> list[str]:

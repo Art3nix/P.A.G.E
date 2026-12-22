@@ -1,6 +1,12 @@
 """Stand-ins for the real ports. No network, no real time."""
 
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+
+import sample
+
+from page.core.modules import ModuleSource
+from page.core.registry import Register, Registry
 
 
 class FakeClock:
@@ -20,3 +26,16 @@ class FakeNotifier:
 
     def send(self, text: str) -> None:
         self.sent.append(text)
+
+
+def sample_source() -> ModuleSource:
+    return ModuleSource("sample", lambda: sample.register)
+
+
+def source(name: str, register: Callable[[Registry], None]) -> ModuleSource:
+    """A module made of one function."""
+
+    def load() -> Register:
+        return register
+
+    return ModuleSource(name, load)
