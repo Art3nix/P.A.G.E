@@ -28,7 +28,10 @@
     </form>
 
     <div id="app" hidden>
-      <ul id="notices" class="list card" aria-live="polite" aria-label="Messages" hidden></ul>
+      <section id="messages" class="card" aria-live="polite" hidden>
+        <h2>Messages</h2>
+        <ul id="notices" class="list"></ul>
+      </section>
       <section class="card">
         <div class="row spread">
           <h2>Chat</h2>
@@ -56,7 +59,10 @@
           <button class="primary" id="send">Send</button>
           <button type="button" id="stop" hidden>Stop</button>
         </form>
-        <div id="examples" class="row"></div>
+        <details>
+          <summary>What works without a model</summary>
+          <div id="examples" class="row"></div>
+        </details>
       </section>
       <div id="panels"></div>
       <section class="card">
