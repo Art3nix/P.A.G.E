@@ -46,6 +46,20 @@ input {
   color: inherit;
   font: inherit;
 }
+#mode {
+  width: auto;
+  min-height: 2.75rem;
+  padding: 0 .5rem;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  background: var(--card);
+  color: inherit;
+  font: inherit;
+}
+.check { display: flex; gap: .5rem; align-items: center; min-height: 2.75rem; }
+.check input { width: 1.25rem; min-height: 1.25rem; margin: 0; }
+.small { font-size: .875rem; }
+.small:empty { display: none; }
 input[type=number] { width: 6rem; }
 button {
   min-height: 2.75rem;

@@ -13,6 +13,7 @@ from page.core.errors import PageError
 
 PREFIX = "PAGE_"
 DATABASE_NAME = "page.sqlite3"
+_GEMINI_MODEL = r"^gemini-[a-z0-9.-]{1,80}$"
 _HOST_NAME = re.compile(r"[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?")
 
 
@@ -33,6 +34,14 @@ class Settings(BaseModel):
     ollama_url: str = "http://127.0.0.1:11434"
     ollama_model: str = Field(default="", pattern=r"^[A-Za-z0-9._:/-]*$", max_length=200)
     """The model that Ollama runs. Without one, only typed commands work."""
+
+    cloud: bool = True
+    """Whether cloud models may be used at all. They also need a key."""
+    gemini_url: str = "https://generativelanguage.googleapis.com"
+    gemini_fast_model: str = Field(default="gemini-3.5-flash-lite", pattern=_GEMINI_MODEL)
+    """Answers when the local model cannot. Has the larger free quota."""
+    gemini_strong_model: str = Field(default="gemini-3.8-flash", pattern=_GEMINI_MODEL)
+    """Used where a conversation needs a stronger model, such as brainstorming."""
 
     @field_validator("data_dir")
     @classmethod
@@ -57,7 +66,7 @@ class Settings(BaseModel):
             raise ValueError("must be host names separated by commas, without ports or wildcards")
         return value
 
-    @field_validator("ollama_url")
+    @field_validator("ollama_url", "gemini_url")
     @classmethod
     def _plain_address(cls, value: str) -> str:
         parts = urlsplit(value)  # Raises ValueError for some bad addresses, as does `port`.
@@ -71,6 +80,14 @@ class Settings(BaseModel):
             or parts.fragment
         ):
             raise ValueError("must look like http://127.0.0.1:11434")
+        return value
+
+    @field_validator("gemini_url")
+    @classmethod
+    def _encrypted(cls, value: str) -> str:
+        parts = urlsplit(value)
+        if parts.scheme != "https" and parts.hostname not in {"127.0.0.1", "localhost"}:
+            raise ValueError("must start with https://, because the key is sent there")
         return value
 
     @property

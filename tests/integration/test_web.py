@@ -16,6 +16,7 @@ from page.app import MODULES
 from page.core.config import Settings
 from page.core.modules import Modules
 from page.core.registry import Access, Registry, Tool
+from page.core.router import Router
 
 KEY = "an-invented-key-for-tests"
 HOME = "http://127.0.0.1:8765"
@@ -43,7 +44,9 @@ def visitor(tmp_path: Path, clock: FakeClock) -> TestClient:
     sources = [*MODULES, source("broken", _broken), source("slow", _slow)]
     modules = Modules(settings, clock, sources)
     modules.migrate()
-    return TestClient(create_app(modules, KEY), base_url=HOME)
+    return TestClient(
+        create_app(modules, KEY, Router(modules.database, modules.clock)), base_url=HOME
+    )
 
 
 @pytest.fixture
@@ -137,8 +140,13 @@ def test_typed_sentences(owner: TestClient) -> None:
     for _ in range(2):
         lines = owner.post("/api/chat", json=request).json()["lines"]
         assert lines == [
-            {"who": "owner", "text": "focus on tea for 5 minutes", "route": None},
-            {"who": "page", "text": "Focusing on tea for 5 minutes.", "route": "instant"},
+            {"who": "owner", "text": "focus on tea for 5 minutes", "route": None, "reason": None},
+            {
+                "who": "page",
+                "text": "Focusing on tea for 5 minutes.",
+                "route": "instant",
+                "reason": None,
+            },
         ]
     owner.post("/api/chat", json={"text": "sing a song", "key": "b"})
     while (chat := owner.get("/api/chat").json())["busy"]:
@@ -152,10 +160,12 @@ def test_an_approval_in_the_chat(tmp_path: Path, clock: FakeClock) -> None:
     modules = Modules(Settings(data_dir=tmp_path), clock, MODULES)
     modules.migrate()
     with running(FakeOllama(demo)) as fake:
-        app = create_app(modules, KEY, OllamaProvider(fake.url, MODEL))
+        local = OllamaProvider(fake.url, MODEL)
+        router = Router(modules.database, modules.clock, local)
+        app = create_app(modules, KEY, router)
         owner = TestClient(app, base_url=HOME)
         owner.post("/api/login", json={"key": KEY})
-        assert owner.get("/api/state").json()["model"] == "local, stand-in"
+        assert owner.get("/api/state").json()["models"]["local"]
         owner.post("/api/tools/focus_start", json={"input": {"task": "tea"}})
         owner.post("/api/chat", json={"text": "delete the newest", "key": "a"})
         while (chat := owner.get("/api/chat").json())["busy"]:

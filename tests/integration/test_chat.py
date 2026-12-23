@@ -17,6 +17,7 @@ from page.core.config import Settings
 from page.core.errors import PageError
 from page.core.instant import InstantRoute
 from page.core.modules import Modules, installed
+from page.core.router import Router
 from page.core.runner import ToolRunner
 
 
@@ -42,7 +43,9 @@ class Talk:
 
     def new(self, start: chat_module.Start) -> Chat:
         instant = InstantRoute(self.modules, self.runner)
-        return Chat(self.modules, self.runner, instant, OllamaProvider(self.fake.url, MODEL), start)
+        local = OllamaProvider(self.fake.url, MODEL)
+        router = Router(self.modules.database, self.modules.clock, local)
+        return Chat(self.modules, self.runner, instant, router, start)
 
     def say(self, message: str, *replies: Reply) -> ChatView:
         self.fake.brain = Script(*replies)

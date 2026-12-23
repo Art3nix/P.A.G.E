@@ -64,6 +64,15 @@ These replace Phase 1 of the build guide, which was an inbox.
 25. **Modules contribute instead of calling each other.** Guidance for the chat, briefing sections and
     tools all meet in the core, so any module can be missing.
 
+26. **Private marks stick to messages.** Hiding private tools from a cloud model is not enough: a local
+    answer can repeat what a private tool said. So the whole exchange is marked and left out later.
+27. **The owner's own instructions stay local,** because the free cloud service may use what it gets.
+    A cloud model gets only the built-in instructions and those of the modules.
+28. **The limits of the free quota are learned, not written down.** Google does not publish them, and
+    they change. A refusal names the limit and how long it lasts.
+29. **Two cloud models:** a light one with more free requests by default, and a stronger one where a
+    module asks for it. Both names are settings.
+
 ## Calendar
 
 These replace the Google calendar of the build guide's Phase 3.
@@ -75,7 +84,8 @@ These replace the Google calendar of the build guide's Phase 3.
   calendars, so the adapter has no request that writes. The password is asked for in the terminal,
   is kept in a file of its own, and goes only to addresses of iCloud.
 - **P.A.G.E keeps a copy and answers from it.** Each answer says how old the copy is.
-- **Events are private.** Cloud models are not to see them.
+- **Events are private.** Cloud models never get them, so without a local model only typed
+  sentences can ask about the calendar.
 - **New dependencies:** `icalendar` and `recurring-ical-events`, because repetitions with exceptions
   and time zones are easy to get wrong. The CalDAV requests are few, so there is no library for them.
 

@@ -172,7 +172,7 @@ def test_every_built_in_command_is_reserved(page: Page, capsys: pytest.CaptureFi
     page.sources = []
     with pytest.raises(SystemExit):
         page("--help")
-    listed = re.findall(r"^    ([a-z]+) ", capsys.readouterr().out, re.MULTILINE)
+    listed = re.findall(r"^    ([a-z-]+)[ \n]", capsys.readouterr().out, re.MULTILINE)
     assert set(listed) == BUILT_IN_COMMANDS
 
 
