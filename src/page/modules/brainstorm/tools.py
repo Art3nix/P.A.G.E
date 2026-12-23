@@ -125,7 +125,7 @@ def _started(session: SessionView) -> str:
     return (
         f"Brainstorming session {session.id}: {session.topic}. "
         "What do you have so far, or what bothers you about it?\n"
-        "A cloud model may answer. Tick Private to keep this session on your own hardware."
+        "A cloud model may answer. Make the chat private to keep this on your own hardware."
     )
 
 
