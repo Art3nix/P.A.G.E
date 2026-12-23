@@ -96,6 +96,35 @@ These replace Phase 1 of the build guide, which was an inbox.
 39. **New optional dependencies:** `discord.py[voice]`, and `sherpa-onnx` with `numpy`. Everything else
     works without them.
 
+### Projects and agents
+
+- **Private conversations cannot write to projects.** Agents and later chats may use a cloud model, and
+  a mark on each file would have to be checked in every place that reads one.
+- **An agent can only write a document.** Its answer is saved as a draft, and its one tool reads files
+  of its own project. So instructions hidden in a file can at worst spoil a draft.
+- **Project files are text in the database,** not files on the disk. They are part of every backup, and
+  no file name can lead outside the project. `page projects export` copies them out.
+- **Four agents to begin with:** analyst, planner, writer and reviewer. A developer and a tester need a
+  sandbox to run code in, and research needs internet access. Both come later, if wanted.
+- **Handing work to an agent needs no approval,** because it costs nothing and changes nothing. This
+  must be reconsidered before a paid model is ever used.
+
+### Calendar
+
+These replace the Google calendar of the build guide's Phase 3.
+
+- **iCloud is read over CalDAV, with an app-specific password.** The other way, a public calendar
+  link, lets anyone who has the link read the calendar. Apple's newer sign-in without a password works
+  only in apps that support it with Apple.
+- **Reading only is enforced in the code.** Apple cannot limit an app-specific password to reading or to
+  calendars, so the adapter has no request that writes. The password is asked for in the terminal,
+  is kept in a file of its own, and goes only to addresses of iCloud.
+- **P.A.G.E keeps a copy and answers from it.** Each answer says how old the copy is.
+- **Events are private.** Cloud models never get them, so without a local model only typed
+  sentences can ask about the calendar.
+- **New dependencies:** `icalendar` and `recurring-ical-events`, because repetitions with exceptions
+  and time zones are easy to get wrong. The CalDAV requests are few, so there is no library for them.
+
 ## Findings for later phases (checked December 2026)
 
 - **MCP Python SDK:** version 2 is current. `FastMCP` is now `MCPServer`, and older examples fail.

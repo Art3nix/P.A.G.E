@@ -6,7 +6,8 @@ here.
 
 ## The big picture
 
-Arrows show the main "uses" connections. Solid parts exist now; dashed parts come in later steps.
+Arrows show the main "uses" connections. A dashed arrow goes through an interface: the module does not
+know which adapter answers.
 
 ```mermaid
 flowchart TD
@@ -15,6 +16,7 @@ flowchart TD
     cli[cli: the page command]
     web[web: server and page]
     models[models: Ollama and Gemini]
+    calendars[calendars: iCloud]
     discord[discord: messages and calls]
     speech[speech: hears and speaks]
   end
@@ -32,14 +34,19 @@ flowchart TD
     db[db: one file, locked per module]
   end
   subgraph features [modules: one folder each]
-    briefing[briefing] & reminders[reminders] & ideas[ideas]
+    calendar[calendar] & briefing[briefing] & reminders[reminders] & ideas[ideas]
     brainstorm[brainstorm] & advisor[advisor] & focus[focus]
+    projects[projects and their agents]
     calls[discord: join or leave a call]
   end
   file[(page.sqlite3)]
   ollama[(Ollama, a separate program)]
   gemini[(Gemini, on the internet)]
   models --> ollama & gemini
+  icloud[(iCloud, at Apple)]
+  app --> calendars
+  calendars --> icloud
+  calendar -. interface .-> calendars
   cli --> app
   cli --> web & discord
   web --> chat & runner
@@ -55,7 +62,6 @@ flowchart TD
   calls -. asks .-> discord
   registry --> db
   db --> file
-  classDef later stroke-dasharray: 5 5
 ```
 
 Four rules keep this easy to extend:
@@ -289,9 +295,13 @@ flowchart LR
     quota[core_usage, core_limits, core_choices: cloud quota and the owner's switch]
     notices[core_notices, core_cursors: messages and who got them]
     f[focus_sessions]
+    p[projects_items, projects_files, projects_tasks]
+    c[calendar_events, calendar_status]
     t[thinking_...]:::later
   end
   focus[focus] --> f
+  projects[projects] --> p
+  calendar[calendar] --> c
   thinking[thinking partner]:::later -.-> t
   core[core] --> history & switches & notices & quota
   classDef later stroke-dasharray: 5 5
@@ -319,7 +329,9 @@ moment.
 | `page module list` | Shows every module and its state | `Modules.all` |
 | `page module on <name>`, `off <name>` | Switches a module, keeping its data | `Modules.switch` |
 | `page module purge <name> --backup <folder>` | Deletes the data of a module that is off or removed | `Modules.purge` |
+| `page calendar connect`, `sync`, `disconnect` | Signs in to iCloud, reads the calendar now, or forgets the login and the copy. Comes from the calendar module | `CalendarService` |
 | `page migrate` | Creates the database or brings it up to date | `Modules.migrate` |
+| `page projects export <project> <folder>` | Writes a project's files into a new folder | `export` |
 | `page doctor` | Checks health and changes nothing | `examine` |
 | `page backup <folder>` | Copies the live database into a new file | `back_up` |
 | `page restore <file>` | Restores a backup, never overwriting a database | `restore` |
@@ -332,7 +344,7 @@ The [runbook](runbook.md) shows when to use them.
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `MODULES` | The installed modules, one line each | `cli` |
+| `MODULES` | The installed modules, one line each. The calendar's line also gives it iCloud to read from | `cli` |
 | `build_router` | Connects the models that are set up. Another cloud service is a change here and one new file | `cli` |
 | `with_call` | The same modules, but with a discord module that can really join a call | `cli` |
 | `check_models` | What `page doctor` says about the models | `cli` |
@@ -465,6 +477,17 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 | `OllamaProvider` | Sends the conversation to Ollama and passes the answer on as it arrives. Refuses models that Ollama would run in its own cloud | `build_router` |
 | `SILENCE_SECONDS` | How long the model may say nothing | This file |
 | `CONTEXT_TOKENS` | How much text the model can take in at once | This file |
+
+### `adapters/calendars/icloud.py`: the iCloud calendar
+
+It sends only requests that read, and sends the password only to addresses of iCloud.
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `ICloudCalendar` | A `CalendarProvider`. `connect` tries a login and saves it if it works, `fetch` finds the account's calendars and returns their events as iCalendar text, `disconnect` forgets the login | `app` |
+| `ICLOUD_URL` | Where every visit starts. iCloud then names the address of the account's calendars | This file |
+| `LOGIN_NAME` | `icloud-login.json` in the data folder, which only this user can read. It is not part of backups | This file |
+| `TIME_LIMIT_SECONDS` | How long one visit may take in total | This file |
 
 ### `adapters/web/access.py`: who may use the page
 
@@ -658,6 +681,8 @@ rules, so there is nothing to train.
 | `Speech`, `Audio` | The interface of anything that hears and speaks, and the sound it works with | `Bot`; implemented by `LocalSpeech` |
 | `VoiceCall` | The interface of a call that P.A.G.E can join and leave | The discord module; implemented by `CallLink` |
 | `Notifier` | The interface of anything that sends the owner a message | Modules; the real one is `ModuleNotifier` |
+| `CalendarProvider` | The interface of a calendar service that P.A.G.E reads | `CalendarService`; the real one is `ICloudCalendar` |
+| `RemoteCalendar` | One calendar as a service sent it: a name and iCalendar texts | `CalendarProvider` |
 | `PageError` | An expected failure: a code for the log and a message for people | Everything |
 
 ## Inside a module
@@ -753,6 +778,7 @@ always works and invents nothing. A local model can use it too, and then suggest
 ```mermaid
 flowchart LR
   reminders[reminders] -- To do today --> sections[context.sections]
+  calendar[calendar] -- Today's events --> sections
   ideas[ideas] -- An idea to look at again --> sections
   others[any other module] -- its own part --> sections
   sections --> briefing[briefing]
@@ -1025,6 +1051,258 @@ local model answers, whatever the switch says. Without a local model there is no
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `add_tools` | Adds the tools and sentences above to the registry | `register` |
+
+## Module: projects
+
+A project is a place for one idea: a goal, text files, and agents that work on it. You can say "this
+idea looks good, create a business plan for it": the chat model starts a project and hands the work to
+an agent, and you get a message when the draft is ready.
+
+```mermaid
+sequenceDiagram
+  actor Owner
+  participant chat as core/chat
+  participant service as projects/service
+  participant db as projects tables
+  participant worker as projects/worker
+  participant agent as projects/agents
+  participant model as context.model
+  Owner->>chat: this idea looks good, create a business plan for it
+  chat->>service: projects_create, then projects_delegate
+  service->>db: a waiting task
+  chat-->>Owner: an agent is on it
+  Note over worker: core/jobs calls it every 5 seconds
+  worker->>db: take the oldest waiting task
+  worker->>agent: the task, the goal and this project's files
+  loop at most 8 rounds
+    agent->>model: what to do, and one tool: read_file
+    model-->>agent: read a file, or the finished document
+  end
+  agent-->>worker: the document
+  worker->>db: save it as a draft
+  worker->>Owner: message: the draft is ready
+```
+
+**What an agent can do.** It reads the files of its own project, and it writes one document. Its
+answer *is* the document, so there is no tool with which it could change, send, publish or buy
+anything. It never sees the chat, other projects or P.A.G.E's other tools. These limits are in the
+code:
+
+| Limit | Value |
+| --- | --- |
+| Agents working at the same time | 1. The database itself refuses a second |
+| Tasks that are open at once | 10 |
+| Rounds with the model | 8. In the last one it gets no tool, so it has to write |
+| Files it may read | 10 times, 16,000 characters in total |
+| Time | 30 minutes |
+
+An agent has no internet access. It is told to mark numbers from memory as estimates, but a model can
+get that wrong, so check them.
+
+**Which model it uses.** Whatever `context.model` is. If that is a cloud model, the task and the files
+that the agent reads go to that cloud. When the free quota is used up, the task waits for 15 minutes
+and is tried again.
+
+**Nothing private goes in.** A project can be read by an agent or a chat that uses a cloud model. So a
+tool that would save text or start an agent refuses when the conversation is private. The owner can
+still do it on purpose, with Private switched off or on the Projects card.
+
+```mermaid
+stateDiagram-v2
+  [*] --> waiting: delegate
+  waiting --> working: the worker takes it
+  working --> done: draft saved
+  working --> failed: error, or time is up
+  working --> waiting: no quota, or P.A.G.E was restarted
+  waiting --> cancelled: cancel or archive
+  working --> cancelled: cancel or archive
+```
+
+While it works, the worker signs in to the database every 2 seconds. If the sign-ins stop for a
+minute, P.A.G.E died, and the task is started once more. If the task was taken away in the meantime,
+the agent is stopped. Switching the module off does not stop an agent that is already working, so
+cancel its task first.
+
+| Tool | What it does | Example sentence | Access |
+| --- | --- | --- | --- |
+| `projects_create` | Starts a project with a name and a goal | None: a model does it | add |
+| `projects_list` | Lists the projects | "show my projects" | read |
+| `projects_show` | Shows the goal, the files and the latest tasks of one | "show project tea shop" | read |
+| `projects_edit` | Changes the name or the goal | None | needs approval |
+| `projects_archive` | Puts a project aside and cancels its tasks, or brings it back | None | add |
+| `projects_delete` | Deletes a project with everything in it | None | needs approval |
+| `projects_save_file` | Saves a new text file, never over an existing one | None | add |
+| `projects_read_file` | Reads a file | None | read |
+| `projects_replace_file` | Replaces the text of a file | None | needs approval |
+| `projects_rename_file` | Renames a file. A `/` in the name puts it in a folder | None | add |
+| `projects_keep_file` | Accepts a draft as a normal file | None | add |
+| `projects_delete_file` | Deletes a file | None | needs approval |
+| `projects_delegate` | Hands a task to an agent | None | add |
+| `projects_agents` | Shows the latest tasks of all projects | "what are my agents doing" | read |
+| `projects_cancel` | Stops a task | None | add |
+
+- **Tables:** `projects_items`, `projects_files` and `projects_tasks`. Deleting a project deletes its
+  files and tasks.
+- **Other modules it uses:** none. An idea from another module arrives as text from the chat model.
+- **What it uses from the core:** `context.model` for the agents, `context.notifier` for the messages,
+  the job `projects_work`, and a "Projects" section in the briefing that lists unread drafts.
+
+### `modules/projects/models.py`: shapes
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `CreateProject`, `ChosenProject`, `EditProject`, `ArchiveProject`, `NoInput` | Inputs of the project tools | `tools`, `service` |
+| `SaveFile`, `ChosenFile`, `ReadFile`, `ReplaceFile`, `RenameFile` | Inputs of the file tools. They also check that a file name is safe | `tools`, `service` |
+| `Delegate`, `ChosenTask` | Inputs of the agent tools | `tools`, `service` |
+| `AgentName` | `ANALYST`, `PLANNER`, `WRITER` or `REVIEWER` | `Delegate`, `agents` |
+| `TaskStatus` | `WAITING`, `WORKING`, `DONE`, `FAILED` or `CANCELLED` | All files of the module |
+| `Project`, `ProjectFile`, `Task` | A project, file or task as stored | `repository`, `service`, `worker` |
+| `ProjectSummary`, `ProjectList`, `ProjectDetails` | Results about projects | `service`, `panel.js` |
+| `FileInfo`, `FileText` | A file without and with its text | `service`, `panel.js` |
+| `TaskView`, `TaskList`, `Deleted` | The other results | `service`, `panel.js` |
+| `LONGEST_FILE`, `LONGEST_FILE_NAME`, `LONGEST_INSTRUCTIONS` | Limits on what can be saved or asked | This file |
+
+### `modules/projects/service.py`: the logic
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `ProjectService` | One method per tool, `describe_...` for the approval questions, `briefing` for the briefing and `all_files` for the export. Finds a project by part of its name, except for what needs approval | `tools`, `cli`, `register` |
+| `Store` | The interface of where projects are kept | `ProjectService` |
+| `MOST_OPEN_TASKS` | 10 | `ProjectService` |
+
+### `modules/projects/agents.py`: what an agent is
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `run_agent` | Does one task: asks the model, lets it read files, and returns the document | `worker` |
+| `MAX_ROUNDS`, `MAX_READS`, `MAX_MATERIAL` | The limits in the table above | `run_agent` |
+
+To add an agent, add its name to `AgentName` and its description to `_ROLES` here, mention it in
+`Delegate`, and add it to the list in `panel.js`.
+
+### `modules/projects/worker.py`: does the waiting tasks
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `AgentWorker` | `work` takes one task, runs the agent, saves the draft and sends the message. Returns at once if nothing is waiting | The job `projects_work` |
+| `Tasks` | The interface of what it needs from the database | `AgentWorker` |
+| `TIME_LIMIT_SECONDS`, `MAX_ATTEMPTS` | 30 minutes, and 2 starts | `AgentWorker` |
+
+### `modules/projects/repository.py`: the tables
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `SqliteProjects` | Reads and writes all three tables, for the service and for the worker. A worker can finish only a task that is still its own | `register` |
+
+### `modules/projects/tools.py`: tools and sentences
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_tools` | Adds the tools and sentences above to the registry | `register` |
+
+### `modules/projects/cli.py`: the export command
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_command` | Adds `page projects` to the registry | `register` |
+| `export` | Writes every file of a project into a new or empty folder | `add_command` |
+
+## Module: calendar
+
+Reads the calendars of an iPhone, through iCloud, and answers questions about them. It cannot add,
+change or delete an event.
+
+```mermaid
+flowchart LR
+  iphone[iPhone] --> icloud[(iCloud)]
+  subgraph sync [every 15 minutes, or on request]
+    adapter[adapters/calendars/icloud] --> service[service.sync] --> ical[ical: repetitions, time zones]
+  end
+  icloud --> adapter
+  ical --> copy[(calendar_events)]
+  copy --> tools[tools and sentences] & briefing[briefing section] & panel[panel]
+```
+
+Every sync replaces the whole copy in one step, from 31 days ago until 366 days ahead. Questions use
+only the copy, so they are quick and still work when iCloud does not. Every answer says how old the
+copy is, whether the last sync failed and whether something could not be read, because a missing event
+would look like free time.
+
+| Tool | What it does | Example sentence | Access |
+| --- | --- | --- | --- |
+| `calendar_today` | Lists today's events | "what's on my calendar today". The briefing answers "what's on today" | read |
+| `calendar_tomorrow` | Lists tomorrow's events | "what's on tomorrow" | read |
+| `calendar_day` | Lists the events of any date | None. A model fills in the date | read |
+| `calendar_week` | Lists today and the six days after it | "what's on this week" | read |
+| `calendar_next` | Shows what is going on now and the next event | "what's my next event" | read |
+| `calendar_free` | Finds free time of a given length, between 08:00 and 22:00 if not told otherwise | "where do I have two free hours this week" | read |
+| `calendar_sync` | Reads the calendar again now | "refresh my calendar" | add |
+
+- **Tables:** `calendar_events` is the copy, `calendar_status` says how the last sync went.
+- **Private:** every tool is marked `private`, so cloud models never get events. Without a local model,
+  only the example sentences and ones like them can ask about the calendar.
+- **Job:** `calendar_sync`, every 15 minutes while `page web` runs. After Apple refuses the login it
+  sends one message and tries again only after 6 hours.
+- **Briefing:** today's events.
+- **Other modules it uses:** none.
+
+How events count:
+
+- All-day events are never busy. `calendar_free` lists them, so that the owner can judge.
+- An event marked as free in the calendar does not block time. Cancelled ones are left out.
+- An invitation that the owner declined still counts if iCloud sends it as busy.
+- A time without a time zone means the owner's clock.
+
+### `modules/calendar/models.py`: shapes
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `NoInput`, `ChosenDay`, `FindFree` | The inputs of the tools | `tools`, `service` |
+| `EventList`, `NextEvent`, `FreeTime`, `SyncResult` | The results. `note` says how fresh they are | `service`, `tools`, `panel.js` |
+| `EventView` | One event with its time in words, such as "Wed 9 Jan 15:00 to 16:00" | The results |
+| `Event` | One event as stored, with either times in UTC or whole days | `ical`, `service`, `repository` |
+| `SyncStatus` | How the last sync went, as stored | `service`, `repository` |
+
+### `modules/calendar/ical.py`: reads iCalendar text
+
+It uses the libraries `icalendar` and `recurring-ical-events` for repetitions and time zones.
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `read_events` | Turns iCalendar texts into an `Event` for every time they take place. One that cannot be read is counted, not hidden | `CalendarService.sync` |
+| `LONGEST_TEXT` | How long a title or place may be | This file |
+| `MOST_REPETITIONS` | How often one event may take place before it is refused | This file |
+
+### `modules/calendar/service.py`: the logic
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `CalendarService` | One method per tool, plus `connect` and `disconnect` for the command, `sync_regularly` for the job and `briefing` for the briefing | `tools`, `cli` |
+| `Events` | The interface of where the copy is kept | `CalendarService` |
+| `describe`, `describe_sync` | Put an event, or the result of a sync, into one line of text | `tools`, `cli` |
+| `SYNC_EVERY`, `RETRY_REFUSED` | How often the job reads the calendar, and how long it waits after a refused login | `tools`, this file |
+| `REFUSED` | The error code of a refused login | This file |
+| `DAYS_BACK`, `DAYS_AHEAD` | The period that the copy covers | This file |
+| `MOST_EVENTS`, `MOST_SLOTS` | How much one answer lists. It says how many more there are | This file |
+| `DEFAULT_FREE_MINUTES` | The shortest free time worth showing, if not told | This file |
+
+### `modules/calendar/repository.py`: the tables
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `SqliteEvents` | Reads and writes `calendar_events` and `calendar_status`. `replace_all` changes both together or not at all | `register` |
+
+### `modules/calendar/tools.py`: tools and sentences
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_tools` | Adds the tools, sentences, job and briefing section to the registry | `register` |
+
+### `modules/calendar/cli.py`: the `page calendar` command
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_command` | Adds `page calendar`. It asks for the password itself, so that it never appears in the chat or in the shell's history | `register` |
 
 ## Module: discord
 

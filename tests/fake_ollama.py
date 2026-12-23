@@ -1,7 +1,8 @@
 """A stand-in for Ollama that speaks its chat interface over real HTTP.
 
 It gives scripted answers, so the tests need no model. Run `python tests/fake_ollama.py` for one
-that a person can chat with: it understands a few loosely worded requests about the focus timer.
+that a person can chat with: it understands a few loosely worded requests about the focus timer, and
+answers "business plan" by starting a project and handing the plan to an agent, which it also plays.
 """
 
 import json
@@ -91,10 +92,15 @@ def running(fake: FakeOllama, port: int = 0) -> Generator[FakeOllama]:
 def demo(request: Request) -> Reply:
     """A few fixed reactions, enough to try the page without a model."""
     last = request["messages"][-1]
+    if "Your final answer is saved as a document" in request["messages"][0]["content"]:
+        return text("# Business plan: Tea shop\n\n", "This is a stand-in, ", "not a real plan.")
     if last["role"] == "tool":
         result = json.loads(last["content"])
         if "error" in result:
             return text("That ", "did not ", f"work: {result['error']}")
+        if last.get("tool_name") == "projects_create":
+            task = {"project": result["name"], "instructions": "Write a business plan."}
+            return call(("projects_delegate", task))
         if "sessions" in result:
             wanted = [message for message in request["messages"] if message["role"] == "user"][-1]
             if "delete" in wanted["content"] and result["sessions"]:
@@ -102,6 +108,9 @@ def demo(request: Request) -> Reply:
             return text(f"You had {len(result['sessions'])} sessions today.")
         return text("All ", "right, ", "that ", "is ", "done.")
     question = last["content"].lower()
+    if "business plan" in question:
+        idea = {"name": "Tea shop", "goal": "Sell tea online."}
+        return call(("projects_create", idea))
     if "quick" in question:
         return call(("focus_start", {"minutes": 25}))
     if "delete" in question or "sessions" in question:

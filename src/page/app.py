@@ -14,13 +14,27 @@ from page.core.ports import Clock, VoiceCall
 from page.core.registry import Register, Registry
 from page.core.router import Router
 
+
+def _load_calendar() -> Register:
+    """The calendar module, reading iCloud. Imported here, so a problem stays in the module."""
+    from page.adapters.calendars.icloud import ICloudCalendar
+    from page.modules.calendar import register
+
+    def register_with_icloud(registry: Registry) -> None:
+        register(registry, ICloudCalendar(registry.context.settings.data_dir))
+
+    return register_with_icloud
+
+
 # One line per module: the name of its folder in page/modules.
 MODULES: tuple[ModuleSource, ...] = (
+    ModuleSource("calendar", _load_calendar),
     installed("briefing"),
     installed("reminders"),
     installed("ideas"),
     installed("brainstorm"),
     installed("advisor"),
+    installed("projects"),
     installed("focus"),
     installed("discord"),
 )
