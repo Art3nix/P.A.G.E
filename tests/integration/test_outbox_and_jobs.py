@@ -104,7 +104,7 @@ def test_one_broken_module_does_not_spoil_the_briefing(tmp_path: Path, clock: Fa
         Section("Broken", ["broken could not be read."]),
         Section("Fine", ["one"]),
     ]
-    assert modules.guidance() == [Guidance("Be kind.")]
+    assert modules.guidance() == [Guidance("Be kind.", module="fine")]
 
 
 @pytest.mark.parametrize("name", ["core_notices", "core_cursors"])

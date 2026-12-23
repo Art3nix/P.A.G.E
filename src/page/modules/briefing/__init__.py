@@ -10,6 +10,10 @@ from page.modules.briefing.tools import add_tools
 
 
 def register(registry: Registry) -> None:
+    registry.set_topic(
+        "everything that is on today in one overview",
+        "briefing brief overview day agenda plan summary morning start",
+    )
     context = registry.context
     service = BriefingService(
         SqliteSchedule(context.database),

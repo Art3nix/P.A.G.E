@@ -48,6 +48,18 @@ class Tool[Input: BaseModel]:
     """Says exactly what the call would do. Required when the owner must approve it."""
     private: bool = False
     """Whether cloud models must never see this tool or its results."""
+    always: bool = False
+    """Whether a model gets it with every question. This costs room, so only for a few."""
+
+
+@dataclass(frozen=True)
+class Topic:
+    """What a module is for, so that its tools are found when a question needs them."""
+
+    text: str
+    """One short line for the model, after the module's name."""
+    words: str
+    """Words that the owner may use for it, separated by spaces."""
 
 
 @dataclass(frozen=True)
@@ -77,6 +89,8 @@ class Guidance:
     """This conversation needs the strongest model there is."""
     private: bool = False
     """This conversation must stay on hardware that the owner controls."""
+    module: str = ""
+    """Who says so. `Modules` fills this in."""
 
 
 @dataclass(frozen=True)
@@ -230,6 +244,7 @@ class Registry:
     )
     shortcuts: list[ShortcutSource] = field(default_factory=lambda: list[ShortcutSource]())
     panel: Traversable | None = None
+    topic: Topic | None = None
 
     def add_migrations(self, folder: Traversable) -> None:
         if self.migrations:
@@ -237,6 +252,10 @@ class Registry:
                 "registry_conflict", f"Migrations of {self.module} are registered twice."
             )
         self.migrations.extend(load_migrations(self.module, folder))
+
+    def set_topic(self, text: str, words: str) -> None:
+        """Say what the module is for, and which words of the owner point to it."""
+        self.topic = Topic(text, words)
 
     def add_tool[Input: BaseModel](self, tool: Tool[Input]) -> None:
         if tool.access is Access.NEEDS_APPROVAL and tool.describe is None:

@@ -167,6 +167,19 @@ These replace the remaining phases of the build guide.
   coordinates of the place that the owner sets.
 - **New dependency:** `psutil`, to read load, memory and battery on every system.
 
+### First run with a real model
+
+- **A local model sees an index and only the tools that fit.** All tools were 13,000 tokens, its window is
+  8,192, and Ollama refuses what does not fit. Word comparison picks them, because asking a model first
+  would double the wait. A larger window was rejected: it costs memory on the graphics card, and small models
+  choose worse among many tools.
+- **A cloud model still gets all tools.** It has room, and opening a module would cost a request.
+- **Models get the owner's local time.** This tells a cloud service the offset from UTC, which it could guess
+  from when requests arrive. The name of the time zone still stays here.
+- **A promise without a tool is checked in code,** with a pattern, because a small model said "I'll keep that
+  in mind" and saved nothing.
+- **Agents may use 10 requests of the strong cloud model a day** until its real limit is known, then half of it.
+
 ## Findings for later phases (checked December 2026)
 
 - **MCP Python SDK:** version 2 is current. `FastMCP` is now `MCPServer`, and older examples fail.

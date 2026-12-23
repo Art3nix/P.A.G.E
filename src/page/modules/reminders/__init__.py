@@ -10,6 +10,11 @@ from page.modules.reminders.tools import add_tools
 
 
 def register(registry: Registry) -> None:
+    registry.set_topic(
+        "things to do, and messages at the right time",
+        "remind reminder reminders task tasks todo list later forget call buy "
+        "due deadline snooze minutes hour",
+    )
     context = registry.context
     service = ReminderService(
         SqliteReminders(context.database), context.notifier, context.clock, context.settings.zone

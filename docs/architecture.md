@@ -30,6 +30,7 @@ flowchart TD
     instant[instant: typed sentences]
     chat[chat: the conversation and its tool loop]
     router[router: picks a model]
+    toolbox[toolbox: picks the tools a model sees]
     runner[runner: runs a tool]
     loader[modules: loads each module on its own]
     registry[registry: what one module offers]
@@ -65,6 +66,8 @@ flowchart TD
   chat --> instant
   chat --> runner
   chat --> router
+  chat --> toolbox
+  toolbox --> loader
   router --> models
   instant --> runner
   runner --> loader
@@ -138,7 +141,8 @@ sequenceDiagram
   chat-->>web: busy
   Note over web: the page asks for news every 0.7 seconds
   loop until the model answers in words, at most 6 times
-    chat->>model: the conversation and the tools that are on
+    chat->>chat: toolbox picks the tools that fit
+    chat->>model: the conversation and those tools
     model-->>chat: use focus_start with task tea, minutes 25
     chat->>runner: run
     alt fine
@@ -160,7 +164,9 @@ The model only asks. These limits are in the code, not in the instructions to th
   Typing "yes" does not count, and neither does anything the model writes.
 - The same call twice in one answer does its work once, if the tool takes a request key.
 - It is stopped after 6 rounds, 8 tools or 2 invalid calls, and by the Stop button.
-- The page lists every tool that ran, so a claim with no tool behind it stands out.
+- The page lists every tool that ran, so a claim with no tool behind it stands out. If a model says that
+  it saved, set or remembered something although no tool ran, it is told so once and may try again. If it
+  insists, the answer ends with "Nothing was saved or changed just now".
 
 The last 40 questions and answers are stored in the database, for the web page and Discord separately,
 so the conversation goes on after a restart. An exchange with anything private in it is never stored,
@@ -168,8 +174,29 @@ and "new chat" deletes what is. Nothing of it is ever logged.
 
 **What the model is told each time.** `Chat` puts these together: the built-in manner (a calm, dry
 butler who also says when a plan has a flaw), how to address the owner (`PAGE_ADDRESS`), the owner's own
-instructions if the model is local, what modules want it to know now, and what the memory recalls for
-this question.
+instructions if the model is local, what modules want it to know now, what the memory recalls for
+this question, and the time, both the owner's and UTC.
+
+**Which tools the model sees.** All tools together are longer than what a small local model can read at
+once, and Ollama refuses a request that does not fit. So `core/toolbox.py` works like a folder of notes
+with a table of contents:
+
+```mermaid
+flowchart LR
+  question --> words{do words fit a module or tool?}
+  words -- yes --> full[its tools, in full]
+  used[used for the last two questions] --> full
+  opened[opened by the model] --> full
+  always[marked always] --> full
+  full --> request[request to the local model]
+  index[one line per module] --> request
+  request -- "open_tools(part)" --> opened
+```
+
+Every module names its topic and a few words that point to it, with `registry.set_topic`. The request has
+a fixed size: instructions and tools come first, and the conversation gets what is left. The latest question
+is always in it, with old tool results shortened if need be. A cloud model reads far more at once, so it
+gets every tool that is not private, which saves one of its few free requests.
 
 ## Which model answers
 
@@ -203,7 +230,7 @@ any text. Under a local answer there is a button to ask the cloud model as well.
 
 Then the question, the tool results and the answer are marked. Requests to a cloud model leave marked
 messages out, and leave out private tools. If no local model works, the owner gets an error instead of
-an answer. Two more things stay here: the owner's own `instructions.md` and the time zone. Passwords
+an answer. Two more things stay here: the owner's own `instructions.md` and the name of the time zone. Passwords
 and keys are removed from everything that a cloud model gets, as far as `core/redact.py` knows them.
 
 A tool whose input has a field `private` is told when the conversation is private, so that a module can
@@ -607,7 +634,7 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 | --- | --- | --- |
 | `OllamaProvider` | Sends the conversation to Ollama and passes the answer on as it arrives. Refuses models that Ollama would run in its own cloud | `build_router` |
 | `SILENCE_SECONDS` | How long the model may say nothing | This file |
-| `CONTEXT_TOKENS` | How much text the model can take in at once | This file |
+| `CONTEXT_TOKENS` | How much text the model can take in at once. `LOCAL_ROOM` in `core/chat.py` must fit into it | This file, tests |
 
 ### `adapters/internet/fetch.py`: visiting an address
 
@@ -693,16 +720,17 @@ goes only to addresses of iCloud.
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `Registry` | Collects what one module adds: `add_migrations`, `add_tool`, `add_phrase`, `add_command`, `add_job`, `add_guidance`, `add_recall`, `add_section`, `add_tile`, `add_signals`, `add_shortcuts` and `set_panel` | Modules, `Modules` |
+| `Registry` | Collects what one module adds: `add_migrations`, `add_tool`, `add_phrase`, `add_command`, `add_job`, `add_guidance`, `add_recall`, `add_section`, `add_tile`, `add_signals`, `add_shortcuts`, `set_topic` and `set_panel` | Modules, `Modules` |
 | `Context` | What a module builds its service from: settings, clock, a database locked to its tables, its notifier, all briefing sections and signals, the typed sentences, a way to make a backup, and a model if there is one | Modules |
-| `Guidance` | Instructions for the chat model, and whether the conversation needs a strong model or must stay private | Modules, `chat` |
+| `Guidance` | Instructions for the chat model, and whether the conversation needs a strong model or must stay private. `Modules` adds which module says so | Modules, `chat` |
 | `Section` | One module's part of the briefing | Modules |
 | `Tile`, `Row`, `Button`, `Place` | One module's part of the dashboard: rows of facts, perhaps with a button, on the side about the owner or about the world | Modules, `server` |
 | `Signal` | Something the owner may want to hear about unasked. The same key is told once. An urgent one also comes in quiet hours | Modules, `initiative` |
 | `Shortcut`, `ShortcutSource` | A name that runs a tool, such as "good night", and how the result is worded | `protocols`, `actions`, `InstantRoute` |
 | `Reply` | The answer to a typed sentence, and which tool ran | `InstantRoute`, `chat` |
 | `Sentences` | The interface for running typed sentences | `protocols`; implemented by `InstantRoute` |
-| `Tool` | An action: input model, handler, access level, what it would do if it needs approval, and whether it is private | Modules, `runner` |
+| `Tool` | An action: input model, handler, access level, what it would do if it needs approval, whether it is private, and whether a model always gets it | Modules, `runner`, `toolbox` |
+| `Topic` | What a module is for, in one line, and the owner's words that point to it. Set with `set_topic` | Modules, `toolbox` |
 | `Access` | `READ`, `ADD` or `NEEDS_APPROVAL`: whether the owner must approve a call | `Tool`, `runner` |
 | `Command` | A subcommand of `page` | Modules, `cli` |
 | `Job` | Regular work, and how often to look for it | Modules, `jobs` |
@@ -743,7 +771,23 @@ goes only to addresses of iCloud.
 | `Start`, `in_background` | How the slow work is run: in a thread, or at once for `page say` and tests | `Chat` |
 | `INSTRUCTIONS_NAME` | `instructions.md` in the data folder: the owner's own instructions, added to the built-in ones | `Chat` |
 | `MAX_MESSAGE`, `MAX_HISTORY`, `MAX_CLOUD_HISTORY` | The longest message, and how much of the conversation a local and a cloud model see | `Chat`, `web` |
+| `LOCAL_ROOM`, `LOCAL_TOOLS` | How much a local model gets in one request, and how much of that is for tools | `Chat`, tests |
 | `MAX_ROUNDS`, `MAX_CALLS`, `MAX_INVALID_CALLS` | When a model that gets nowhere is stopped | `Chat` |
+
+### `core/toolbox.py`: which tools a model sees
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `Toolbox` | `fitting` picks the tools for a question that fit into the given room, `everything` returns all of them, without private ones for a cloud model, and `names` lists those of one module | `Chat` |
+| `Offer` | The chosen tools and the index, and how long they are together | `Toolbox`, `Chat` |
+| `OPEN_TOOLS` | The name of the tool with which a model asks for the tools of another module. `Chat` answers it itself | `Chat` |
+| `shortened` | Makes the description of a tool's input shorter, by leaving out limits that `runner` checks anyway | This file, tests |
+
+### `core/words.py`: comparing texts
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `stems` | The words of a text that mean something, without their endings | `Toolbox`, `memory` |
 
 ### `core/transcript.py`: keeps the conversation
 
@@ -761,7 +805,7 @@ goes only to addresses of iCloud.
 | `Mode` | `AUTO`, `LOCAL` or `CLOUD` | `Router`, `web` |
 | `Reason`, `EXPLAINED` | Why a model was picked, for the log and in words | `Router`, `chat` |
 | `Usage` | One cloud model's use today, and its limit once the service has said it | `Router`, `web` |
-| `QUOTA_ZONE`, `ASSUMED_DAILY_LIMIT` | When a new day of quota starts, and the limit assumed for background work until it is known | This file |
+| `QUOTA_ZONE`, `ASSUMED_FAST_LIMIT`, `ASSUMED_STRONG_LIMIT` | When a new day of quota starts, and the limits assumed for background work until they are known | This file |
 
 ### `core/redact.py`: removes secrets
 
