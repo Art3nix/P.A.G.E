@@ -2,9 +2,9 @@
 
 import os
 import re
-import stat
 from pathlib import Path
 
+from page.adapters.keys import is_open_to_others
 from page.core.errors import PageError
 
 TOKEN_NAME = "discord-token"  # noqa: S105
@@ -30,7 +30,7 @@ def save_token(data_dir: Path, token: str) -> None:
 def read_token(data_dir: Path) -> str:
     path = data_dir / TOKEN_NAME
     try:
-        if stat.S_IMODE(path.stat().st_mode) & 0o077:
+        if is_open_to_others(path):
             raise PageError("not_private", f"Others can read {path}. Run `chmod 600` on it.")
         token = path.read_text(encoding="ascii").strip()
     except FileNotFoundError:

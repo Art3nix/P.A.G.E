@@ -10,7 +10,12 @@ from pathlib import Path
 
 from page.adapters.internet.web import save_search_key
 from page.adapters.models.gemini import save_key
-from page.adapters.web.access import replace_key, sign_in_key
+from page.adapters.web.access import (
+    laptop_key,
+    replace_key,
+    replace_laptop_key,
+    sign_in_key,
+)
 from page.adapters.web.server import HOST, serve
 from page.app import MODULES, build_router, check_models, with_call
 from page.core.backup import back_up, restore
@@ -67,6 +72,8 @@ def _build_parser(modules: Modules) -> argparse.ArgumentParser:
     )
     key = commands.add_parser("key", help="show the key for signing in to the web page")
     key.add_argument("--new", action="store_true", help="replace it, which signs everyone out")
+    laptop = commands.add_parser("laptop-key", help="show the key for connecting your laptop")
+    laptop.add_argument("--new", action="store_true", help="replace it, which locks the laptop out")
     commands.add_parser("cloud-key", help="save the key for the cloud model; asks for it")
     commands.add_parser("search-key", help="save the key for searching the web; asks for it")
     say = commands.add_parser("say", help="run a typed sentence, as on the web page")
@@ -117,6 +124,9 @@ def _dispatch(
         case "key":
             data_dir = modules.settings.data_dir
             _print(replace_key(data_dir) if options.new else sign_in_key(data_dir))
+        case "laptop-key":
+            data_dir = modules.settings.data_dir
+            _print(replace_laptop_key(data_dir) if options.new else laptop_key(data_dir))
         case "cloud-key":
             save_key(modules.settings.data_dir, _ask_secret("Gemini key: "))
             _print("Saved. Restart P.A.G.E to use it.")

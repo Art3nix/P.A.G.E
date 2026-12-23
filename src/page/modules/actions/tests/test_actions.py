@@ -12,10 +12,10 @@ from page.core.config import Settings
 from page.core.errors import PageError
 from page.core.instant import InstantRoute
 from page.core.modules import Modules, ModuleSource
+from page.core.programs import EXAMPLE
 from page.core.registry import Register, Registry
 from page.core.runner import ApprovalRequiredError, ToolRunner
 from page.modules.actions import register
-from page.modules.actions.repository import EXAMPLE
 
 
 class Desk:
