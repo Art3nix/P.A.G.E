@@ -26,6 +26,17 @@ def _load_calendar() -> Register:
     return register_with_icloud
 
 
+def _load_mail() -> Register:
+    """The mail module, reading a mailbox over IMAP."""
+    from page.adapters.mail.imap import ImapMailbox
+    from page.modules.mail import register
+
+    def register_with_mailbox(registry: Registry) -> None:
+        register(registry, ImapMailbox(registry.context.settings.data_dir))
+
+    return register_with_mailbox
+
+
 def _load_world() -> Register:
     """The world module, reading from the internet."""
     from page.adapters.internet.world import OnlineWorld
@@ -84,6 +95,7 @@ def _load_projects() -> Register:
 # One line per module: the name of its folder in page/modules.
 MODULES: tuple[ModuleSource, ...] = (
     ModuleSource("calendar", _load_calendar),
+    ModuleSource("mail", _load_mail),
     installed("briefing"),
     installed("memory"),
     ModuleSource("files", _load_files),
