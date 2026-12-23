@@ -223,6 +223,14 @@ def test_the_owners_instructions_are_added(talk: Talk) -> None:
     assert "Tuesday 2030-01-01" in instructions["content"]
 
 
+def test_the_model_is_told_how_to_address_the_owner(talk: Talk) -> None:
+    talk.say("hello", text("Hello."))
+    assert "address the owner as" not in talk.fake.requests[-1]["messages"][0]["content"]
+    talk.modules.settings = talk.modules.settings.model_copy(update={"address": "boss"})
+    talk.say("hello", text("Hello, boss."))
+    assert 'address the owner as "boss"' in talk.fake.requests[-1]["messages"][0]["content"]
+
+
 @pytest.mark.parametrize(
     ("chunks", "hint"),
     [

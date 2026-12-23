@@ -50,7 +50,7 @@ These replace Phase 1 of the build guide, which was an inbox.
     can take minutes, longer than a phone keeps a request open. Polling needs no extra protocol.
 19. **Only the button approves.** An approval is stored with the exact call. Neither the model nor a
     typed "yes" can give it.
-20. **The conversation is not stored.** Modules store what is worth keeping. This may change when the
+20. (Replaced, see "An assistant like JARVIS".) **The conversation is not stored.** Modules store what is worth keeping. This may change when the
     thinking partner needs to continue a session.
 21. **"Local" is checked, not assumed.** Ollama can pass a request on to its own cloud, so P.A.G.E
     asks Ollama where a model runs before sending anything.
@@ -124,6 +124,37 @@ These replace the Google calendar of the build guide's Phase 3.
   sentences can ask about the calendar.
 - **New dependencies:** `icalendar` and `recurring-ical-events`, because repetitions with exceptions
   and time zones are easy to get wrong. The CalDAV requests are few, so there is no library for them.
+
+### An assistant like JARVIS
+
+These replace the remaining phases of the build guide.
+
+- **Memory is an index with topics.** One line per topic goes to the model with every question, and a
+  topic is read only when needed. P.A.G.E also adds the few facts whose words fit the question, because
+  small models do not always look. Word search is enough for that, so there is no vector database.
+- **Everyday facts are saved without asking,** because a question for each would make memory useless. They
+  show on the dashboard with an Undo button. Personal facts still need approval and never go to a cloud
+  model. This loosens the rule that every long-term memory needs approval. The advisor keeps its own.
+- **The conversation is stored after all,** the last 40 exchanges per channel, without anything private.
+  This replaces decision 20.
+- **A protocol is a list of typed sentences.** So it needs no model, does the same every time, works with
+  modules that do not exist yet, and can contain nothing that needs approval.
+- **Speaking first follows rules, not a model.** Modules report what they notice under a key, and each key is
+  told once. A model that decides by itself would cost quota every minute and could invent things.
+- **P.A.G.E can start programs, but only from a list that the owner writes by hand.** The model picks a
+  name and nothing else. There is no tool that changes the list, and no shell.
+- **Agents may read the public web,** but only pages that a search found or the task names, and never
+  addresses inside the owner's network. They still only write drafts. The words of a search go to the
+  search service, Tavily, which is free up to a monthly limit.
+- **Any role can be described.** It changes what an agent is told, not what it may do, so adding one
+  needs no approval. This replaces the fixed list of four.
+- **The dashboard is a second page of the same server.** Modules hand over facts and it draws them, so
+  no module needs drawing code. It loads nothing from the internet.
+- **Voice in the browser uses the models of the Discord bot.** The speech recognition of browsers would send
+  recordings to their makers. P.A.G.E does not recognise voices, so speech can never approve anything.
+- **The weather comes from Open-Meteo,** which is free for private use without an account. It gets the
+  coordinates of the place that the owner sets.
+- **New dependency:** `psutil`, to read load, memory and battery on every system.
 
 ## Findings for later phases (checked December 2026)
 

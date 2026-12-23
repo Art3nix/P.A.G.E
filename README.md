@@ -3,13 +3,15 @@
 Personal Assistant Generally Essential: a single-user assistant with its own core and data, and
 replaceable interfaces.
 
-**Status:** an assistant to chat with, on a web page or on Discord, also in voice calls. It catches
+**Status:** an assistant to chat with, on a web page or on Discord, and to talk to, in a voice call or on
+its dashboard. It remembers, speaks up when something matters, runs protocols such as "good night",
+watches the weather, the news, the computer and long jobs, and starts programs from your list. It catches
 ideas, reminds, briefs, brainstorms, gives advice, reads an iPhone calendar, and hands work in your
-projects to agents. Fixed sentences work without any model. For the rest, a local model through Ollama
+projects to agents that can read the web. Fixed sentences work without any model. For the rest, a local model through Ollama
 comes first, and Google's Gemini helps if you allow it. Private talk stays local. So far it was tested
-only with stand-ins for the models, iCloud and Discord.
+only with stand-ins for the models, iCloud, Discord, the weather, the news and web search.
 
-Try "idea: a tea club", "remind me in 20 minutes to call Ada", "what should I do today", "brainstorm
+Try "good morning", "system status", "what's the weather", "idea: a tea club", "remind me in 20 minutes to call Ada", "what should I do today", "brainstorm
 about a tea club", "what's on this week", "create a business plan for this idea" or "I need some
 advice".
 
@@ -22,7 +24,7 @@ uv sync
 uv run page migrate    # create the database
 uv run page doctor     # check that everything is healthy
 uv run page key        # show the sign-in key for the web page
-uv run page web        # open http://127.0.0.1:8765
+uv run page web        # open http://127.0.0.1:8765, or /dashboard there
 ```
 
 Settings are environment variables, listed in [.env.example](.env.example).
@@ -34,3 +36,11 @@ Settings are environment variables, listed in [.env.example](.env.example).
 - [Decisions](docs/decisions.md): choices made since the guide
 - [Runbook](docs/runbook.md): setup, backup, restore and problems
 - [CLAUDE.md](CLAUDE.md): rules for anyone, human or not, changing the code
+
+## Credits
+
+- Weather data by [Open-Meteo.com](https://open-meteo.com), under
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- Land on the globe from [Natural Earth](https://www.naturalearthdata.com), public domain
+- Typeface [Saira Semi Condensed](https://github.com/Omnibus-Type/Saira), under the
+  [SIL Open Font License](src/page/adapters/web/static/saira-LICENSE.txt)

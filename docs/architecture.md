@@ -11,14 +11,16 @@ know which adapter answers.
 
 ```mermaid
 flowchart TD
-  owner([Owner]) --> webpage[web page] & cli & discordapp[Discord app]
+  owner([Owner]) --> webpage[web page and dashboard] & cli & discordapp[Discord app]
   subgraph adapters [adapters: the outside world]
     cli[cli: the page command]
-    web[web: server and page]
+    web[web: server, page, dashboard, voice]
     models[models: Ollama and Gemini]
     calendars[calendars: iCloud]
     discord[discord: messages and calls]
     speech[speech: hears and speaks]
+    internet[internet: weather, news, web]
+    machine[machine: looks, starts programs]
   end
   webpage --> web
   discordapp --> discord
@@ -31,12 +33,15 @@ flowchart TD
     runner[runner: runs a tool]
     loader[modules: loads each module on its own]
     registry[registry: what one module offers]
+    transcript[transcript: keeps the chat]
     db[db: one file, locked per module]
   end
   subgraph features [modules: one folder each]
     calendar[calendar] & briefing[briefing] & reminders[reminders] & ideas[ideas]
     brainstorm[brainstorm] & advisor[advisor] & focus[focus]
     projects[projects and their agents]
+    memory[memory] & world[world: weather, news] & computer[machine: status, long jobs]
+    actions[actions] & protocols[protocols] & initiative[initiative: speaks first]
     calls[discord: join or leave a call]
   end
   file[(page.sqlite3)]
@@ -44,12 +49,19 @@ flowchart TD
   gemini[(Gemini, on the internet)]
   models --> ollama & gemini
   icloud[(iCloud, at Apple)]
-  app --> calendars
+  public[(public web: Open-Meteo, feeds, Tavily, pages)]
+  app --> calendars & internet & machine
   calendars --> icloud
+  internet --> public
+  world & projects -. interface .-> internet
+  computer & actions -. interface .-> machine
   calendar -. interface .-> calendars
   cli --> app
   cli --> web & discord
-  web --> chat & runner
+  web --> chat & runner & speech
+  chat --> transcript
+  transcript --> db
+  protocols -. sentences .-> instant
   chat --> instant
   chat --> runner
   chat --> router
@@ -150,7 +162,14 @@ The model only asks. These limits are in the code, not in the instructions to th
 - It is stopped after 6 rounds, 8 tools or 2 invalid calls, and by the Stop button.
 - The page lists every tool that ran, so a claim with no tool behind it stands out.
 
-The conversation is kept in memory only. It is gone after a restart, and it is never logged.
+The last 40 questions and answers are stored in the database, for the web page and Discord separately,
+so the conversation goes on after a restart. An exchange with anything private in it is never stored,
+and "new chat" deletes what is. Nothing of it is ever logged.
+
+**What the model is told each time.** `Chat` puts these together: the built-in manner (a calm, dry
+butler who also says when a plan has a flaw), how to address the owner (`PAGE_ADDRESS`), the owner's own
+instructions if the model is local, what modules want it to know now, and what the memory recalls for
+this question.
 
 ## Which model answers
 
@@ -255,11 +274,75 @@ flowchart TD
 - **Messages written while the bot is not running are not answered later.** Reminders and other notices
   wait in the outbox.
 
+## How the dashboard works
+
+`/dashboard` is a second page on the same server, made to stay open on a screen. It shows what every
+module has to say, and every module can be missing.
+
+```mermaid
+flowchart LR
+  subgraph modules
+    tile[add_tile: title and rows]
+    names[add_shortcuts: names that run something]
+  end
+  outbox[(outbox)] --> state
+  tile --> state["/api/dashboard"]
+  names --> state
+  state -- every 5 seconds --> screen[dashboard.js]
+  screen --> left[left: about you] & right[right: about the world] & globe[globe and the main line] & buttons[bottom: protocols and actions]
+  buttons --> chat["/api/chat, like a typed sentence"]
+```
+
+- A module describes facts, not pictures: a `Tile` has rows with a text, a value, a share for a bar and
+  perhaps one button. The dashboard draws them all in the same way.
+- A tile that crashes says "This could not be read." The others stay.
+- The globe marks the place of the weather. Its rings show the state of P.A.G.E: calm, listening,
+  thinking or speaking. It stands still if the device asks for less motion, and shows no invented data.
+- Everything is served by P.A.G.E itself. The page loads nothing from the internet.
+
+## How talking in the browser works
+
+```mermaid
+sequenceDiagram
+  actor Owner
+  participant page as dashboard in the browser
+  participant voice as adapters/web/voice
+  participant speech as adapters/speech
+  participant chat as core/chat
+  Owner->>page: "Voice"
+  page->>voice: open the speech models
+  Owner->>page: Page, system status.
+  Note over page: a pause ends the sentence
+  page->>voice: the recording of this sentence
+  voice->>speech: turn into text
+  alt the name is missing
+    voice-->>page: nothing, it was not meant for P.A.G.E
+  else
+    voice-->>page: "system status."
+    page->>chat: the same as typing it
+    page->>voice: read out the answer
+    voice->>speech: turn into sound
+    voice-->>page: the sound
+    Note over page: for 8 seconds a reply needs no name
+  end
+```
+
+- **Recordings go only to P.A.G.E's own machine,** are turned into text there and are not stored. Sentences
+  without "Page" or "Hey Page" are dropped after that.
+- **Anyone near the microphone can speak.** P.A.G.E does not recognise voices, so switch the voice off when
+  others are around. Approvals always need a press of the button.
+- While it speaks, it does not listen, so that it does not hear itself. "Stop" ends the speech.
+- Browsers allow the microphone only on the machine itself (`127.0.0.1`) or over HTTPS.
+- Its own messages are read out too while the voice is on.
+
 ## What P.A.G.E does without being asked
 
 ```mermaid
 flowchart LR
   jobs[jobs: every few seconds] --> job[a job of a module, such as due reminders]
+  jobs --> initiative[initiative: every minute]
+  signals[signals of all modules: ice, a finished job, a meeting soon] --> initiative
+  initiative -- new, and not a quiet hour --> notifier
   job --> notifier[notifier of that module]
   notifier --> outbox[(outbox: core_notices)]
   outbox --> page[web page]
@@ -278,6 +361,12 @@ Modules never import each other. They meet in the core, which copes with any of 
 | offer actions | `add_tool` | The chat model, sentences and the page. A model can use tools of several modules in one answer |
 | tell the chat model how to behave now | `add_guidance` | `Chat`, before every question to a model |
 | add to the briefing | `add_section` | Any module that asks `context.sections()` |
+| tell the chat model what is known about a question | `add_recall` | `Chat`, before every question to a model |
+| show facts on the dashboard | `add_tile` | The dashboard |
+| notice something worth saying | `add_signals` | Any module that asks `context.signals()`, which is `initiative` |
+| let names chosen by the owner run its tools | `add_shortcuts` | `InstantRoute` and the dashboard |
+| run sentences as if they were typed | `context.sentences()` | The module, which is `protocols` |
+| make a backup | `context.back_up` | The module, which is `machine` |
 | send a message by itself | `context.notifier` | `Outbox` |
 | work regularly | `add_job` | `JobRunner` |
 | use a language model itself | `context.model` | The module |
@@ -294,16 +383,20 @@ flowchart LR
     switches[core_modules: what is switched off]
     quota[core_usage, core_limits, core_choices: cloud quota and the owner's switch]
     notices[core_notices, core_cursors: messages and who got them]
+    talk[core_chat: the latest conversation, without anything private]
     f[focus_sessions]
-    p[projects_items, projects_files, projects_tasks]
+    p[projects_items, projects_files, projects_tasks, projects_roles]
+    m[memory_topics, memory_facts]
+    more[one or more tables each: world, machine, protocols, initiative, ...]
     c[calendar_events, calendar_status]
     t[thinking_...]:::later
   end
   focus[focus] --> f
   projects[projects] --> p
   calendar[calendar] --> c
+  memory[memory] --> m
   thinking[thinking partner]:::later -.-> t
-  core[core] --> history & switches & notices & quota
+  core[core] --> history & switches & notices & quota & talk
   classDef later stroke-dasharray: 5 5
 ```
 
@@ -325,6 +418,11 @@ moment.
 | `page web` | Runs the web page, for this machine only | `serve` |
 | `page key` | Shows the sign-in key of the web page. `--new` replaces it | `sign_in_key` |
 | `page discord` | Answers on Discord until stopped. `--set-token` stores the bot token, `--download-speech` fetches the speech models | `serve` |
+| `page cloud-key` | Stores the key for Gemini | `save_key` |
+| `page search-key` | Stores the key for web search by agents | `save_search_key` |
+| `page memory export <folder>` | Copies the memory out as Markdown files with an index | `MemoryService.export` |
+| `page machine watch <name> ...`, `unwatch`, `jobs` | Follows a long job by the log it writes | `MachineService` |
+| `page actions example`, `check` | Creates the list of programs that P.A.G.E may start, or shows it | `ActionsInFile` |
 | `page say <sentence>` | Sends one message from a terminal and prints the answer | `Chat` |
 | `page module list` | Shows every module and its state | `Modules.all` |
 | `page module on <name>`, `off <name>` | Switches a module, keeping its data | `Modules.switch` |
@@ -344,7 +442,7 @@ The [runbook](runbook.md) shows when to use them.
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `MODULES` | The installed modules, one line each. The calendar's line also gives it iCloud to read from | `cli` |
+| `MODULES` | The installed modules, one line each. The lines with a `_load_...` function also give the module its adapter, such as iCloud, the weather or this computer | `cli` |
 | `build_router` | Connects the models that are set up. Another cloud service is a change here and one new file | `cli` |
 | `with_call` | The same modules, but with a discord module that can really join a call | `cli` |
 | `check_models` | What `page doctor` says about the models | `cli` |
@@ -366,12 +464,16 @@ It listens on this machine only. Reaching it from another device needs a private
 | `create_app` | Builds the web application from the modules, the sign-in key and the router | `serve`, tests |
 | `CHANNEL` | The name of the web page in the outbox | This file |
 | `HOST` | The only address it listens on, `127.0.0.1` | `serve`, `cli` |
-| `TIME_LIMIT_SECONDS` | How long the page waits for one answer | This file |
+| `TIME_LIMIT_SECONDS`, `VOICE_LIMIT_SECONDS` | How long the page waits for one answer, and for hearing or speaking | This file |
 | `LARGEST_BODY` | The largest request it accepts | This file |
 
 | Address | What it does | Passes to |
 | --- | --- | --- |
-| `GET /`, `/page.js`, `/page.css` | The page itself. The only part that needs no sign-in, apart from signing in | |
+| `GET /`, `/dashboard` and the files in `static/` | The two pages themselves. The only part that needs no sign-in, apart from signing in | |
+| `GET /api/dashboard` | The tiles of all modules, the names that run something, the latest messages and whether there is a voice | `Modules.tiles`, `InstantRoute.shortcuts` |
+| `POST /api/voice` | Opens the speech models | `WebVoice.wake` |
+| `POST /api/voice/heard` | Takes the recording of one sentence and returns its words, or nothing if it was not for P.A.G.E | `WebVoice.hear` |
+| `GET /api/voice/speech` | The latest answer as sound, or one of the messages with `?notice=` | `WebVoice.say` |
 | `POST /api/login`, `/api/logout` | Signs a browser in or out | `access.py` |
 | `GET /api/state` | The modules with their states, example sentences and the models | `Modules`, `InstantRoute`, `Router` |
 | `GET /api/chat` | The conversation so far, and whether an answer is on its way | `Chat.view` |
@@ -390,6 +492,23 @@ The files in `adapters/web/static/` are the page: `index.html` is the structure,
 and `page.js` the behaviour. `page.js` loads the panel of each module and gives it four functions:
 `run` (run a tool, asking for approval if needed), `say` (show a notice), `fail` (show an error) and
 `time` (show a time in the configured zone).
+
+| File in `static/` | What it does |
+| --- | --- |
+| `connection.js` | Talks to the server. Both pages use it |
+| `dashboard.html`, `dashboard.css`, `dashboard.js` | The dashboard: its structure, look and behaviour |
+| `globe.js`, `land.js` | Draws the globe and its rings, and where there is land (from Natural Earth, which is in the public domain) |
+| `voice.js`, `microphone.js` | Finds sentences in what the microphone hears, and plays answers |
+| `saira-*.woff2`, `saira-LICENSE.txt` | The typeface Saira Semi Condensed and its open licence |
+
+### `adapters/web/voice.py`: hearing and speaking for the browser
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `WebVoice` | `wake` opens the speech models at the first use, `hear` turns a recording into a sentence for P.A.G.E or nothing, `say` turns a text into a sound file | `create_app` |
+| `latest_answer` | What to read out after a question, also that an approval is waiting | `create_app` |
+| `LoadSpeech` | The type of the function that opens the speech models | `cli`, `create_app` |
+| `LARGEST_RECORDING` | The largest recording it accepts, about 25 seconds | `create_app` |
 
 ### `adapters/discord/bot.py`: the bot
 
@@ -425,11 +544,8 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `split_message` | Cuts long text into several messages | `Bot` |
 | `literally` | Switches off formatting, so nothing in an approval can be hidden | `Bot` |
-| `addressed` | Decides whether a sentence was meant for P.A.G.E, and removes its name | `Bot` |
-| `for_speech` | Leaves out what sounds bad, and shortens long answers | `Bot` |
-| `LONGEST_MESSAGE`, `LONGEST_SPOKEN` | The limits, in characters | This file |
+| `LONGEST_MESSAGE` | The limit of one message, in characters | `Bot` |
 
 ### `adapters/discord/access.py`: the bot token
 
@@ -437,6 +553,15 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 | --- | --- | --- |
 | `save_token`, `read_token` | Store and read the token in the data folder, readable only by this user | `cli` |
 | `TOKEN_NAME` | The name of that file, `discord-token` | This file |
+
+### `adapters/speech/text.py`: what is said, and how it is read out
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `addressed` | Decides whether a sentence was meant for P.A.G.E, and removes its name | `Bot`, `WebVoice` |
+| `for_speech` | Leaves out what sounds bad, puts pauses between lines, and shortens long answers | `Bot`, `WebVoice` |
+| `split_message` | Cuts long text into several pieces | `Bot`, this file |
+| `LONGEST_SPOKEN` | How much of an answer is read out, in characters | This file |
 
 ### `adapters/speech/local.py`: hearing and speaking
 
@@ -453,6 +578,12 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 | `download_models` | Fetches what is missing, and refuses a file that is not the tested one | `cli` |
 | `model_folder` | Where a model is, or the reason why it cannot be used | `LocalSpeech` |
 | `FOLDER` | `speech`: the folder for models in the data folder | This file |
+
+### `adapters/keys.py`: files with a key in them
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `save_secret`, `read_secret` | Store a key in a file that only this user can read, and refuse one that others can read | `gemini`, `internet/web` |
 
 ### `adapters/models/stream.py`: reading an answer as it is written
 
@@ -478,6 +609,47 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 | `SILENCE_SECONDS` | How long the model may say nothing | This file |
 | `CONTEXT_TOKENS` | How much text the model can take in at once | This file |
 
+### `adapters/internet/fetch.py`: visiting an address
+
+Everything from the open internet comes through here. It refuses addresses inside the owner's network
+or machine, also after a redirect, so no page or feed can make P.A.G.E look there.
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `Fetcher` | `get` visits a public address, `post` asks a service. Limits the time, the size and the redirects | `OnlineWorld`, `OnlineWeb` |
+| `Answer` | What came back, and from where in the end | `OnlineWorld`, `OnlineWeb` |
+| `find_addresses`, `Finder` | Turn a host name into numbers, and the type of such a function | `Fetcher` |
+| `TIME_LIMIT_SECONDS`, `LARGEST_ANSWER` | The limits for one visit | This file |
+
+### `adapters/internet/world.py`: weather and news
+
+The weather comes from [Open-Meteo](https://open-meteo.com) (CC BY 4.0), which needs no account and is free
+for private use.
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `OnlineWorld` | A `WorldSource`. `find_place` looks up a town, `weather` reads the next days, `headlines` reads an RSS or Atom feed | `app` |
+| `FORECAST_URL`, `PLACES_URL` | The two addresses of Open-Meteo | This file |
+| `MOST_HEADLINES` | How many it takes from one feed | This file |
+
+### `adapters/internet/web.py`: searching and reading pages
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `OnlineWeb` | A `WebReader`. `search` asks Tavily, `read` turns a page into plain text. It cannot sign in, send forms or run scripts | `app` |
+| `page_text` | What a reader sees of a page, without menus and scripts | `OnlineWeb` |
+| `save_search_key`, `read_search_key` | Keep the key for the search service | `cli`, `OnlineWeb` |
+| `KEY_NAME` | The name of that file, `search-key` in the data folder | This file |
+| `SEARCH_URL`, `MOST_RESULTS`, `MOST_SEARCHES_A_DAY` | Where it searches, how much it takes, and how often at most | This file |
+
+### `adapters/machine/local.py`: this computer
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `LocalMachine` | A `Machine` that only looks: `vitals` for load, memory, disk, graphics cards and battery, `file_end` for the end of a log | `app` |
+| `LocalStarter` | A `Starter`. Runs one program with fixed arguments and without a shell, so nothing in them is interpreted | `app` |
+| `LONGEST_END`, `START_LIMIT_SECONDS` | How much of a log it reads, and how long a program may take | This file |
+
 ### `adapters/calendars/icloud.py`: the iCloud calendar
 
 It sends only requests that read, and sends the password only to addresses of iCloud.
@@ -500,12 +672,13 @@ It sends only requests that read, and sends the password only to addresses of iC
 | `is_signed_in` | Whether a request has that cookie | `create_app` |
 | `is_from_the_page` | Whether a change came from our page and not from another website | `create_app` |
 | `COOKIE`, `KEY_NAME` | The names of the cookie and of the key file | `create_app`, this file |
+| `RECORDING` | The type of content of a recording, which a foreign website cannot send unnoticed | `create_app` |
 
 ### `core/modules.py`: loads the modules
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `Modules` | Loads every module on its own and gives access to those that work. `all` lists them, `tool` and `command` find something by name, `migrate`, `switch` and `purge` change things, `leftovers` finds data of removed modules, `refresh` notices changes by another process, and `guidance` and `sections` collect what modules add to the chat and the briefing | Everything outside modules |
+| `Modules` | Loads every module on its own and gives access to those that work. `all` lists them, `tool` and `command` find something by name, `migrate`, `switch` and `purge` change things, `leftovers` finds data of removed modules, `refresh` notices changes by another process, and `guidance`, `recall`, `sections`, `tiles`, `signals` and `shortcuts` collect what modules add. `back_up` makes a backup for them | Everything outside modules |
 | `ModuleSource` | A module's name and how to import it | `app`, tests |
 | `installed` | The source of a module in `src/page/modules/` | `app` |
 | `Module` | One module with its state, its registry and the reason if it failed | `cli`, `web`, `doctor` |
@@ -518,10 +691,15 @@ It sends only requests that read, and sends the password only to addresses of iC
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `Registry` | Collects what one module adds: `add_migrations`, `add_tool`, `add_phrase`, `add_command`, `add_job`, `add_guidance`, `add_section` and `set_panel` | Modules, `Modules` |
-| `Context` | What a module builds its service from: settings, clock, a database locked to its tables, its notifier, all briefing sections, and a model if there is one | Modules |
+| `Registry` | Collects what one module adds: `add_migrations`, `add_tool`, `add_phrase`, `add_command`, `add_job`, `add_guidance`, `add_recall`, `add_section`, `add_tile`, `add_signals`, `add_shortcuts` and `set_panel` | Modules, `Modules` |
+| `Context` | What a module builds its service from: settings, clock, a database locked to its tables, its notifier, all briefing sections and signals, the typed sentences, a way to make a backup, and a model if there is one | Modules |
 | `Guidance` | Instructions for the chat model, and whether the conversation needs a strong model or must stay private | Modules, `chat` |
 | `Section` | One module's part of the briefing | Modules |
+| `Tile`, `Row`, `Button`, `Place` | One module's part of the dashboard: rows of facts, perhaps with a button, on the side about the owner or about the world | Modules, `server` |
+| `Signal` | Something the owner may want to hear about unasked. The same key is told once. An urgent one also comes in quiet hours | Modules, `initiative` |
+| `Shortcut`, `ShortcutSource` | A name that runs a tool, such as "good night", and how the result is worded | `protocols`, `actions`, `InstantRoute` |
+| `Reply` | The answer to a typed sentence, and which tool ran | `InstantRoute`, `chat` |
+| `Sentences` | The interface for running typed sentences | `protocols`; implemented by `InstantRoute` |
 | `Tool` | An action: input model, handler, access level, what it would do if it needs approval, and whether it is private | Modules, `runner` |
 | `Access` | `READ`, `ADD` or `NEEDS_APPROVAL`: whether the owner must approve a call | `Tool`, `runner` |
 | `Command` | A subcommand of `page` | Modules, `cli` |
@@ -557,12 +735,20 @@ It sends only requests that read, and sends the password only to addresses of iC
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `Chat` | `send` takes a message and tries the instant route, then the models that the router lists. `view` shows where things stand, `decide` answers an approval, `set_private` keeps what follows local, `ask_cloud` puts the last question to a cloud model too, `stop` and `clear` do what they say | `web`, `cli` |
+| `Transcript` | The interface of what keeps the conversation | `Chat`; implemented by `StoredTranscript` |
 | `ChatView`, `Line`, `Who` | What the page shows: lines by the owner, the assistant, a tool or a problem | `web`, `cli` |
 | `Approval` | A call that waits for the owner, with its exact effect | `ChatView` |
 | `Start`, `in_background` | How the slow work is run: in a thread, or at once for `page say` and tests | `Chat` |
 | `INSTRUCTIONS_NAME` | `instructions.md` in the data folder: the owner's own instructions, added to the built-in ones | `Chat` |
 | `MAX_MESSAGE`, `MAX_HISTORY`, `MAX_CLOUD_HISTORY` | The longest message, and how much of the conversation a local and a cloud model see | `Chat`, `web` |
 | `MAX_ROUNDS`, `MAX_CALLS`, `MAX_INVALID_CALLS` | When a model that gets nowhere is stopped | `Chat` |
+
+### `core/transcript.py`: keeps the conversation
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `StoredTranscript` | Loads, adds to and clears the conversation of one channel, in the table `core_chat`. `Chat` never gives it a private exchange | `server`, `Bot` |
+| `KEPT_EXCHANGES` | How many questions with their answers it keeps | This file |
 
 ### `core/router.py`: which model answers
 
@@ -598,8 +784,8 @@ It sends only requests that read, and sends the password only to addresses of iC
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `InstantRoute` | `answer` runs the tool whose pattern matches the whole sentence. If none does, or two tools do, it runs nothing. `examples` lists sentences that work now | `chat`, `web` |
-| `Reply` | The answer, and which tool ran | `chat` |
+| `InstantRoute` | `answer` looks for a name that the owner chose, such as a protocol, and then for the one tool whose pattern matches the whole sentence. If there is none, or two, it runs nothing. `tool_for` only says what would run, `examples` lists sentences that work now, and `shortcuts` the names | `chat`, `server`, `protocols` |
+| `plain_name` | How names are compared: "Good night!" is "good night" | `protocols`, this file |
 | `MAX_SENTENCE` | The longest sentence it reads | `chat` |
 
 ### `core/phrases.py`: sentence patterns
@@ -621,7 +807,7 @@ rules, so there is nothing to train.
 | --- | --- | --- |
 | `load_settings` | Reads and checks the `PAGE_*` environment variables | `cli` |
 | `Settings` | The checked values, plus the database path, time zone and allowed host names | `cli`, `web`, modules |
-| `PREFIX`, `DATABASE_NAME` | `PAGE_` and `page.sqlite3` | This file |
+| `PREFIX`, `DATABASE_NAME`, `BACKUP_FOLDER` | `PAGE_`, `page.sqlite3` and `backups`, the folder for backups that P.A.G.E makes when asked in the chat | This file |
 
 ### `core/db.py`: the database connection
 
@@ -683,6 +869,10 @@ rules, so there is nothing to train.
 | `Notifier` | The interface of anything that sends the owner a message | Modules; the real one is `ModuleNotifier` |
 | `CalendarProvider` | The interface of a calendar service that P.A.G.E reads | `CalendarService`; the real one is `ICloudCalendar` |
 | `RemoteCalendar` | One calendar as a service sent it: a name and iCalendar texts | `CalendarProvider` |
+| `WorldSource`, `FoundPlace`, `WeatherHour`, `Headline` | The interface of anything that knows the weather and the news, and what it returns | `WorldService`; the real one is `OnlineWorld` |
+| `WebReader`, `SearchResult` | The interface of anything that searches and reads the web | The agents; the real one is `OnlineWeb` |
+| `Machine`, `Vitals`, `GraphicsCard`, `FileEnd` | The interface of the computer that P.A.G.E runs on, and what it tells | `MachineService`; the real one is `LocalMachine` |
+| `Starter` | The interface of anything that starts a program | `ActionService`; the real one is `LocalStarter` |
 | `PageError` | An expected failure: a code for the log and a message for people | Everything |
 
 ## Inside a module
@@ -738,6 +928,7 @@ worked out when somebody looks. So a timer survives restarts and still ends at t
 | `focus_delete` | Deletes one session | None, on purpose | needs approval |
 
 - **Table:** `focus_sessions`. The database itself allows only one session that is not finished.
+- **Dashboard:** the open session with the time left.
 - **Other modules it uses:** none.
 
 ### `modules/focus/models.py`: shapes
@@ -856,7 +1047,7 @@ stateDiagram-v2
 - **Sentences** cover only plain times. "Remind me to call Ada on Friday" goes to a model, because a pattern
   would lose the day without saying so.
 - **Private ones** are listed as "(private)", unless the chat is private.
-- **Other modules it uses:** none. It adds two parts to the briefing.
+- **Other modules it uses:** none. It adds two parts to the briefing, and "To do" to the dashboard.
 
 ### `modules/reminders/models.py`: shapes
 
@@ -1083,7 +1274,8 @@ sequenceDiagram
   worker->>Owner: message: the draft is ready
 ```
 
-**What an agent can do.** It reads the files of its own project, and it writes one document. Its
+**What an agent can do.** It reads the files of its own project and, if the web is set up, searches the
+web and opens public pages. It writes one document. Its
 answer *is* the document, so there is no tool with which it could change, send, publish or buy
 anything. It never sees the chat, other projects or P.A.G.E's other tools. These limits are in the
 code:
@@ -1092,12 +1284,30 @@ code:
 | --- | --- |
 | Agents working at the same time | 1. The database itself refuses a second |
 | Tasks that are open at once | 10 |
-| Rounds with the model | 8. In the last one it gets no tool, so it has to write |
+| Rounds with the model | 8, or 14 with the web. In the last one it gets no tool, so it has to write |
 | Files it may read | 10 times, 16,000 characters in total |
+| Web | 6 searches, and 10 pieces of pages with 30,000 characters in total |
 | Time | 30 minutes |
 
-An agent has no internet access. It is told to mark numbers from memory as estimates, but a model can
-get that wrong, so check them.
+**Which roles there are.** Five come with P.A.G.E: analyst, planner, researcher, writer and reviewer. Any
+other can be described in one or two sentences, such as "a tax adviser who knows small companies". It
+is kept for the next time. A role changes only what the agent is told, never what it can do.
+
+**How it uses the web.** Only with a search key, or for addresses that are in the task itself.
+
+```mermaid
+flowchart LR
+  task[addresses in the task] --> known[addresses it may open]
+  search[web_search] -- results --> known
+  known --> open[web_open: text of a page]
+  open -- links in the page --x known
+  open --> document[document with links]
+  document --> check[links that it never opened are listed as a warning]
+```
+
+A page cannot make it visit an address that the page made up, because such an address could carry words
+from the project away. The words of a search do go to the search service. Facts from memory are
+to be marked as estimates, but a model can get that wrong, so check them.
 
 **Which model it uses.** Whatever `context.model` is. If that is a cloud model, the task and the files
 that the agent reads go to that cloud. When the free quota is used up, the task waits for 15 minutes
@@ -1140,12 +1350,16 @@ cancel its task first.
 | `projects_delegate` | Hands a task to an agent | None | add |
 | `projects_agents` | Shows the latest tasks of all projects | "what are my agents doing" | read |
 | `projects_cancel` | Stops a task | None | add |
+| `projects_roles` | Lists the roles | "which roles are there" | read |
+| `projects_add_role` | Describes a new role | None | add |
+| `projects_delete_role` | Deletes a role that was added | None | needs approval |
 
-- **Tables:** `projects_items`, `projects_files` and `projects_tasks`. Deleting a project deletes its
+- **Tables:** `projects_items`, `projects_files`, `projects_tasks` and `projects_roles`. Deleting a project deletes its
   files and tasks.
 - **Other modules it uses:** none. An idea from another module arrives as text from the chat model.
 - **What it uses from the core:** `context.model` for the agents, `context.notifier` for the messages,
-  the job `projects_work`, and a "Projects" section in the briefing that lists unread drafts.
+  the job `projects_work`, a "Projects" section in the briefing that lists unread drafts, an "Agents"
+  tile, and a signal when a draft has waited for two days.
 
 ### `modules/projects/models.py`: shapes
 
@@ -1154,7 +1368,9 @@ cancel its task first.
 | `CreateProject`, `ChosenProject`, `EditProject`, `ArchiveProject`, `NoInput` | Inputs of the project tools | `tools`, `service` |
 | `SaveFile`, `ChosenFile`, `ReadFile`, `ReplaceFile`, `RenameFile` | Inputs of the file tools. They also check that a file name is safe | `tools`, `service` |
 | `Delegate`, `ChosenTask` | Inputs of the agent tools | `tools`, `service` |
-| `AgentName` | `ANALYST`, `PLANNER`, `WRITER` or `REVIEWER` | `Delegate`, `agents` |
+| `AddRole`, `ChosenRole` | Inputs of the role tools | `tools`, `service` |
+| `Role`, `RoleList` | A role with its description, and all of them | `agents`, `service`, `panel.js` |
+| `DEFAULT_ROLE` | `analyst` | `Delegate` |
 | `TaskStatus` | `WAITING`, `WORKING`, `DONE`, `FAILED` or `CANCELLED` | All files of the module |
 | `Project`, `ProjectFile`, `Task` | A project, file or task as stored | `repository`, `service`, `worker` |
 | `ProjectSummary`, `ProjectList`, `ProjectDetails` | Results about projects | `service`, `panel.js` |
@@ -1168,17 +1384,19 @@ cancel its task first.
 | --- | --- | --- |
 | `ProjectService` | One method per tool, `describe_...` for the approval questions, `briefing` for the briefing and `all_files` for the export. Finds a project by part of its name, except for what needs approval | `tools`, `cli`, `register` |
 | `Store` | The interface of where projects are kept | `ProjectService` |
-| `MOST_OPEN_TASKS` | 10 | `ProjectService` |
+| `MOST_OPEN_TASKS`, `MOST_ROLES` | 10 and 50 | `ProjectService` |
+| `FORGOTTEN_AFTER` | When an unread draft is worth a word | `ProjectService` |
 
 ### `modules/projects/agents.py`: what an agent is
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `run_agent` | Does one task: asks the model, lets it read files, and returns the document | `worker` |
+| `run_agent` | Does one task: asks the model, lets it read files and the web, and returns the document | `worker` |
+| `BUILT_IN_ROLES` | The roles that come with P.A.G.E | `ProjectService` |
 | `MAX_ROUNDS`, `MAX_READS`, `MAX_MATERIAL` | The limits in the table above | `run_agent` |
+| `MAX_ROUNDS_ON_THE_WEB`, `MAX_SEARCHES`, `MAX_PAGES`, `MAX_WEB_MATERIAL` | The limits for the web | `run_agent` |
 
-To add an agent, add its name to `AgentName` and its description to `_ROLES` here, mention it in
-`Delegate`, and add it to the list in `panel.js`.
+To add a role for good, add one entry to `BUILT_IN_ROLES`.
 
 ### `modules/projects/worker.py`: does the waiting tasks
 
@@ -1192,7 +1410,7 @@ To add an agent, add its name to `AgentName` and its description to `_ROLES` her
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `SqliteProjects` | Reads and writes all three tables, for the service and for the worker. A worker can finish only a task that is still its own | `register` |
+| `SqliteProjects` | Reads and writes all four tables, for the service and for the worker. A worker can finish only a task that is still its own | `register` |
 
 ### `modules/projects/tools.py`: tools and sentences
 
@@ -1206,6 +1424,405 @@ To add an agent, add its name to `AgentName` and its description to `_ROLES` her
 | --- | --- | --- |
 | `add_command` | Adds `page projects` to the registry | `register` |
 | `export` | Writes every file of a project into a new or empty folder | `add_command` |
+
+## Module: memory
+
+Remembers things about the owner over months. It works like a folder of notes with a table of contents:
+one short index goes to the model with every question, and a topic is read only when it is needed. So
+the memory can grow without making every question longer.
+
+```mermaid
+flowchart TD
+  question[a question to the chat] --> recall[recall]
+  index[index: one line per topic, saying when to look there] --> recall
+  recall -- the whole index --> model
+  recall -- up to 5 facts whose words fit --> model
+  model -- the line of a topic fits --> read[memory_read: that topic]
+  read --> model
+  model -- something worth keeping --> save{personal?}
+  save -- no --> facts[(saved at once, and can be undone)]
+  save -- yes --> approve[the owner approves it word for word] --> private[(private fact)]
+```
+
+The model decides which topics to open. The facts whose words fit are added by P.A.G.E itself, because a
+small model does not always think of looking.
+
+| Tool | What it does | Example sentence | Access |
+| --- | --- | --- | --- |
+| `memory_save` | Remembers an everyday fact at once, under a topic | None, a model does it | add |
+| `memory_save_personal` | Remembers something personal | None, on purpose | needs approval |
+| `memory_index` | Shows the topics | "what do you remember about me" | read |
+| `memory_read` | Reads one topic | None | read |
+| `memory_private` | The same with its private facts | None | read, private |
+| `memory_find` | Searches by words | None | read |
+| `memory_undo` | Takes back what was remembered last, within a day | "forget that" | add |
+| `memory_undo_one` | Takes back one recent fact. The Undo button of the dashboard | None | add |
+| `memory_forget` | Deletes a fact for good | None, on purpose | needs approval |
+
+- **Tables:** `memory_topics` and `memory_facts`.
+- **Private facts** never go to a cloud model, and it also does not learn the names of topics that hold
+  nothing else. A list of words such as "salary" or "doctor" refuses to save a personal thing without
+  approval, in case the model misjudges it. The list cannot know every case.
+- **Dashboard:** what was remembered within a day, each with an Undo button.
+- **`page memory export <folder>`** writes the index and the topics as linked Markdown files.
+- **Other modules it uses:** none. The advisor keeps its own memory, apart from this one.
+
+### `modules/memory/models.py`: shapes
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `SaveFact`, `ReadTopic`, `FindFacts`, `ChosenFact`, `NoInput` | The inputs of the tools | `tools`, `service` |
+| `Topic`, `TopicList` | One line of the index, and all of it | `service`, `repository` |
+| `Fact`, `FactList` | One remembered sentence, and several | `service`, `repository` |
+| `Undone`, `Deleted` | The other results | `service`, `tools` |
+| `TopicName`, `LONGEST_FACT` | What a topic may be called, and the longest fact | This file |
+
+### `modules/memory/service.py`: the logic
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `MemoryService` | One method per tool. `recall` puts the index and the fitting facts together for a question, `tile` is for the dashboard, `export` for the command | `tools`, `cli`, `register` |
+| `Facts` | The interface of where the memory is kept | `MemoryService` |
+| `MOST_TOPICS`, `MOST_RECALLED` | 40 topics, because each costs a line in every question, and 5 facts | `MemoryService` |
+| `UNDO_WITHIN` | How long something can be taken back | `MemoryService` |
+
+### `modules/memory/repository.py`: the tables
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `SqliteFacts` | Reads and writes both tables | `register` |
+
+### `modules/memory/tools.py`: tools and sentences
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_tools` | Adds the tools and sentences above to the registry | `register` |
+
+### `modules/memory/cli.py`: the export command
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_command` | Adds `page memory` to the registry | `register` |
+
+## Module: world
+
+The weather where the owner is, and headlines about science and technology. A job reads both every half
+hour, and all answers come from that copy.
+
+| Tool | What it does | Example sentence | Access |
+| --- | --- | --- | --- |
+| `world_weather` | Now and three days | "what's the weather" | read |
+| `world_weather_elsewhere` | The same for another town | "weather in Springfield" | read |
+| `world_set_place` | Sets where the owner is | "my place is Springfield" | add |
+| `world_news` | The newest headlines, taking turns between the feeds | "what's in the news" | read |
+| `world_feeds` | Lists the feeds | None | read |
+| `world_add_feed`, `world_remove_feed` | Change the feeds | None | needs approval |
+
+- **Tables:** `world_place`, `world_hours`, `world_feeds` and `world_headlines`. Three feeds are there from
+  the start: NASA, BBC Science and Hacker News.
+- **Job:** `world_update`. A feed that fails keeps its old headlines and does not hold up the others.
+- **Signals:** freezing rain, thunderstorms, or gusts of 75 km/h within 18 hours.
+- **Briefing:** weather and news. **Dashboard:** both, and the place on the globe.
+- **What leaves the machine:** the coordinates of the place go to Open-Meteo. A model is not told the
+  name of the owner's place.
+- **Other modules it uses:** none.
+
+### `modules/world/models.py`: shapes
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `NoInput`, `ChosenPlace`, `NewFeed`, `ChosenFeed` | The inputs of the tools | `tools`, `service` |
+| `Weather`, `DayWeather`, `PlaceSet` | The results about the weather | `service`, `tools` |
+| `News`, `NewsList` | A headline, and several | `service`, `tools` |
+| `Feed`, `FeedList` | A news feed, with the reason if it could not be read | `service`, `repository` |
+
+### `modules/world/service.py`: the logic
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `WorldService` | One method per tool. `update` is the job, `weather_lines` and `news_lines` are for the briefing, `signals` warns, `tile` is for the dashboard | `tools`, `register` |
+| `World` | The interface of where the copy is kept | `WorldService` |
+| `describe_day` | One day in one line | `tools`, this file |
+| `UPDATE_EVERY` | How often the job reads | `register` |
+| `STRONG_GUSTS`, `WARN_AHEAD` | When wind is worth a warning, and how far ahead it looks | `WorldService` |
+| `MOST_FEEDS`, `MOST_NEWS` | How many feeds there can be, and headlines in one answer | `WorldService` |
+
+### `modules/world/repository.py`: the tables
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `SqliteWorld` | Reads and writes all four tables | `register` |
+
+### `modules/world/tools.py`: tools and sentences
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_tools` | Adds the tools and sentences above to the registry | `register` |
+
+## Module: machine
+
+How the computer is doing that P.A.G.E runs on, and how far its long jobs are, such as calculations.
+
+```mermaid
+flowchart LR
+  program[a long calculation] --> log[(its log file)]
+  log -- every minute, only the end --> look[machine_look]
+  look -- a pattern finds the progress --> watches[(machine_watches)]
+  watches --> answer["how are my jobs: at 64%, about 2 h left"]
+  watches --> signal[signal: finished, or nothing new for 30 minutes]
+```
+
+It does not touch the job itself, so any program that writes a log can be followed.
+
+| Tool | What it does | Example sentence | Access |
+| --- | --- | --- | --- |
+| `machine_status` | Load, memory, disk, graphics cards, battery and jobs | "system status" | read |
+| `machine_jobs` | How far the jobs are, and how long they still take | "how are my jobs" | read |
+| `machine_back_up` | Makes a backup into the folder `backups` | "make a backup" | add |
+
+- **Table:** `machine_watches`. Only `page machine watch` adds to it, because an entry names a file on the
+  computer.
+- **Job:** `machine_look`, every minute.
+- **Signals:** a job that finished or is probably stuck, a nearly full disk, a hot graphics card, a low battery.
+- **Other modules it uses:** none.
+
+### `modules/machine/models.py`: shapes
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `NoInput`, `WatchJob`, `ChosenJob` | The inputs of the tools and the command | `tools`, `cli`, `service` |
+| `Watch` | A followed job as stored | `service`, `repository` |
+| `MachineStatus`, `JobStatus`, `JobList`, `BackupMade` | The results | `service`, `tools` |
+
+### `modules/machine/service.py`: the logic
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `MachineService` | `status`, `jobs` and `back_up` for the tools, `watch` and `unwatch` for the command, `look` is the job, `signals` and `tile` | `tools`, `cli`, `register` |
+| `Watches` | The interface of where the followed jobs are kept | `MachineService` |
+| `QUIET_AFTER` | When a silent log means that a job may be stuck | `MachineService` |
+| `FULL_DISK`, `HOT_CARD`, `LOW_BATTERY` | From when on something is a problem | `MachineService` |
+| `MOST_JOBS` | How many jobs can be followed | `MachineService` |
+
+### `modules/machine/repository.py`: the table
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `SqliteWatches` | Reads and writes `machine_watches` | `register` |
+
+### `modules/machine/tools.py`: tools and sentences
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_tools` | Adds the tools and sentences above to the registry | `register` |
+| `describe_job` | One job in one line | `cli`, this file |
+
+### `modules/machine/cli.py`: the command
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_command` | Adds `page machine` to the registry | `register` |
+
+## Module: actions
+
+Starts programs on the computer, such as locking it. Only what the owner wrote into `actions.json` in
+the data folder can run, exactly as it is written there.
+
+```mermaid
+flowchart LR
+  file[actions.json, written by the owner] --> list[names]
+  sentence["lock the laptop"] --> list
+  button[button on the dashboard] --> list
+  model[a model picks a name] --> list
+  list --> ask{asks first?}
+  ask -- no --> start[start the program, without a shell]
+  ask -- yes --> approval[Approve button] --> start
+```
+
+A model can only choose a name. It cannot change the program, add an argument or edit the file. The
+file is refused if other users of the computer could change it.
+
+| Tool | What it does | Example sentence | Access |
+| --- | --- | --- | --- |
+| `actions_list` | Lists the actions | "show my actions" | read |
+| `actions_run` | Runs one | Its name, such as "lock the laptop" | add |
+| `actions_run_with_approval` | Runs one that has `"ask": true` | None, on purpose | needs approval |
+
+- **Tables:** none.
+- **Other modules it uses:** none. A name can be a step of a protocol, if the action does not ask first.
+
+### `modules/actions/models.py`: shapes
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `NoInput`, `RunAction` | The inputs of the tools | `tools`, `service` |
+| `Action`, `ActionFile` | One action as the owner wrote it, and the whole file | `repository`, `service` |
+| `ActionInfo`, `ActionList`, `ActionDone` | The results | `service`, `tools` |
+
+### `modules/actions/service.py`: the logic
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `ActionService` | `overview`, `run` and `run_approved` for the tools, and `shortcuts` for the names | `tools`, `register` |
+| `Actions` | The interface of where the list is kept | `ActionService` |
+
+### `modules/actions/repository.py`: the file
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `ActionsInFile` | Reads the file each time, so changes count at once. `write_example` creates it, and never replaces one | `register`, `cli` |
+| `EXAMPLE`, `FILE_NAME` | The examples for a Windows laptop, and `actions.json` | This file |
+
+### `modules/actions/tools.py`: tools and sentences
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_tools` | Adds the tools and sentences above to the registry | `register` |
+
+### `modules/actions/cli.py`: the command
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_command` | Adds `page actions` to the registry | `register` |
+
+## Module: protocols
+
+One name for several things at once. "Good night" says what tomorrow brings, makes a backup and keeps
+P.A.G.E quiet for eight hours.
+
+```mermaid
+sequenceDiagram
+  actor Owner
+  participant instant as core/instant
+  participant service as protocols/service
+  participant others as tools of other modules
+  Owner->>instant: initiate the house party protocol
+  instant->>service: protocols_run
+  loop every step, also if one fails
+    service->>instant: the step, such as "system status"
+    instant->>others: the same as if it had been typed
+    others-->>service: the answer
+  end
+  service-->>Owner: all answers in one
+```
+
+A step is a sentence that P.A.G.E understands without a model. So a protocol works without internet, does
+the same every time, and can use any module, although it knows none. If a module is off, its
+step says so and the rest goes on.
+
+| There from the start | Steps |
+| --- | --- |
+| good morning | a greeting, the briefing |
+| good night | tomorrow's events, a backup, 8 hours of quiet |
+| deep work | 90 minutes of quiet and a timer |
+| house party | the computer and its jobs, the agents, the weather, the news |
+| welcome home | ends the quiet, open reminders, the agents |
+
+Say or type the name, with or without "run the ... protocol", or press its button on the dashboard. Add
+your own with "new protocol movie night: mute the sound; leave me alone for 3 hours", or describe it in
+the chat.
+
+| Tool | What it does | Example sentence | Access |
+| --- | --- | --- | --- |
+| `protocols_list` | Lists them with their steps | "show my protocols" | read |
+| `protocols_run` | Runs one | Its name | add, private |
+| `protocols_define` | Saves a new one from one line | "new protocol tea time: say The kettle is on" | add |
+| `protocols_save` | The same for a model | None | add |
+| `protocols_sentences` | Lists what can be a step | None | read |
+| `protocols_change`, `protocols_delete` | Change or delete one | None, on purpose | needs approval |
+| `protocols_say` | Says a fixed sentence, for use as a step | "say Welcome back" | read |
+
+- **Tables:** `protocols_items` and `protocols_steps`.
+- **Limits:** a step that needs approval cannot be saved, because such tools have no sentences. A protocol
+  cannot start a protocol. A step that nobody understands is refused when the protocol is saved.
+- **Private:** a protocol can read the calendar, so its result never goes to a cloud model.
+- **Other modules it uses:** none by name, only `context.sentences()`.
+
+### `modules/protocols/models.py`: shapes
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `NoInput`, `ChosenProtocol`, `RunProtocol`, `SaveProtocol`, `DefineProtocol`, `Say` | The inputs of the tools | `tools`, `service` |
+| `Protocol`, `ProtocolList`, `SentenceList` | A name with its steps, and the lists | `service`, `repository` |
+| `ProtocolRun`, `StepResult`, `Said`, `Deleted` | The other results | `service`, `tools` |
+| `MOST_STEPS` | 15 | This file |
+
+### `modules/protocols/service.py`: the logic
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `ProtocolService` | One method per tool, and `shortcuts` for the names | `tools`, `register` |
+| `Protocols` | The interface of where they are kept | `ProtocolService` |
+| `RUN`, `MOST_PROTOCOLS` | The name of the tool that runs one, and 50 | `tools`, `ProtocolService` |
+
+### `modules/protocols/repository.py`: the tables
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `SqliteProtocols` | Reads and writes both tables | `register` |
+
+### `modules/protocols/tools.py`: tools and sentences
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_tools` | Adds the tools and sentences above to the registry | `register` |
+
+## Module: initiative
+
+Lets P.A.G.E speak first. Other modules only notice things. This one decides whether to say them, by
+plain rules and without a model, so it costs nothing and invents nothing.
+
+```mermaid
+flowchart TD
+  look[every minute: what did the modules notice?] --> told{told before?}
+  told -- yes --> nothing[say nothing]
+  told -- no --> urgent{urgent?}
+  urgent -- yes --> say[one message with everything new]
+  urgent -- no --> quiet{quiet hours, or 10 messages within a day?}
+  quiet -- no --> say
+  quiet -- yes --> later[look again later: it is said then, if it is still true]
+```
+
+| Tool | What it does | Example sentence | Access |
+| --- | --- | --- | --- |
+| `initiative_quiet` | Stays quiet for a while | "leave me alone for 2 hours" | add |
+| `initiative_resume` | Ends that | "you can talk again" | add |
+| `initiative_hours` | Sets the hours of the night | "quiet hours from 22:00 to 7:30" | add |
+| `initiative_status` | Says when it is quiet | "when are you quiet" | read |
+
+- **Tables:** `initiative_told`, which keeps only keys and forgets them after 60 days, and `initiative_quiet`.
+- **Job:** `initiative_look`.
+- **Reminders and the daily briefing** do not pass through here. The owner asked for those, so they come in
+  quiet hours too.
+- **Other modules it uses:** none by name, only `context.signals()`.
+
+### `modules/initiative/models.py`: shapes
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `NoInput`, `BeQuiet`, `QuietHours` | The inputs of the tools | `tools`, `service` |
+| `Quiet` | When not to speak, as stored | `service`, `repository` |
+| `QuietView` | The result | `service`, `tools` |
+
+### `modules/initiative/service.py`: the logic
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `InitiativeService` | `look` is the job. One method per tool: `be_quiet`, `speak_again`, `set_hours` and `status` | `tools`, `register` |
+| `Told` | The interface of where it is kept what was said | `InitiativeService` |
+| `MOST_A_DAY`, `REMEMBER` | 10 messages that are not urgent, and how long a key is kept | `InitiativeService` |
+
+### `modules/initiative/repository.py`: the tables
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `SqliteTold` | Reads and writes both tables | `register` |
+
+### `modules/initiative/tools.py`: tools and sentences
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_tools` | Adds the tools and sentences above to the registry | `register` |
 
 ## Module: calendar
 
@@ -1244,6 +1861,8 @@ would look like free time.
 - **Job:** `calendar_sync`, every 15 minutes while `page web` runs. After Apple refuses the login it
   sends one message and tries again only after 6 hours.
 - **Briefing:** today's events.
+- **Dashboard:** today's events. **Signals:** an event that starts within 15 minutes, which is urgent, and
+  two events that overlap within the next day.
 - **Other modules it uses:** none.
 
 How events count:
@@ -1280,6 +1899,7 @@ It uses the libraries `icalendar` and `recurring-ical-events` for repetitions an
 | `CalendarService` | One method per tool, plus `connect` and `disconnect` for the command, `sync_regularly` for the job and `briefing` for the briefing | `tools`, `cli` |
 | `Events` | The interface of where the copy is kept | `CalendarService` |
 | `describe`, `describe_sync` | Put an event, or the result of a sync, into one line of text | `tools`, `cli` |
+| `SOON` | How long before an event it is worth saying | This file |
 | `SYNC_EVERY`, `RETRY_REFUSED` | How often the job reads the calendar, and how long it waits after a refused login | `tools`, this file |
 | `REFUSED` | The error code of a refused login | This file |
 | `DAYS_BACK`, `DAYS_AHEAD` | The period that the copy covers | This file |
