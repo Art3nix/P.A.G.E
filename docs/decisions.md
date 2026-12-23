@@ -82,7 +82,20 @@ These replace Phase 1 of the build guide, which was an inbox.
 33. **Sentences never drop a part they do not understand.** If a pattern would lose a date, there is no
     pattern, and a model gets the sentence.
 
-## Calendar
+### Projects and agents
+
+- **Private conversations cannot write to projects.** Agents and later chats may use a cloud model, and
+  a mark on each file would have to be checked in every place that reads one.
+- **An agent can only write a document.** Its answer is saved as a draft, and its one tool reads files
+  of its own project. So instructions hidden in a file can at worst spoil a draft.
+- **Project files are text in the database,** not files on the disk. They are part of every backup, and
+  no file name can lead outside the project. `page projects export` copies them out.
+- **Four agents to begin with:** analyst, planner, writer and reviewer. A developer and a tester need a
+  sandbox to run code in, and research needs internet access. Both come later, if wanted.
+- **Handing work to an agent needs no approval,** because it costs nothing and changes nothing. This
+  must be reconsidered before a paid model is ever used.
+
+### Calendar
 
 These replace the Google calendar of the build guide's Phase 3.
 

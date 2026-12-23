@@ -35,7 +35,8 @@ p { margin: 0 0 .75rem; }
 .grow { flex: 1 1 10rem; min-width: 0; overflow-wrap: anywhere; }
 .muted { color: var(--muted); font-weight: normal; }
 .bad { color: var(--bad); }
-input {
+pre { max-height: 24rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+input, select, textarea {
   display: block;
   width: 100%;
   min-height: 2.75rem;

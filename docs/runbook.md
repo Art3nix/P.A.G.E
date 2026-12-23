@@ -62,6 +62,22 @@ things private: tick "Private" on the page.
 `PAGE_CLOUD=false` switches the cloud off completely. `page doctor` shows what is set up. The page shows
 the requests used today, and the limit once Google has refused one.
 
+## Projects and agents
+
+Agents need a model and work only while `page web` runs. Ask for something longer in the chat, such as
+a business plan, or use the Projects card. A message appears when the draft is ready.
+
+```sh
+page say "what are my agents doing"
+page projects export "tea shop" /path/to/new/folder    # copies the files out of the database
+```
+
+Agents share the models with the chat, and take at most half of the free cloud quota of a day. With a
+local model, the chat is slower while one works. A private conversation cannot hand anything over.
+Cancel a task on the card or in the chat.
+
+`tests/fake_ollama.py` also plays this through: write "business plan" in the chat.
+
 ## Connect an iPhone calendar
 
 P.A.G.E reads the calendars that the iPhone keeps in iCloud. It never changes them.

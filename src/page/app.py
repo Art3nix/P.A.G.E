@@ -32,6 +32,7 @@ MODULES: tuple[ModuleSource, ...] = (
     installed("ideas"),
     installed("brainstorm"),
     installed("advisor"),
+    installed("projects"),
     installed("focus"),
 )
 
