@@ -162,6 +162,10 @@ class ListeningClient(discord.VoiceClient):
         self.ear = ear
         self._connection.add_socket_listener(self._on_packet)
 
+    def can_be_heard(self) -> bool:
+        """Whether the end-to-end keys are agreed. Before that, others cannot play the sound."""
+        return self._connection.dave_protocol_version == 0 or self._connection.can_encrypt
+
     async def _on_event(self, _: DiscordVoiceWebSocket, message: dict[str, object]) -> None:
         code, data = message.get("op"), message.get("d")
         if self.ear is not None and isinstance(code, int) and isinstance(data, dict):

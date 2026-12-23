@@ -22,7 +22,7 @@ from page.core.db import Database
 from page.core.errors import PageError
 from page.core.migrations import Migration, load_migrations
 from page.core.phrases import CompiledPhrase, Phrase, compile_phrase
-from page.core.ports import Clock, Notifier
+from page.core.ports import Clock, LaptopDoor, Notifier
 from page.core.provider import ModelProvider
 
 _NAME = re.compile(r"[a-z][a-z0-9_]*")
@@ -50,6 +50,16 @@ class Tool[Input: BaseModel]:
     """Whether cloud models must never see this tool or its results."""
     always: bool = False
     """Whether a model gets it with every question. This costs room, so only for a few."""
+    slow: bool = False
+    """Whether it can take longer than a few seconds, so that the chat must not wait for it."""
+
+
+class Sourced(BaseModel):
+    """A tool result that comes from places where the owner can check it, such as files."""
+
+    def sources(self) -> list[str]:
+        """Name each place. The chat shows them, whether or not the model does."""
+        raise NotImplementedError
 
 
 @dataclass(frozen=True)
@@ -151,6 +161,11 @@ class Signal:
     text: str
     urgent: bool = False
     """Whether it may interrupt at night or while the owner wants quiet."""
+    event: str = ""
+    """What kind of thing this is, if schedules can wait for it. One of the `events` that the module
+    gave to `add_signals`."""
+    silent: bool = False
+    """Only for schedules. The owner is not told, or knows already."""
 
 
 @dataclass(frozen=True)
@@ -204,6 +219,8 @@ class Context:
     """A language model for the module's own work, if there is one."""
     signals: Callable[[], list[Signal]] = list[Signal]
     """Collects what all modules noticed."""
+    events: Callable[[], dict[str, str]] = dict[str, str]
+    """Every kind of event that a signal can have now, with what it means."""
     sentences: Callable[[], Sentences | None] = lambda: None
     """The instant route. Ask for it when it is needed: it starts after the modules."""
     back_up: Callable[[], str] = _no_backup
@@ -242,9 +259,11 @@ class Registry:
     signals: list[Callable[[], list[Signal]]] = field(
         default_factory=list[Callable[[], list[Signal]]]
     )
+    events: dict[str, str] = field(default_factory=dict[str, str])
     shortcuts: list[ShortcutSource] = field(default_factory=lambda: list[ShortcutSource]())
     panel: Traversable | None = None
     topic: Topic | None = None
+    laptop: LaptopDoor | None = None
 
     def add_migrations(self, folder: Traversable) -> None:
         if self.migrations:
@@ -301,9 +320,15 @@ class Registry:
         """Show facts on the dashboard. `function` is asked every few seconds, so be quick."""
         self.tiles.append(function)
 
-    def add_signals(self, function: Callable[[], list[Signal]]) -> None:
-        """Say what the owner should hear about unasked. Asked every minute, so it must be quick."""
+    def add_signals(
+        self, function: Callable[[], list[Signal]], events: Mapping[str, str] | None = None
+    ) -> None:
+        """Say what the owner should hear about unasked. Asked every minute, so it must be quick.
+
+        `events` names the kinds that schedules can wait for, such as `{"done": "a job is done"}`.
+        """
         self.signals.append(function)
+        self.events.update(events or {})
 
     def add_shortcuts[Output: BaseModel](
         self, function: Callable[[], list[Shortcut]], reply: Callable[[Output], str]
@@ -314,6 +339,10 @@ class Registry:
     def set_panel(self, script: Traversable) -> None:
         """Give the module a panel on the web page: a JavaScript module that exports `mount`."""
         self.panel = script
+
+    def set_laptop(self, door: LaptopDoor) -> None:
+        """Hand orders to the owner's laptop. The web server passes on what the laptop says."""
+        self.laptop = door
 
 
 type Register = Callable[[Registry], None]

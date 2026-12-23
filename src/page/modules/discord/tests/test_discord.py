@@ -28,11 +28,16 @@ class FakeCall:
         return self.current
 
 
-def route(folder: Path, clock: FakeClock, call: FakeCall | None) -> InstantRoute:
+def load(folder: Path, clock: FakeClock, call: FakeCall | None, room: int = 0) -> Modules:
     with_call = source("discord", lambda registry: register(registry, call))
     sources = [with_call if call else installed("discord")]
-    modules = Modules(Settings(data_dir=folder), clock, sources)
+    modules = Modules(Settings(data_dir=folder, discord_call_room_id=room), clock, sources)
     modules.migrate()
+    return modules
+
+
+def route(folder: Path, clock: FakeClock, call: FakeCall | None) -> InstantRoute:
+    modules = load(folder, clock, call)
     return InstantRoute(modules, ToolRunner(modules))
 
 
@@ -57,3 +62,19 @@ def test_other_sentences_are_left_alone(tmp_path: Path, clock: FakeClock) -> Non
 def test_the_web_page_cannot_join(tmp_path: Path, clock: FakeClock) -> None:
     with pytest.raises(PageError, match="on Discord"):
         route(tmp_path, clock, None).answer("join me")
+
+
+def test_call_me_works_from_anywhere(tmp_path: Path, clock: FakeClock) -> None:
+    modules = load(tmp_path, clock, None, room=1)
+    instant = InstantRoute(modules, ToolRunner(modules))
+    for sentence in ("call me", "Ring me now!", "give me a call on discord"):
+        assert instant.answer(sentence).text == "I'm calling you on Discord."
+    # Asked several times within a minute, it is one call.
+    [notice] = modules.outbox.undelivered("discord")
+    assert notice.urgent
+    assert instant.answer("call me a taxi").tool is None
+
+
+def test_call_me_needs_a_room(tmp_path: Path, clock: FakeClock) -> None:
+    with pytest.raises(PageError, match="no call room"):
+        route(tmp_path, clock, None).answer("call me")

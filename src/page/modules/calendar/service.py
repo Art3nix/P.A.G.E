@@ -239,7 +239,7 @@ class CalendarService:
             if _start(event) - now <= SOON:
                 view = self.view(event, self._local_day(event))
                 key = f"soon-{_start(event).isoformat()}-{event.title}"
-                found.append(Signal(key, f"Coming up: {describe(view)}", urgent=True))
+                found.append(Signal(key, f"Coming up: {describe(view)}", True, "soon"))
         for first, second in pairwise(events):
             if first.ends_at is not None and _start(second) < first.ends_at:
                 times = f"{self.when(first, None)} and {self.when(second, None)}"

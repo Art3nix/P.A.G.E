@@ -5,11 +5,12 @@ replaceable interfaces.
 
 **Status:** an assistant to chat with, on a web page or on Discord, and to talk to, in a voice call or on
 its dashboard. It remembers, speaks up when something matters, runs protocols such as "good night",
-watches the weather, the news, the computer and long jobs, and starts programs from your list. It catches
-ideas, reminds, briefs, brainstorms, gives advice, reads an iPhone calendar and changes it when you approve, and hands work in your
-projects to agents that can read the web. Fixed sentences work without any model. For the rest, a local model through Ollama
+watches the weather, the news, the computer and long jobs, and starts programs from your list, also on
+your laptop, whose screen it can look at. It catches
+ideas, answers from your notes and documents, reminds, briefs, brainstorms, gives advice, reads your mail and an iPhone calendar, which it changes when you approve, and hands work in your
+projects to agents that can read the web, alone or as a team that plans, works and reviews. Fixed sentences work without any model. For the rest, a local model through Ollama
 comes first, and Google's Gemini helps if you allow it. Private talk stays local. So far it was tested
-only with stand-ins for the models, iCloud, Discord, the weather, the news and web search.
+only with stand-ins for the models, iCloud, mail, Discord, the weather, the news and web search.
 
 Try "good morning", "system status", "what's the weather", "idea: a tea club", "remind me in 20 minutes to call Ada", "what should I do today", "brainstorm
 about a tea club", "what's on this week", "create a business plan for this idea" or "I need some

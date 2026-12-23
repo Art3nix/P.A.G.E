@@ -26,6 +26,17 @@ def _load_calendar() -> Register:
     return register_with_icloud
 
 
+def _load_mail() -> Register:
+    """The mail module, reading a mailbox over IMAP."""
+    from page.adapters.mail.imap import ImapMailbox
+    from page.modules.mail import register
+
+    def register_with_mailbox(registry: Registry) -> None:
+        register(registry, ImapMailbox(registry.context.settings.data_dir))
+
+    return register_with_mailbox
+
+
 def _load_world() -> Register:
     """The world module, reading from the internet."""
     from page.adapters.internet.world import OnlineWorld
@@ -59,6 +70,17 @@ def _load_actions() -> Register:
     return register_with_starter
 
 
+def _load_files() -> Register:
+    """The files module, reading folders of this computer."""
+    from page.adapters.files.local import LocalFolders
+    from page.modules.files import register
+
+    def register_with_folders(registry: Registry) -> None:
+        register(registry, LocalFolders(registry.context.settings.data_dir))
+
+    return register_with_folders
+
+
 def _load_projects() -> Register:
     """The projects module, with agents that can read the web."""
     from page.adapters.internet.web import OnlineWeb
@@ -73,17 +95,21 @@ def _load_projects() -> Register:
 # One line per module: the name of its folder in page/modules.
 MODULES: tuple[ModuleSource, ...] = (
     ModuleSource("calendar", _load_calendar),
+    ModuleSource("mail", _load_mail),
     installed("briefing"),
     installed("memory"),
+    ModuleSource("files", _load_files),
     ModuleSource("world", _load_world),
     ModuleSource("machine", _load_machine),
     ModuleSource("actions", _load_actions),
+    installed("laptop"),
     installed("reminders"),
     installed("ideas"),
     installed("brainstorm"),
     installed("advisor"),
     installed("protocols"),
     installed("initiative"),
+    installed("schedules"),
     ModuleSource("projects", _load_projects),
     installed("focus"),
     installed("discord"),

@@ -2,8 +2,8 @@
 
 from page.core.phrases import Phrase
 from page.core.registry import Access, Registry, Tool
-from page.modules.discord.models import CallView, NoInput
-from page.modules.discord.service import CallService
+from page.modules.discord.models import Calling, CallView, NoInput
+from page.modules.discord.service import CallerService, CallService
 
 _CALL = "(the|this|my) [voice] (call|channel)"
 
@@ -49,6 +49,30 @@ def add_tools(registry: Registry, service: CallService) -> None:
             "leave the call",
         )
     )
+
+
+def add_call_me(registry: Registry, service: CallerService) -> None:
+    registry.add_tool(
+        Tool(
+            "discord_call",
+            "Call the owner on Discord now. Only when they ask to be called.",
+            Access.ADD,
+            NoInput,
+            service.ring,
+        )
+    )
+    registry.add_phrase(
+        Phrase(
+            "discord_call",
+            ("(call|ring) me [now|on discord]", "give me a (call|ring) [now|on discord]"),
+            _calling,
+            "call me",
+        )
+    )
+
+
+def _calling(_: Calling) -> str:
+    return "I'm calling you on Discord."
 
 
 def _joined(call: CallView) -> str:

@@ -34,7 +34,7 @@ from page.core.instant import MAX_SENTENCE, InstantRoute
 from page.core.logging import log_failure, logged_action
 from page.core.modules import Modules
 from page.core.provider import Message, Role, Stop, ToolCall, ToolSpec
-from page.core.registry import Access, Guidance, Tool
+from page.core.registry import Access, Guidance, Sourced, Tool
 from page.core.router import EXPLAINED, Mode, Reason, Route, Router
 from page.core.runner import ApprovalRequiredError, ToolRunner
 from page.core.toolbox import OPEN_TOOLS, Toolbox
@@ -249,6 +249,9 @@ class Chat:
             self._turn = turn
             self._say(Who.OWNER, text)
             self._history.append(Message(Role.OWNER, text, private=turn.private))
+        if self._is_slow(text):
+            self._start(lambda: self._work_without_model(text, turn))
+            return
         try:
             answered = self._answer_instantly(text, turn)
         except BaseException:
@@ -336,6 +339,20 @@ class Chat:
             self._changes += 1
         self._end(turn, Who.PAGE, reply.text, "instant")
         return True
+
+    def _is_slow(self, text: str) -> bool:
+        """Whether this needs no model, but still too long to wait for."""
+        name = self._instant.tool_for(text)
+        return name is not None and self._modules.tool(name).slow
+
+    def _work_without_model(self, text: str, turn: _Turn) -> None:
+        try:
+            if self._answer_instantly(text, turn):
+                return
+        except Exception as error:
+            log_failure("chat.instant", type(error).__name__)
+        # Its module was switched off a moment ago.
+        self._work(turn)
 
     def _work(self, turn: _Turn) -> None:
         """Go back and forth between the model and the tools until there is an answer."""
@@ -495,7 +512,8 @@ class Chat:
             return True
         if len(text) > _MAX_TOOL_RESULT:
             text = f"{text[:_MAX_TOOL_RESULT]} ... (cut off)"
-        self._keep_result(turn, call, text, ran=True)
+        sources = result.sources() if isinstance(result, Sourced) else []
+        self._keep_result(turn, call, text, ran=True, sources=sources)
         return True
 
     def _open_tools(self, turn: _Turn, call: ToolCall) -> None:
@@ -517,14 +535,23 @@ class Chat:
             raise PageError("tool_unknown", f"There is no tool called {name}.")
         return tool
 
-    def _keep_result(self, turn: _Turn, call: ToolCall, text: str, *, ran: bool = False) -> None:
+    def _keep_result(
+        self,
+        turn: _Turn,
+        call: ToolCall,
+        text: str,
+        *,
+        ran: bool = False,
+        sources: Sequence[str] = (),
+    ) -> None:
         with self._lock:
             if ran:
                 self._changes += 1
             if self._is_current(turn):
                 self._history.append(Message(Role.TOOL, text, tool=call.name, private=turn.private))
                 # Shown to the owner, so that a claim without a tool behind it stands out.
-                self._say(Who.TOOL, f"{'Used' if ran else 'Could not use'} {call.name}")
+                places = f": {'; '.join(sources)}" if sources else ""
+                self._say(Who.TOOL, f"{'Used' if ran else 'Could not use'} {call.name}{places}")
 
     def _refuse(self, waiting: _Waiting) -> None:
         call = waiting.call
