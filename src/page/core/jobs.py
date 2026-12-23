@@ -2,7 +2,8 @@
 
 Every job has its own thread, so a slow one delays nothing else, and a job never overlaps itself.
 All of them run once at the start. When a job last ran is not stored: it must itself know what is
-left to do, and running it once too often must be harmless. Only failures are logged, because most runs find nothing to do.
+left to do, and running it once too often must be harmless. Only failures are logged, because most
+runs find nothing to do.
 """
 
 import time
