@@ -26,11 +26,23 @@ def _load_calendar() -> Register:
     return register_with_icloud
 
 
+def _load_world() -> Register:
+    """The world module, reading from the internet."""
+    from page.adapters.internet.world import OnlineWorld
+    from page.modules.world import register
+
+    def register_with_internet(registry: Registry) -> None:
+        register(registry, OnlineWorld())
+
+    return register_with_internet
+
+
 # One line per module: the name of its folder in page/modules.
 MODULES: tuple[ModuleSource, ...] = (
     ModuleSource("calendar", _load_calendar),
     installed("briefing"),
     installed("memory"),
+    ModuleSource("world", _load_world),
     installed("reminders"),
     installed("ideas"),
     installed("brainstorm"),

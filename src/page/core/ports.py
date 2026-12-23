@@ -80,3 +80,68 @@ class VoiceCall(Protocol):
     def channel(self) -> str | None:
         """The name of the channel that P.A.G.E is in."""
         ...
+
+
+@dataclass(frozen=True)
+class FoundPlace:
+    """A town or city that a weather service knows."""
+
+    name: str
+    """With region and country, so that two places of the same name can be told apart."""
+    latitude: float
+    longitude: float
+
+
+@dataclass(frozen=True)
+class WeatherHour:
+    """The forecast for one hour, in metric units."""
+
+    at: datetime
+    temperature: float
+    rain: float
+    """Millimetres of rain or melted snow."""
+    gusts: float
+    """Kilometres per hour."""
+    code: int
+    """What the sky does, as a number of the World Meteorological Organization (table 4677)."""
+
+
+@dataclass(frozen=True)
+class Headline:
+    title: str
+    link: str
+    published_at: datetime | None
+
+
+class WorldSource(Protocol):
+    """What P.A.G.E reads about the world outside. All of it is public."""
+
+    def find_place(self, name: str) -> Sequence[FoundPlace]: ...
+
+    def weather(self, latitude: float, longitude: float) -> Sequence[WeatherHour]:
+        """Return the hours from this morning on, for about three days."""
+        ...
+
+    def headlines(self, url: str) -> Sequence[Headline]:
+        """Read a news feed, or raise PageError."""
+        ...
+
+
+@dataclass(frozen=True)
+class SearchResult:
+    title: str
+    url: str
+    text: str
+
+
+class WebReader(Protocol):
+    """Finds and reads public web pages. It cannot sign in, send forms or change anything."""
+
+    @property
+    def can_search(self) -> bool: ...
+
+    def search(self, words: str) -> Sequence[SearchResult]: ...
+
+    def read(self, url: str) -> str:
+        """Return the text of a page, or raise PageError."""
+        ...
