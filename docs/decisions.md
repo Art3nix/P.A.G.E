@@ -95,6 +95,22 @@ These replace Phase 1 of the build guide, which was an inbox.
 - **Handing work to an agent needs no approval,** because it costs nothing and changes nothing. This
   must be reconsidered before a paid model is ever used.
 
+### Calendar
+
+These replace the Google calendar of the build guide's Phase 3.
+
+- **iCloud is read over CalDAV, with an app-specific password.** The other way, a public calendar
+  link, lets anyone who has the link read the calendar. Apple's newer sign-in without a password works
+  only in apps that support it with Apple.
+- **Reading only is enforced in the code.** Apple cannot limit an app-specific password to reading or to
+  calendars, so the adapter has no request that writes. The password is asked for in the terminal,
+  is kept in a file of its own, and goes only to addresses of iCloud.
+- **P.A.G.E keeps a copy and answers from it.** Each answer says how old the copy is.
+- **Events are private.** Cloud models never get them, so without a local model only typed
+  sentences can ask about the calendar.
+- **New dependencies:** `icalendar` and `recurring-ical-events`, because repetitions with exceptions
+  and time zones are easy to get wrong. The CalDAV requests are few, so there is no library for them.
+
 ## Findings for later phases (checked December 2026)
 
 - **MCP Python SDK:** version 2 is current. `FastMCP` is now `MCPServer`, and older examples fail.

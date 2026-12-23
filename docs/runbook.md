@@ -78,6 +78,37 @@ Cancel a task on the card or in the chat.
 
 `tests/fake_ollama.py` also plays this through: write "business plan" in the chat.
 
+## Connect an iPhone calendar
+
+P.A.G.E reads the calendars that the iPhone keeps in iCloud. It never changes them.
+
+1. On the iPhone, open the Calendar app and tap Calendars. Those listed under iCloud are the ones that
+   P.A.G.E can read. Calendars under Google, Outlook or Subscribed are not in iCloud, so it cannot.
+2. Sign in at [account.apple.com](https://account.apple.com). Under Sign-In and Security, open
+   App-Specific Passwords and create one named P.A.G.E. This needs two-factor authentication.
+3. Where P.A.G.E runs, set `PAGE_TIMEZONE` and run `page migrate`, then:
+
+   ```sh
+   page calendar connect
+   ```
+
+   Type the email of the Apple Account and the new password, which looks like `abcd-efgh-ijkl-mnop`.
+   P.A.G.E refuses anything that does not look like one, so the main password cannot be sent by mistake.
+4. Compare `page say "what's on this week"` with the iPhone.
+
+The calendar is then read every 15 minutes while `page web` runs. `page calendar sync` reads it at
+once.
+
+Such a password gives access to iCloud mail, contacts and calendars, and Apple cannot limit it further.
+It is in `icloud-login.json` in the data folder, which only the user running P.A.G.E can read, and not
+in backups. The copy of the events is in the database, so it is in backups.
+
+To stop, run `page calendar disconnect` and revoke the password at account.apple.com. Changing the main
+password of the Apple Account revokes it too, and then `connect` needs a new one.
+
+To try the calendar without an account, run `uv run python tests/fake_icloud.py <empty folder>`. It
+fills a database with invented events and prints how to open it.
+
 ## Modules
 
 ```sh
@@ -125,6 +156,8 @@ To rehearse, set `PAGE_DATA_DIR` to an empty folder and restore there.
 | Gemini did not accept the key | Run `page cloud-key` again, then restart `page web` |
 | The free cloud quota is used up | It starts again at midnight in California. Local answers still work |
 | This is private, so only a local model may answer | Set up a local model, or start a new chat without "Private" |
+| Apple refused the calendar login | The app-specific password was revoked, for example by a new main password. Create one and run `page calendar connect` |
+| ... could not be read, after an answer about the calendar | iCloud refused one calendar, or an event is damaged. Everything else is shown |
 | The page says "Invalid host header" | Add the name in the address bar to `PAGE_WEB_HOSTS` |
 | The database has a newer version | The code is older than the data. Update the code |
 
