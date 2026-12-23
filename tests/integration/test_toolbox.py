@@ -70,6 +70,10 @@ def page(tmp_path: Path, clock: FakeClock) -> Generator[Everything]:
     [
         ("could you remind me to call Ada in twenty minutes or so", "reminders_add"),
         ("am I free on Friday afternoon?", "calendar_free"),
+        ("find two hours for the gym this week", "calendar_fit"),
+        ("dinner with Ada on Friday at seven", "calendar_add"),
+        ("move the dentist to Friday", "calendar_change"),
+        ("cancel the training tomorrow", "calendar_delete"),
         ("will I need an umbrella?", "world_weather"),
         ("have someone research how tea shops make money", "projects_delegate"),
         ("where is that thought about a floating tea house", "ideas_find"),
