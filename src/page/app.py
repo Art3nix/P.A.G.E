@@ -30,6 +30,7 @@ def _load_calendar() -> Register:
 MODULES: tuple[ModuleSource, ...] = (
     ModuleSource("calendar", _load_calendar),
     installed("briefing"),
+    installed("memory"),
     installed("reminders"),
     installed("ideas"),
     installed("brainstorm"),

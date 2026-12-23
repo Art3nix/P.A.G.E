@@ -27,6 +27,7 @@ from page.core.modules import Modules, State
 from page.core.ports import Audio, Speech
 from page.core.router import Router
 from page.core.runner import ToolRunner
+from page.core.transcript import StoredTranscript
 
 CHANNEL = "discord"
 """The name of this channel in the outbox, and of the module that switches the bot on and off."""
@@ -391,7 +392,9 @@ def serve(
     if not modules.settings.discord_owner_id:
         raise PageError("owner_missing", "Set PAGE_DISCORD_OWNER_ID to your Discord user ID.")
     runner = ToolRunner(modules)
-    chat = Chat(modules, runner, InstantRoute(modules, runner), router, start=run_now)
+    transcript = StoredTranscript(modules.database, modules.clock, CHANNEL)
+    instant = InstantRoute(modules, runner)
+    chat = Chat(modules, runner, instant, router, start=run_now, transcript=transcript)
     conversation = Conversation(modules, chat)
 
     async def connect() -> None:

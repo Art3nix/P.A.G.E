@@ -8,7 +8,7 @@ module off, which leaves its data alone, or purge the data of one that is off.
 import re
 import sqlite3
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from importlib import import_module
 from importlib.resources import files
@@ -16,6 +16,7 @@ from threading import RLock
 
 from pydantic import BaseModel
 
+from page.core.backup import back_up
 from page.core.config import Settings
 from page.core.db import Database, owns, restricted
 from page.core.errors import PageError
@@ -24,7 +25,21 @@ from page.core.migrations import Migration, load_migrations, migrate, pending_mi
 from page.core.outbox import Outbox
 from page.core.ports import Clock
 from page.core.provider import ModelProvider
-from page.core.registry import Command, Context, Guidance, Register, Registry, Section, Tool
+from page.core.registry import (
+    Command,
+    Context,
+    Guidance,
+    Register,
+    Registry,
+    Row,
+    Section,
+    Sentences,
+    Shortcut,
+    ShortcutSource,
+    Signal,
+    Tile,
+    Tool,
+)
 
 # No underscore, so that the tables of one module can never look like those of another.
 _MODULE_NAME = re.compile(r"[a-z][a-z0-9]*")
@@ -103,6 +118,8 @@ class Modules:
         self.database = Database(settings.database_path)
         self.outbox = Outbox(self.database, clock)
         self.model = model
+        self.sentences: Sentences | None = None
+        """The instant route, once there is one. It sets this itself."""
         self._sources = sources
         self._lock = RLock()
         self._version = self._read_version()
@@ -164,6 +181,62 @@ class Modules:
                 if lines:
                     found.append(Section(title, lines))
         return found
+
+    def recall(self, question: str, *, private: bool) -> list[str]:
+        """What the working modules know about a question."""
+        found: list[str] = []
+        for registry in self.active:
+            for function in registry.recalls:
+                try:
+                    text = function(question, private)
+                except Exception as error:
+                    log_failure("module.recall", type(error).__name__)
+                    continue
+                if text:
+                    found.append(text)
+        return found
+
+    def tiles(self) -> list[Tile]:
+        """What the working modules show on the dashboard. One that fails says so."""
+        found: list[Tile] = []
+        for registry in self.active:
+            for function in registry.tiles:
+                try:
+                    tile = function()
+                except Exception as error:
+                    log_failure("module.tile", type(error).__name__)
+                    tile = Tile(registry.module.capitalize(), [Row("This could not be read.")])
+                if tile.rows:
+                    found.append(tile)
+        return found
+
+    def signals(self) -> list[Signal]:
+        """What the working modules noticed. Keys get the module's name, so they cannot clash."""
+        found: list[Signal] = []
+        for registry in self.active:
+            for function in registry.signals:
+                try:
+                    signals = function()
+                except Exception as error:
+                    log_failure("module.signals", type(error).__name__)
+                    continue
+                found += [replace(item, key=f"{registry.module}.{item.key}") for item in signals]
+        return found
+
+    def shortcuts(self) -> list[tuple[Shortcut, ShortcutSource]]:
+        """The names that the owner can use now."""
+        found: list[tuple[Shortcut, ShortcutSource]] = []
+        for registry in self.active:
+            for source in registry.shortcuts:
+                try:
+                    found += [(shortcut, source) for shortcut in source.read()]
+                except Exception as error:
+                    log_failure("module.shortcuts", type(error).__name__)
+        return found
+
+    def back_up(self) -> str:
+        """Copy the database into the backup folder, and return the name of the copy."""
+        return back_up(self.database, self.settings.backup_dir, self.clock).name
 
     def refresh(self) -> None:
         """Load again if another process switched a module or applied migrations."""
@@ -273,6 +346,9 @@ class Modules:
                 self.outbox.for_module(name),
                 self.sections,
                 self.model,
+                self.signals,
+                lambda: self.sentences,
+                self.back_up,
             )
             staged = Registry(name, context)
             source.load()(staged)

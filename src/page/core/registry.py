@@ -8,11 +8,12 @@ its own, so a module that fails halfway leaves nothing behind. Adapters read the
 
 import argparse
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
 from enum import StrEnum
 from importlib.resources.abc import Traversable
+from typing import Protocol
 
 from pydantic import BaseModel
 
@@ -87,6 +88,90 @@ class Section:
 
 
 @dataclass(frozen=True)
+class Button:
+    """Something that the owner can do right on the dashboard."""
+
+    label: str
+    tool: str
+    input: Mapping[str, object] = field(default_factory=dict[str, object])
+
+
+@dataclass(frozen=True)
+class Row:
+    """One fact on the dashboard."""
+
+    text: str
+    detail: str = ""
+    value: str = ""
+    """Short, such as "42%" or "16:00"."""
+    progress: float | None = None
+    """Between 0 and 1, shown as a bar."""
+    urgent: bool = False
+    button: Button | None = None
+
+
+class Place(StrEnum):
+    """Where on the dashboard a tile goes."""
+
+    YOU = "you"
+    WORLD = "world"
+
+
+@dataclass(frozen=True)
+class Tile:
+    """One module's part of the dashboard. The dashboard itself draws it."""
+
+    title: str
+    rows: list[Row]
+    place: Place = Place.WORLD
+
+
+@dataclass(frozen=True)
+class Signal:
+    """Something that the owner may want to hear about without asking."""
+
+    key: str
+    """The same key is told only once."""
+    text: str
+    urgent: bool = False
+    """Whether it may interrupt at night or while the owner wants quiet."""
+
+
+@dataclass(frozen=True)
+class Shortcut:
+    """A name that the owner can say or press to run a tool, such as the name of a protocol."""
+
+    name: str
+    tool: str
+    input: Mapping[str, object] = field(default_factory=dict[str, object])
+
+
+@dataclass(frozen=True)
+class Reply:
+    text: str
+    tool: str | None
+    """The tool that ran, or None if the sentence was not understood."""
+
+
+class Sentences(Protocol):
+    """Runs typed sentences without a model, for a module that puts several of them together."""
+
+    def answer(
+        self, sentence: str, request_key: str | None = None, *, private: bool = False
+    ) -> Reply: ...
+
+    def tool_for(self, sentence: str) -> str | None:
+        """The tool that a sentence would run, or None. Runs nothing."""
+        ...
+
+    def examples(self) -> list[str]: ...
+
+
+def _no_backup() -> str:
+    raise PageError("backup_failed", "No backup can be made here.")
+
+
+@dataclass(frozen=True)
 class Context:
     """The shared parts that a module builds its service from.
 
@@ -101,6 +186,20 @@ class Context:
     """Collects what all modules have for the briefing."""
     model: ModelProvider | None = None
     """A language model for the module's own work, if there is one."""
+    signals: Callable[[], list[Signal]] = list[Signal]
+    """Collects what all modules noticed."""
+    sentences: Callable[[], Sentences | None] = lambda: None
+    """The instant route. Ask for it when it is needed: it starts after the modules."""
+    back_up: Callable[[], str] = _no_backup
+    """Copies the whole database into the backup folder, and returns the name of the copy."""
+
+
+@dataclass(frozen=True)
+class ShortcutSource:
+    """A module's shortcuts, and how to word what they did."""
+
+    read: Callable[[], list[Shortcut]]
+    reply: Callable[[BaseModel], str]
 
 
 @dataclass
@@ -120,6 +219,14 @@ class Registry:
     sections: list[tuple[str, Callable[[], list[str]]]] = field(
         default_factory=list[tuple[str, Callable[[], list[str]]]]
     )
+    recalls: list[Callable[[str, bool], str]] = field(
+        default_factory=list[Callable[[str, bool], str]]
+    )
+    tiles: list[Callable[[], Tile]] = field(default_factory=list[Callable[[], Tile]])
+    signals: list[Callable[[], list[Signal]]] = field(
+        default_factory=list[Callable[[], list[Signal]]]
+    )
+    shortcuts: list[ShortcutSource] = field(default_factory=lambda: list[ShortcutSource]())
     panel: Traversable | None = None
 
     def add_migrations(self, folder: Traversable) -> None:
@@ -161,6 +268,27 @@ class Registry:
     def add_section(self, title: str, lines: Callable[[], list[str]]) -> None:
         """Add to the daily briefing. `lines` must be quick, and returns [] if there is nothing."""
         self.sections.append((title, lines))
+
+    def add_recall(self, function: Callable[[str, bool], str]) -> None:
+        """Tell the chat model what is known about a question, or return "".
+
+        `function` gets the question, and whether private things may be used.
+        """
+        self.recalls.append(function)
+
+    def add_tile(self, function: Callable[[], Tile]) -> None:
+        """Show facts on the dashboard. `function` is asked every few seconds, so be quick."""
+        self.tiles.append(function)
+
+    def add_signals(self, function: Callable[[], list[Signal]]) -> None:
+        """Say what the owner should hear about unasked. Asked every minute, so it must be quick."""
+        self.signals.append(function)
+
+    def add_shortcuts[Output: BaseModel](
+        self, function: Callable[[], list[Shortcut]], reply: Callable[[Output], str]
+    ) -> None:
+        """Let names that the owner chose run tools. `reply` turns the result into the answer."""
+        self.shortcuts.append(ShortcutSource(function, reply))  # pyright: ignore[reportArgumentType]
 
     def set_panel(self, script: Traversable) -> None:
         """Give the module a panel on the web page: a JavaScript module that exports `mount`."""

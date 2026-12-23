@@ -9,19 +9,20 @@ Private text never goes to a cloud model. A question is private if the owner mad
 if a module says so, if a private tool ran, or if the model that answered saw something private. The
 whole exchange is then marked, and cloud models get the conversation without it.
 
-A model can take minutes, so it works in the background and the page asks how it is going. The
-conversation is kept in memory only, and is gone after a restart.
+A model can take minutes, so it works in the background and the page asks how it is going. With a
+`Transcript`, the conversation goes on after a restart, but without anything that was private.
 """
 
 import hashlib
 import json
 import uuid
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
 from enum import StrEnum
 from threading import RLock, Thread
+from typing import Protocol
 
 from pydantic import BaseModel
 
@@ -48,7 +49,11 @@ _MAX_TOOL_RESULT = 2000
 _MAX_LINES = 200
 INSTRUCTIONS_NAME = "instructions.md"
 _INSTRUCTIONS = """\
-You are P.A.G.E, the personal assistant of one person. Answer in English, briefly and plainly.
+You are P.A.G.E, the personal assistant of one person. Answer in English.
+Your manner is that of a first-rate butler who happens to be an engineer: calm, courteous, precise
+and a step ahead. Be brief. Dry understatement is welcome where the matter allows it, never when
+something is serious or sad, and never instead of the answer. Do not flatter. If a plan has a flaw,
+or the owner is about to make a mistake, say so once, politely, and then help anyway.
 To do something or to look something up, call a tool. Never say that something was done unless a
 tool result in this conversation shows it. If no tool fits, say that you cannot do it.
 Ask one short question if you are missing something that you need. Do not guess.
@@ -102,6 +107,18 @@ class ChatView:
     """Whether the last question may also be put to a cloud model."""
 
 
+class Transcript(Protocol):
+    """Keeps the conversation, so that it goes on after a restart."""
+
+    def load(self) -> tuple[list[Line], list[Message]]:
+        """The latest exchanges, or nothing."""
+        ...
+
+    def add(self, lines: Sequence[Line], messages: Sequence[Message]) -> None: ...
+
+    def clear(self) -> None: ...
+
+
 @dataclass
 class _Turn:
     """The work on one message of the owner."""
@@ -146,6 +163,7 @@ class Chat:
         instant: InstantRoute,
         router: Router,
         start: Start = in_background,
+        transcript: Transcript | None = None,
     ) -> None:
         self._modules = modules
         self._runner = runner
@@ -163,6 +181,9 @@ class Chat:
         self._private = False
         self._last: _Turn | None = None
         """The last question that a local model answered, for `ask_cloud`."""
+        self._transcript = transcript
+        if transcript is not None:
+            self._lines, self._history = transcript.load()
 
     def view(self) -> ChatView:
         with self._lock:
@@ -259,6 +280,8 @@ class Chat:
             self._lines.clear()
             self._history.clear()
             self._last = None
+            if self._transcript is not None:
+                self._transcript.clear()
         if turn is not None:
             turn.stop.request()
 
@@ -358,7 +381,7 @@ class Chat:
             if turn.rounds == MAX_ROUNDS:
                 raise PageError("model_lost", "The model did not get to an answer.")
             turn.rounds += 1
-            messages = self._messages(turn.guidance, cloud=route.cloud)
+            messages = self._messages(turn, cloud=route.cloud)
             answer = self._router.ask(
                 route,
                 messages,
@@ -490,7 +513,7 @@ class Chat:
         idle = self._turn is None and self._waiting is None
         return idle and self._last is not None and self._router.has_cloud
 
-    def _messages(self, guidance: list[Guidance], *, cloud: bool) -> list[Message]:
+    def _messages(self, turn: _Turn, *, cloud: bool) -> list[Message]:
         """The instructions and as much of the recent conversation as fits, from a question on."""
         with self._lock:
             history = [item for item in self._history if not (cloud and item.private)]
@@ -504,10 +527,12 @@ class Chat:
                 break
             if message.role is Role.OWNER:
                 kept = len(history) - index
-        instructions = Message(Role.SYSTEM, self._instructions(guidance, cloud=cloud))
+        instructions = Message(Role.SYSTEM, self._instructions(turn, cloud=cloud))
         return [instructions, *history[len(history) - kept :]]
 
-    def _instructions(self, guidance: list[Guidance], *, cloud: bool) -> str:
+    def _instructions(self, turn: _Turn, *, cloud: bool) -> str:
+        guidance = turn.guidance
+        known = self._modules.recall(turn.text, private=turn.private and not cloud)
         settings = self._modules.settings
         today: date = to_local(self._modules.clock.now(), settings.zone).date()
         facts = f"Today is {today:%A} {today.isoformat()}."
@@ -527,11 +552,16 @@ class Chat:
                 else ""
             )
             shared = [item.text for item in guidance if not item.private]
-            return _joined(_INSTRUCTIONS, *shared, limits, facts)
+            return _joined(_INSTRUCTIONS, self._address(), *shared, limits, *known, facts)
         # The owner's own instructions can be personal, so only a local model gets them.
         texts = [item.text for item in guidance]
         zone = f"Time zone: {settings.timezone}."
-        return _joined(_INSTRUCTIONS, self._own_instructions(), *texts, f"{facts} {zone}")
+        own = self._own_instructions()
+        return _joined(_INSTRUCTIONS, self._address(), own, *texts, *known, f"{facts} {zone}")
+
+    def _address(self) -> str:
+        address = self._modules.settings.address
+        return f'Now and then, address the owner as "{address}".' if address else ""
 
     def _own_instructions(self) -> str:
         path = self._modules.settings.data_dir / INSTRUCTIONS_NAME
@@ -575,7 +605,25 @@ class Chat:
                 self._close_open_calls()
                 self._history.append(Message(Role.MODEL, text, private=turn.private))
                 self._say(who, text, route, EXPLAINED[reason] if reason else None)
+                self._keep(turn)
                 self._finish(turn)
+
+    def _keep(self, turn: _Turn) -> None:
+        """Store the exchange that has just ended, unless any of it is private."""
+        if self._transcript is None or turn.private:
+            return
+        start = max(
+            (index for index, item in enumerate(self._history) if item.role is Role.OWNER),
+            default=0,
+        )
+        first = max(
+            (index for index, line in enumerate(self._lines) if line.who is Who.OWNER), default=0
+        )
+        try:
+            self._transcript.add(self._lines[first:], self._history[start:])
+        except Exception as error:
+            # The answer is there. Only a later restart will miss it.
+            log_failure("chat.keep", type(error).__name__)
 
     def _finish(self, turn: _Turn) -> None:
         with self._lock:

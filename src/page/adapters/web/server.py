@@ -33,6 +33,7 @@ from page.core.logging import log_failure, logged_action
 from page.core.modules import Modules, State
 from page.core.router import Mode, Router
 from page.core.runner import ToolRunner
+from page.core.transcript import StoredTranscript
 
 HOST = "127.0.0.1"
 CHANNEL = "web"
@@ -104,7 +105,8 @@ def create_app(modules: Modules, key: str, router: Router) -> Starlette:
     """Build the web application. `key` is what the owner signs in with."""
     runner = ToolRunner(modules)
     instant = InstantRoute(modules, runner)
-    chat = Chat(modules, runner, instant, router)
+    transcript = StoredTranscript(modules.database, modules.clock, CHANNEL)
+    chat = Chat(modules, runner, instant, router, transcript=transcript)
 
     async def static(request: Request) -> Response:
         name, kind = _STATIC[request.url.path]
