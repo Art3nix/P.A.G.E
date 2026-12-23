@@ -7,6 +7,7 @@ In a pattern, `[a]` is optional, `(a|b)` is a choice and `{name}` is a slot that
 argument of that name.
 """
 
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
@@ -28,7 +29,10 @@ class Number:
 
 @dataclass(frozen=True)
 class Text:
-    """A slot for any words."""
+    """A slot for any words, or only for words of a certain form."""
+
+    form: str = ""
+    """A regular expression. The sentence matches only if the words have exactly this form."""
 
 
 @dataclass(frozen=True)
@@ -40,6 +44,8 @@ class Phrase[Output: BaseModel]:
     example: str
     """One sentence to show as a hint. It must match."""
     slots: Mapping[str, Number | Text] = field(default_factory=dict[str, Number | Text])
+    opening: str = ""
+    """What the sentence must start with, letter for letter, such as "idea:"."""
 
 
 @dataclass(frozen=True)
@@ -77,21 +83,45 @@ def match_phrase(compiled: CompiledPhrase, text: str) -> dict[str, object] | Non
     """Return the tool arguments in a sentence, or None if it does not match completely.
 
     "focus on tea for 5 minutes" also matches with the task "tea for 5 minutes". The reading that
-    fills the most slots is the most specific one, so it wins.
+    fills the most slots is the most specific one, so it wins. Between equals, the one with more
+    words in slots of a certain form wins.
     """
     best: dict[str, object] | None = None
+    best_score = (-1, 0)
+    if not text.strip().casefold().startswith(compiled.phrase.opening):
+        return None
     sentence = text.strip().rstrip(".!?").rstrip()
     for result in recognize_all(sentence, compiled.intents, skip_words=_SKIP_WORDS):
         found = {
-            name: _value(compiled.phrase.slots[name], entity.value)
+            name: _value(compiled.phrase.slots[name], entity.value, sentence)
             for name, entity in result.entities.items()
         }
-        if best is None or len(found) > len(best):
-            best = found
+        formed = _formed(compiled.phrase, found)
+        if formed is not None and (len(found), formed) > best_score:
+            best, best_score = found, (len(found), formed)
     return best
 
 
-def _value(slot: Number | Text, value: object) -> object:
+def _formed(phrase: Phrase[BaseModel], found: Mapping[str, object]) -> int | None:
+    """How much text is in slots of a certain form. None if some of it does not have that form."""
+    length = 0
+    for name, value in found.items():
+        slot = phrase.slots[name]
+        if isinstance(slot, Text) and slot.form:
+            if not re.fullmatch(slot.form, str(value), re.IGNORECASE):
+                return None
+            length += len(str(value))
+    return length
+
+
+def _value(slot: Number | Text, value: object, sentence: str) -> object:
     if isinstance(slot, Number) and isinstance(value, float) and value.is_integer():
         return int(value)
-    return value.strip() if isinstance(value, str) else value
+    return _as_typed(value, sentence) if isinstance(value, str) else value
+
+
+def _as_typed(words: str, sentence: str) -> str:
+    """Give words back their commas and line breaks, which the matcher drops."""
+    pattern = r"[^\w]+".join(re.escape(word) for word in words.split())
+    found = re.search(pattern, sentence)
+    return found[0] if found else words.strip()

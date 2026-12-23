@@ -12,7 +12,14 @@ from page.core.ports import Clock
 from page.core.router import Router
 
 # One line per module: the name of its folder in page/modules.
-MODULES: tuple[ModuleSource, ...] = (installed("focus"),)
+MODULES: tuple[ModuleSource, ...] = (
+    installed("briefing"),
+    installed("reminders"),
+    installed("ideas"),
+    installed("brainstorm"),
+    installed("advisor"),
+    installed("focus"),
+)
 
 
 def build_router(settings: Settings, clock: Clock) -> Router:

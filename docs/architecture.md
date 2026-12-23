@@ -29,8 +29,8 @@ flowchart TD
     db[db: one file, locked per module]
   end
   subgraph features [modules: one folder each]
-    focus[focus]
-    thinking[thinking partner]:::later
+    briefing[briefing] & reminders[reminders] & ideas[ideas]
+    brainstorm[brainstorm] & advisor[advisor] & focus[focus]
   end
   file[(page.sqlite3)]
   ollama[(Ollama, a separate program)]
@@ -46,9 +46,8 @@ flowchart TD
   instant --> runner
   runner --> loader
   app --> loader
-  loader --> focus
-  loader -.-> thinking
-  focus --> registry
+  loader --> features
+  features --> registry
   registry --> db
   db --> file
   classDef later stroke-dasharray: 5 5
@@ -477,8 +476,8 @@ rules, so there is nothing to train.
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `Phrase` | A few patterns for one tool, how to word the answer, and an example | Modules |
-| `Number`, `Text` | What a slot such as `{minutes}` or `{task}` accepts | Modules |
+| `Phrase` | A few patterns for one tool, how to word the answer, and an example. `opening` is a fixed start such as "idea:" | Modules |
+| `Number`, `Text` | What a slot such as `{minutes}` or `{task}` accepts. `Text(form=...)` accepts only text of a certain form, such as a time | Modules |
 | `compile_phrase` | Checks the patterns and the example at startup | `Registry` |
 | `CompiledPhrase` | A phrase that is ready to match | `Registry`, `instant` |
 | `match_phrase` | Returns the tool arguments in a sentence, or nothing | `instant` |
@@ -629,6 +628,287 @@ worked out when somebody looks. So a timer survives restarts and still ends at t
 | `SqliteSessions` | Reads and writes `focus_sessions`. A change is saved only if the session is still as it was read | `register` |
 
 ### `modules/focus/tools.py`: tools and sentences
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_tools` | Adds the tools and sentences above to the registry | `register` |
+
+## Module: briefing
+
+Answers "what should I do today" by putting together what every module adds. It needs no model, so it
+always works and invents nothing. A local model can use it too, and then suggest where to start.
+
+```mermaid
+flowchart LR
+  reminders[reminders] -- To do today --> sections[context.sections]
+  ideas[ideas] -- An idea to look at again --> sections
+  others[any other module] -- its own part --> sections
+  sections --> briefing[briefing]
+  briefing --> answer[answer in the chat]
+  briefing -- once a day --> notifier[notifier]
+```
+
+| Tool | What it does | Example sentence | Access |
+| --- | --- | --- | --- |
+| `briefing_now` | Everything that is on today | "what should I do today" | read, private |
+| `briefing_plan` | Sends it every day at a time | "brief me every day at 7:30" | add |
+| `briefing_stop` | Ends that | "stop the daily briefing" | add |
+
+- **Table:** `briefing_schedule`, with at most one row.
+- **Job:** `briefing_send`. If P.A.G.E was off at the planned time, it still sends up to four hours late.
+- **Other modules it uses:** none by name. A part that fails says so, and the rest still comes.
+
+### `modules/briefing/models.py`: shapes
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `NoInput`, `PlanBriefing` | The inputs of the tools | `tools`, `service` |
+| `Briefing`, `Part`, `Plan` | The results | `service`, `tools` |
+| `Schedule` | When it is sent, and the last day it was | `service`, `repository` |
+
+### `modules/briefing/service.py`: the logic
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `BriefingService` | `now` collects the parts, `plan` and `stop` set the daily one, `send_daily` is the job | `tools`, `register` |
+| `as_text` | Words a briefing | `tools`, `BriefingService` |
+| `Schedules` | The interface of where the time is kept | `BriefingService` |
+| `STILL_USEFUL` | How late a briefing may still come | `BriefingService` |
+
+### `modules/briefing/repository.py`: the table
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `SqliteSchedule` | Reads and writes `briefing_schedule` | `register` |
+
+### `modules/briefing/tools.py`: tools and sentences
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_tools` | Adds the tools and sentences above to the registry | `register` |
+
+## Module: reminders
+
+Things to do, with or without a time, and a message when the time has come.
+
+```mermaid
+stateDiagram-v2
+  [*] --> waiting: add with a time
+  [*] --> listed: add without a time
+  waiting --> sent: the job sends a message
+  sent --> waiting: it repeats, or was moved
+  waiting --> done
+  sent --> done
+  listed --> done
+```
+
+| Tool | What it does | Example sentence | Access |
+| --- | --- | --- | --- |
+| `reminders_add` | Adds one, for a time, a repeat or neither | "remind me tomorrow at 9:30 to call Ada", "add buy tea to my list" | add |
+| `reminders_list` | Lists what is open | "show my reminders" | read |
+| `reminders_done` | Marks it as done. A repeating one moves on to its next time | "reminder 3 is done" | add |
+| `reminders_move` | Reminds later or at another time | "snooze reminder 3 for 10 minutes" | add |
+| `reminders_delete` | Deletes one | None, on purpose | needs approval |
+
+- **Table:** `reminders_items`.
+- **Job:** `reminders_send`, every 15 seconds. The key of a message is the reminder and its due time, so
+  each is sent once. After a pause of P.A.G.E, each late one comes once and says that it is late.
+- **Times:** stored in UTC. A repeating one also stores the owner's local time, so nine o'clock stays nine
+  o'clock when the clocks change. A time that the clocks skip comes an hour later.
+- **Sentences** cover only plain times. "Remind me to call Ada on Friday" goes to a model, because a pattern
+  would lose the day without saying so.
+- **Private ones** are listed as "(private)", unless the chat is private.
+- **Other modules it uses:** none. It adds two parts to the briefing.
+
+### `modules/reminders/models.py`: shapes
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `AddReminder`, `ListReminders`, `ChosenReminder`, `FinishReminder`, `MoveReminder` | The inputs of the tools | `tools`, `service` |
+| `ReminderView`, `ReminderList`, `Deleted` | The results, with times in the owner's time zone | `service`, `tools` |
+| `Reminder` | A reminder as stored | `service`, `repository` |
+| `Repeat` | `NEVER`, `DAILY`, `WEEKDAYS` or `WEEKLY` | All of the above |
+| `A_TIME` | The times that work without a model | `tools` |
+| `HIDDEN`, `MOST_LISTED` | What stands for a private text, and the longest list | `service` |
+
+### `modules/reminders/service.py`: the logic
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `ReminderService` | One method per tool: `add`, `show`, `finish`, `move` and `delete`. `send_due` is the job, `for_today` and `without_date` are the parts of the briefing | `tools`, `register` |
+| `Reminders` | The interface of where reminders are kept | `ReminderService` |
+| `LATE`, `MOST_WITHOUT_DATE` | When a message says that it is late, and how many undated things the briefing shows | `ReminderService` |
+
+### `modules/reminders/repository.py`: the table
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `SqliteReminders` | Reads and writes `reminders_items`. A change is saved only if the reminder is still as it was read | `register` |
+
+### `modules/reminders/tools.py`: tools and sentences
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_tools` | Adds the tools and sentences above to the registry | `register` |
+
+## Module: ideas
+
+Catches an idea in one sentence, word for word, and finds it again.
+
+| Tool | What it does | Example sentence | Access |
+| --- | --- | --- | --- |
+| `ideas_add` | Saves an idea | "idea: a tea club" | add |
+| `ideas_find` | Lists or searches ideas, and counts the private ones | "show my ideas about tea" | read |
+| `ideas_find_private` | The same for private ideas | "show my private ideas" | read, private |
+| `ideas_note` | Adds a thought to an idea | None, a model does it | add |
+| `ideas_set_aside` | Puts an idea away, or brings it back | None, a model does it | add |
+| `ideas_rewrite` | Replaces the text | None, on purpose | needs approval |
+| `ideas_delete` | Deletes an idea with its notes | None, on purpose | needs approval |
+
+- **Tables:** `ideas_items` and `ideas_notes`.
+- **Private ideas:** an idea from a private chat is private for good. A cloud model learns only how many
+  there are.
+- **Other modules it uses:** none. It adds one idea to the briefing that nobody touched for a week, another
+  one every day. A brainstorming session saves ideas here through the model.
+
+### `modules/ideas/models.py`: shapes
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `AddIdea`, `FindIdeas`, `ChosenIdea`, `AddNote`, `SetAside`, `RewriteIdea` | The inputs of the tools | `tools`, `service` |
+| `Idea`, `IdeaList`, `Deleted` | The results | `service`, `repository`, `tools` |
+| `IdeaText`, `ShortText` | Text within limits | The inputs |
+| `LONGEST_IDEA`, `MOST_IDEAS` | The longest text, and the longest list | This file, `service` |
+
+### `modules/ideas/service.py`: the logic
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `IdeaService` | One method per tool: `add`, `find`, `find_private`, `add_note`, `set_aside`, `rewrite` and `delete`. `worth_another_look` is the part of the briefing | `tools`, `register` |
+| `Ideas` | The interface of where ideas are kept | `IdeaService` |
+| `RESTS_FOR` | How long an idea rests before the briefing brings it back | `IdeaService` |
+
+### `modules/ideas/repository.py`: the tables
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `SqliteIdeas` | Reads and writes both tables | `register` |
+
+### `modules/ideas/tools.py`: tools and sentences
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_tools` | Adds the tools and sentences above to the registry | `register` |
+
+## Module: brainstorm
+
+A partner to think with. The chat's model does the thinking. This module tells it how to behave, asks for
+the strong model, and keeps the notes.
+
+```mermaid
+sequenceDiagram
+  actor Owner
+  participant chat as core/chat
+  participant module as brainstorm
+  participant model as strong cloud model
+  Owner->>chat: brainstorm about a tea club
+  chat->>module: brainstorm_start (no model needed)
+  Owner->>chat: it should be small
+  chat->>module: guidance?
+  module-->>chat: how to behave, the topic, the notes so far, strong model please
+  chat->>model: the conversation and that guidance
+  model->>module: brainstorm_note, ideas_add, brainstorm_finish
+  model-->>Owner: one question, or an honest opinion
+  Note over Owner,module: Days later, "continue session 1" brings the notes back
+```
+
+| Tool | What it does | Example sentence | Access |
+| --- | --- | --- | --- |
+| `brainstorm_start` | Starts a session | "brainstorm about a tea club" | add |
+| `brainstorm_continue` | Goes on with an earlier one | "continue session 2" | add |
+| `brainstorm_note` | Keeps one insight | None, the model does it | add |
+| `brainstorm_finish` | Ends it with a summary | None, the model writes it | add |
+| `brainstorm_pause` | Leaves it without a summary | "pause the brainstorming" | add |
+| `brainstorm_list` | Lists sessions | "show my brainstorming sessions" | read |
+| `brainstorm_delete` | Deletes one with its notes | None, on purpose | needs approval |
+
+- **Tables:** `brainstorm_sessions` and `brainstorm_notes`. The database allows one active session.
+- **End:** a session that nobody used for three hours is no longer active.
+- **Private:** a session from a private chat goes only to the local model, also when it is continued later.
+- **Other modules it uses:** none by name. If `ideas` is off, the model just has no tool to save ideas.
+
+### `modules/brainstorm/models.py`: shapes
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `StartSession`, `ListSessions`, `ChosenSession`, `AddNote`, `FinishSession` | The inputs of the tools | `tools`, `service` |
+| `SessionView`, `SessionList`, `Deleted` | The results | `service`, `tools` |
+| `Session` | A session as stored, with its notes | `service`, `repository` |
+| `HIDDEN` | What stands for the topic of a private session | `service` |
+
+### `modules/brainstorm/service.py`: the logic
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `BrainstormService` | One method per tool: `start`, `resume`, `add_note`, `finish`, `pause`, `show` and `delete`. `guidance` tells the chat model how to behave | `tools`, `register` |
+| `Sessions` | The interface of where sessions are kept | `BrainstormService` |
+| `RESTS_AFTER`, `MOST_LISTED` | When a session stops being active, and the longest list | `BrainstormService` |
+
+### `modules/brainstorm/repository.py`: the tables
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `SqliteSessions` | Reads and writes both tables | `register` |
+
+### `modules/brainstorm/tools.py`: tools and sentences
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_tools` | Adds the tools and sentences above to the registry | `register` |
+
+## Module: advisor
+
+Conversations about the owner's life. While one is open, everything in the chat is private, so only the
+local model answers, whatever the switch says. Without a local model there is no advice.
+
+| Tool | What it does | Example sentence | Access |
+| --- | --- | --- | --- |
+| `advisor_start` | Opens a talk | "I need some advice" | add, private |
+| `advisor_end` | Ends it | "end the talk with my advisor" | add, private |
+| `advisor_memory` | Lists what it remembers | "what does my advisor know about me" | read, private |
+| `advisor_remember` | Remembers a goal, a value or a fact | None, on purpose | needs approval, private |
+| `advisor_forget` | Forgets one | None, on purpose | needs approval, private |
+
+- **Tables:** `advisor_memories`, and `advisor_talk` with at most one row.
+- **Memory:** the owner approves each entry and sees it word for word first. Nothing else is kept.
+- **End:** a talk that rests for three hours is over.
+- **Limits:** it is told to say that it is no professional, and to point to real help in an emergency. How
+  well a small local model follows that has not been tested yet.
+- **Other modules it uses:** none.
+
+### `modules/advisor/models.py`: shapes
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `NoInput`, `Remember`, `Forget` | The inputs of the tools | `tools`, `service` |
+| `Memory`, `MemoryList`, `Talk`, `Forgotten` | The results | `service`, `repository`, `tools` |
+| `Kind` | `GOAL`, `VALUE` or `FACT` | `Remember`, `Memory` |
+
+### `modules/advisor/service.py`: the logic
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `AdvisorService` | One method per tool: `start`, `end`, `memory`, `remember` and `forget`. `guidance` tells the chat model how to behave and keeps the talk private | `tools`, `register` |
+| `Memories` | The interface of where the memory is kept | `AdvisorService` |
+| `ENDS_AFTER` | When a talk is over by itself | `AdvisorService` |
+
+### `modules/advisor/repository.py`: the tables
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `SqliteMemory` | Reads and writes both tables | `register` |
+
+### `modules/advisor/tools.py`: tools and sentences
 
 | Name | What it does | Used by |
 | --- | --- | --- |

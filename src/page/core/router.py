@@ -177,6 +177,7 @@ class Router:
         return _require(
             [*free, *(Route(model, False, rest) for model in local)],
             "The free cloud quota is used up for now, and no local model is set up.",
+            code="model_quota",
         )
 
     def ask(
@@ -297,9 +298,9 @@ class _Background:
         raise problem
 
 
-def _require(routes: list[Route], problem: str) -> list[Route]:
+def _require(routes: list[Route], problem: str, code: str = "model_none") -> list[Route]:
     if not routes:
-        raise PageError("model_none", problem)
+        raise PageError(code, problem)
     return routes
 
 
