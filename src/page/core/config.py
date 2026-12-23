@@ -43,6 +43,11 @@ class Settings(BaseModel):
     gemini_strong_model: str = Field(default="gemini-3.8-flash", pattern=_GEMINI_MODEL)
     """Used where a conversation needs a stronger model, such as brainstorming."""
 
+    discord_owner_id: int = Field(default=0, ge=0)
+    """The only Discord user that the bot listens to."""
+    discord_server_id: int = Field(default=0, ge=0)
+    """The Discord server where the bot may join voice. Without one, only direct messages work."""
+
     @field_validator("data_dir")
     @classmethod
     def _absolute(cls, value: Path) -> Path:

@@ -33,6 +33,7 @@ BUILT_IN_COMMANDS = frozenset(
     {
         "backup",
         "cloud-key",
+        "discord",
         "doctor",
         "key",
         "migrate",

@@ -10,14 +10,17 @@ Arrows show the main "uses" connections. Solid parts exist now; dashed parts com
 
 ```mermaid
 flowchart TD
-  owner([Owner]) --> webpage[web page] & cli
+  owner([Owner]) --> webpage[web page] & cli & discordapp[Discord app]
   subgraph adapters [adapters: the outside world]
     cli[cli: the page command]
     web[web: server and page]
     models[models: Ollama and Gemini]
-    discord[messages and calls]:::later
+    discord[discord: messages and calls]
+    speech[speech: hears and speaks]
   end
   webpage --> web
+  discordapp --> discord
+  discord --> chat & speech
   app[app: lists the modules]
   subgraph core [core: shared building blocks]
     instant[instant: typed sentences]
@@ -30,6 +33,7 @@ flowchart TD
   end
   subgraph features [modules: one folder each]
     focus[focus]
+    calls[discord: join or leave a call]
     thinking[thinking partner]:::later
   end
   file[(page.sqlite3)]
@@ -37,7 +41,7 @@ flowchart TD
   gemini[(Gemini, on the internet)]
   models --> ollama & gemini
   cli --> app
-  cli --> web
+  cli --> web & discord
   web --> chat & runner
   chat --> instant
   chat --> runner
@@ -46,9 +50,10 @@ flowchart TD
   instant --> runner
   runner --> loader
   app --> loader
-  loader --> focus
+  loader --> focus & calls
+  calls -. asks .-> discord
   loader -.-> thinking
-  focus --> registry
+  focus & calls --> registry
   registry --> db
   db --> file
   classDef later stroke-dasharray: 5 5
@@ -204,6 +209,45 @@ flowchart LR
 
 This protects against mistakes, not against hostile code: all modules run in one process.
 
+## How Discord works
+
+`page discord` is a program of its own, next to `page web`. It connects outwards to Discord, so no port
+is open, and if it stops, the web page goes on. Both use the same database and modules, but each has
+its own conversation.
+
+```mermaid
+flowchart TD
+  text[a message or mention] --> owner{from the owner?}
+  sound[sound in a voice call] --> voice{from the owner?}
+  owner -- no --> nothing[ignored]
+  voice -- no --> nothing
+  owner -- yes --> queue[one queue]
+  voice -- yes --> ear[voice: decrypt, and find sentences]
+  ear --> speech[speech: turn into text]
+  speech --> meant{meant for P.A.G.E?}
+  meant -- no --> nothing
+  meant -- yes --> queue
+  queue --> conversation[conversation: the same chat as on the web page]
+  conversation --> written[written answer, or Approve and Cancel buttons]
+  conversation --> alone{alone in the call?}
+  alone -- yes --> spoken[spoken answer as well]
+  outbox[(outbox)] --> written
+```
+
+- **Who is heard.** Only the owner, known by Discord user ID. The sound of others is dropped before it is
+  decrypted.
+- **What counts.** Every direct message, every mention on the owner's server, and in a call every
+  sentence. With other people in the call, only sentences that start with "Page" or "Hey Page" count.
+- **Where answers go.** Written answers go where the question came from, so an answer to a mention can be
+  read by others in that channel. Answers from a call go to the direct messages. They are spoken only if
+  nobody else is in the call.
+- **Approvals.** Only the owner's press of a button counts. Saying or typing "yes" does not.
+- **"Stop"** ends the current answer at once. Starting to speak also silences P.A.G.E.
+- **Speech stays on this machine.** Discord itself can read every written message and answer, also
+  those that never go to a cloud model.
+- **Messages written while the bot is not running are not answered later.** Reminders and other notices
+  wait in the outbox.
+
 ## What P.A.G.E does without being asked
 
 ```mermaid
@@ -212,8 +256,7 @@ flowchart LR
   job --> notifier[notifier of that module]
   notifier --> outbox[(outbox: core_notices)]
   outbox --> page[web page]
-  outbox -.-> discord[Discord]:::later
-  classDef later stroke-dasharray: 5 5
+  outbox --> discord[Discord]
 ```
 
 A message is stored first and delivered later, so none is lost when no page is open. Each channel
@@ -270,6 +313,7 @@ moment.
 | --- | --- | --- |
 | `page web` | Runs the web page, for this machine only | `serve` |
 | `page key` | Shows the sign-in key of the web page. `--new` replaces it | `sign_in_key` |
+| `page discord` | Answers on Discord until stopped. `--set-token` stores the bot token, `--download-speech` fetches the speech models | `serve` |
 | `page say <sentence>` | Sends one message from a terminal and prints the answer | `Chat` |
 | `page module list` | Shows every module and its state | `Modules.all` |
 | `page module on <name>`, `off <name>` | Switches a module, keeping its data | `Modules.switch` |
@@ -289,6 +333,7 @@ The [runbook](runbook.md) shows when to use them.
 | --- | --- | --- |
 | `MODULES` | The installed modules, one line each | `cli` |
 | `build_router` | Connects the models that are set up. Another cloud service is a change here and one new file | `cli` |
+| `with_call` | The same modules, but with a discord module that can really join a call | `cli` |
 | `check_models` | What `page doctor` says about the models | `cli` |
 
 ### `adapters/cli.py`: the `page` command
@@ -332,6 +377,69 @@ The files in `adapters/web/static/` are the page: `index.html` is the structure,
 and `page.js` the behaviour. `page.js` loads the panel of each module and gives it four functions:
 `run` (run a tool, asking for approval if needed), `say` (show a notice), `fail` (show an error) and
 `time` (show a time in the configured zone).
+
+### `adapters/discord/bot.py`: the bot
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `serve` | Stays connected until stopped. While the discord module is off, it waits without a connection | `cli` |
+| `Bot` | One connection: takes messages, button presses and sentences from a call, queues them, and sends answers and notices | `serve` |
+| `CallLink` | Lets the discord module use the bot's call from another thread. Implements `VoiceCall` | `cli`, `with_call` |
+| `is_on` | Whether the discord module is on | `serve`, `Bot` |
+| `CHANNEL` | `discord`: the name of the module, and of this channel in the outbox | This file |
+| `LOOK_SECONDS`, `ANSWER_SECONDS`, `CALL_SECONDS` | How often it looks for notices, and how long it waits for an answer and for a call | This file |
+
+### `adapters/discord/conversation.py`: one question, one answer
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `Conversation` | `ask`, `decide` and `stop`, on top of `Chat`. Waits for the answer and returns only new lines | `Bot` |
+| `Answer` | The new lines, which model answered, and a call that waits for approval | `Bot` |
+| `run_now` | Makes `Chat` work in the thread that calls it | `serve`, tests |
+
+### `adapters/discord/voice.py`: hearing the owner
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `OwnerEar` | Picks the owner's packets, decrypts them and cuts them into sentences. `event` learns which packets are the owner's, `packet` takes one, `tick` notices a pause | `Bot`, `ListeningClient` |
+| `ListeningClient` | discord.py's voice connection, which also passes on what it receives | `Bot` |
+| `CallSound` | Turns P.A.G.E's voice into the format of a call | `Bot` |
+| `Keys`, `EndToEnd` | The two keys that open a packet right now | `OwnerEar`, `ListeningClient` |
+| `PAUSE_SECONDS`, `SHORTEST_SECONDS`, `LONGEST_SECONDS` | When a sentence ends, and which are too short or too long | `OwnerEar` |
+| `ENCRYPTION` | The one transport encryption it understands, which Discord requires every server to offer | `ListeningClient` |
+
+### `adapters/discord/text.py`: fitting text
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `split_message` | Cuts long text into several messages | `Bot` |
+| `literally` | Switches off formatting, so nothing in an approval can be hidden | `Bot` |
+| `addressed` | Decides whether a sentence was meant for P.A.G.E, and removes its name | `Bot` |
+| `for_speech` | Leaves out what sounds bad, and shortens long answers | `Bot` |
+| `LONGEST_MESSAGE`, `LONGEST_SPOKEN` | The limits, in characters | This file |
+
+### `adapters/discord/access.py`: the bot token
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `save_token`, `read_token` | Store and read the token in the data folder, readable only by this user | `cli` |
+| `TOKEN_NAME` | The name of that file, `discord-token` | This file |
+
+### `adapters/speech/local.py`: hearing and speaking
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `LocalSpeech` | Runs both speech models on this machine: `transcribe` and `speak`. Implements `Speech` | `cli`, `Bot` |
+
+### `adapters/speech/models.py`: the speech models
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `LISTENER`, `SPEAKER` | The two models: Moonshine for hearing English, and a Piper voice | `LocalSpeech`, `download_models` |
+| `SpeechModel` | Where a model comes from, and the checksum of the tested file | This file |
+| `download_models` | Fetches what is missing, and refuses a file that is not the tested one | `cli` |
+| `model_folder` | Where a model is, or the reason why it cannot be used | `LocalSpeech` |
+| `FOLDER` | `speech`: the folder for models in the data folder | This file |
 
 ### `adapters/models/stream.py`: reading an answer as it is written
 
@@ -546,6 +654,8 @@ rules, so there is nothing to train.
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `Clock` | The interface of anything that tells the time | Services, `migrations`, `backup` |
+| `Speech`, `Audio` | The interface of anything that hears and speaks, and the sound it works with | `Bot`; implemented by `LocalSpeech` |
+| `VoiceCall` | The interface of a call that P.A.G.E can join and leave | The discord module; implemented by `CallLink` |
 | `Notifier` | The interface of anything that sends the owner a message | Modules; the real one is `ModuleNotifier` |
 | `PageError` | An expected failure: a code for the log and a message for people | Everything |
 
@@ -629,6 +739,47 @@ worked out when somebody looks. So a timer survives restarts and still ends at t
 | `SqliteSessions` | Reads and writes `focus_sessions`. A change is saved only if the session is still as it was read | `register` |
 
 ### `modules/focus/tools.py`: tools and sentences
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_tools` | Adds the tools and sentences above to the registry | `register` |
+
+## Module: discord
+
+Joins and leaves voice calls when asked. The bot itself is an adapter, described under "How Discord
+works". It is connected only while this module is on, so `page module off discord` disconnects it.
+
+| Tool | What it does | Example sentence | Access |
+| --- | --- | --- | --- |
+| `discord_join` | Joins the voice channel that the owner is in | "join me" | add |
+| `discord_leave` | Leaves the call | "leave the call" | add |
+| `discord_status` | Says which channel it is in | None | read |
+
+```mermaid
+flowchart LR
+  sentence["join me"] --> tools --> service[CallService]
+  service -. VoiceCall .-> link[CallLink]
+  link --> bot[Bot]
+```
+
+- **Tables:** none.
+- **Other modules it uses:** none.
+- On the web page, the tools answer that this works only on Discord.
+
+### `modules/discord/models.py`: shapes
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `NoInput` | These tools need no input | `tools`, `service` |
+| `CallView` | The channel that P.A.G.E is in, if any | `service`, `tools` |
+
+### `modules/discord/service.py`: the logic
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `CallService` | `join`, `leave` and `status`. Joining twice is harmless | `tools` |
+
+### `modules/discord/tools.py`: tools and sentences
 
 | Name | What it does | Used by |
 | --- | --- | --- |

@@ -1,0 +1,51 @@
+"""Fitting text to Discord and to speech, and the rule for who is being spoken to."""
+
+import pytest
+
+from page.adapters.discord.text import (
+    LONGEST_MESSAGE,
+    LONGEST_SPOKEN,
+    addressed,
+    for_speech,
+    literally,
+    split_message,
+)
+
+
+def test_long_text_is_split_without_losing_words() -> None:
+    text = " ".join(f"word{number}" for number in range(1000))
+    parts = split_message(text)
+    assert len(parts) > 1
+    assert max(map(len, parts)) <= LONGEST_MESSAGE
+    assert " ".join(parts) == text
+    assert split_message("a" * 5000) == ["a" * 1900, "a" * 1900, "a" * 1200]
+    assert split_message("one\ntwo three", 9) == ["one", "two three"]
+    assert split_message("  ") == []
+
+
+@pytest.mark.parametrize(
+    ("said", "alone", "with_others"),
+    [
+        ("Hey Page, how are you?", "how are you?", "how are you?"),
+        ("Haypage leave the call", "leave the call", "leave the call"),
+        ("Paige. Leave the call.", "Leave the call.", "Leave the call."),
+        ("Page start a timer", "Page start a timer", "start a timer"),
+        ("Page five is missing", "Page five is missing", "five is missing"),
+        ("Hey Page!", "", ""),
+        ("Pages are missing", "Pages are missing", None),
+        ("How are you?", "How are you?", None),
+    ],
+)
+def test_who_is_spoken_to(said: str, alone: str, with_others: str | None) -> None:
+    assert addressed(said, alone=True) == alone
+    assert addressed(said, alone=False) == with_others
+
+
+def test_speech_leaves_out_formatting() -> None:
+    text = "**Done.** See [the plan](https://example.org/x) or https://example.org\n```code```"
+    assert for_speech(text) == "Done. See the plan or a link"
+    assert len(for_speech("word " * 1000)) < LONGEST_SPOKEN + 50
+
+
+def test_nothing_can_hide_in_an_approval() -> None:
+    assert literally("||secret|| [ok](http://x)") == (r"\|\|secret\|\| \[ok\]\(http\://x\)")

@@ -7,13 +7,17 @@ import page
 
 SOURCE = Path(page.__file__).parent
 OUTSIDE_WORLD = {
+    "aiohttp",
     "anthropic",
+    "davey",
     "discord",
     "http",
     "httpx",
     "httpx2",
     "mcp",
+    "nacl",
     "requests",
+    "sherpa_onnx",
     "socket",
     "starlette",
     "urllib",

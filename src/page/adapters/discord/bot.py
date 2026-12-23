@@ -1,0 +1,427 @@
+"""The Discord bot. It answers one person, in direct messages, when mentioned, and in a voice call.
+
+It connects outwards to Discord, so no port is open. Everything that the owner writes or says goes
+through the same chat as on the web page, one message at a time. The slow work runs in threads, so
+the connection stays alive while a model thinks.
+"""
+
+import asyncio
+import contextlib
+import signal
+import uuid
+from collections import deque
+from collections.abc import Callable, Coroutine
+from dataclasses import dataclass
+
+import aiohttp
+import discord
+
+from page.adapters.discord.conversation import Answer, Conversation, run_now
+from page.adapters.discord.text import addressed, for_speech, literally, split_message
+from page.adapters.discord.voice import CallSound, ListeningClient, OwnerEar
+from page.core.chat import MAX_MESSAGE, Approval, Chat, Line, Who
+from page.core.errors import PageError
+from page.core.instant import InstantRoute
+from page.core.logging import log_failure, logged_action
+from page.core.modules import Modules, State
+from page.core.ports import Audio, Speech
+from page.core.router import Router
+from page.core.runner import ToolRunner
+
+CHANNEL = "discord"
+"""The name of this channel in the outbox, and of the module that switches the bot on and off."""
+LOOK_SECONDS = 5
+"""How often it looks for messages to deliver, and whether the module is still on."""
+ANSWER_SECONDS = 15 * 60
+"""When it gives up on an answer. The model has shorter limits of its own."""
+CALL_SECONDS = 30
+_APPROVE, _REFUSE = "page:approve:", "page:refuse:"
+_NO_MENTIONS = discord.AllowedMentions.none()
+
+type _Place = discord.abc.Messageable
+
+
+@dataclass(frozen=True)
+class _Question:
+    text: str
+    key: str
+    place: _Place
+    spoken: bool = False
+
+
+@dataclass(frozen=True)
+class _Decision:
+    approval_id: str
+    approved: bool
+    place: _Place
+
+
+class CallLink:
+    """Lets the discord module use the bot's call, from any thread. Implements `VoiceCall`."""
+
+    def __init__(self) -> None:
+        self.bot: Bot | None = None
+
+    def join(self) -> str:
+        return self._wait(lambda bot: bot.join_owner())
+
+    def leave(self) -> None:
+        self._wait(lambda bot: bot.leave_call())
+
+    def channel(self) -> str | None:
+        return self.bot.call_name() if self.bot else None
+
+    def _wait[Result](self, work: Callable[["Bot"], Coroutine[object, object, Result]]) -> Result:
+        bot = self.bot
+        if bot is None or bot.is_closed():
+            raise PageError("discord_offline", "I'm not connected to Discord right now.")
+        future = asyncio.run_coroutine_threadsafe(work(bot), bot.loop)
+        try:
+            return future.result(CALL_SECONDS)
+        except TimeoutError:
+            future.cancel()
+            raise PageError("call_failed", "Discord did not answer in time.") from None
+
+
+class Bot(discord.Client):
+    """One connection to Discord. It closes itself when the discord module is switched off."""
+
+    def __init__(self, modules: Modules, conversation: Conversation, speech: Speech | None) -> None:
+        # Direct messages and mentions arrive with their text without the "message content" intent.
+        intents = discord.Intents.none()
+        intents.guilds = intents.voice_states = True
+        intents.dm_messages = intents.guild_messages = True
+        super().__init__(
+            intents=intents,
+            allowed_mentions=_NO_MENTIONS,
+            max_messages=None,
+            enable_debug_events=False,
+        )
+        self._modules = modules
+        self._conversation = conversation
+        self._speech = speech
+        self._owner_id = modules.settings.discord_owner_id
+        self._server_id = modules.settings.discord_server_id
+        self._work: asyncio.Queue[_Question | _Decision] = asyncio.Queue()
+        self._sounds: asyncio.Queue[Audio] = asyncio.Queue()
+        self._seen: deque[int] = deque(maxlen=200)
+        self._tasks: list[asyncio.Task[None]] = []
+        self._busy = False
+
+    # Connection
+
+    async def setup_hook(self) -> None:
+        for name, step in (
+            ("answer", self._answer_next),
+            ("listen", self._listen_next),
+            ("look", self._look),
+            ("tick", self._tick),
+        ):
+            self._tasks.append(asyncio.create_task(self._repeat(name, step)))
+
+    async def close(self) -> None:
+        for task in self._tasks:
+            # Cancelling the task that is closing the bot would stop it halfway.
+            if task is not asyncio.current_task():
+                task.cancel()
+        self._conversation.stop()
+        with contextlib.suppress(Exception):
+            await self.leave_call()
+        await super().close()
+
+    async def on_error(self, event_method: str, /, *_: object, **__: object) -> None:
+        log_failure("discord.event", event_method)
+
+    async def _repeat(self, name: str, step: Callable[[], Coroutine[object, object, None]]) -> None:
+        """Do a step again and again. One that fails does not end the bot."""
+        while True:
+            try:
+                await step()
+            except Exception as error:
+                # The type only: exception text can contain private data.
+                log_failure(f"discord.{name}", type(error).__name__)
+                await asyncio.sleep(1)
+
+    # Messages
+
+    async def on_message(self, message: discord.Message) -> None:
+        if message.author.id != self._owner_id or message.id in self._seen:
+            return
+        if message.type not in {discord.MessageType.default, discord.MessageType.reply}:
+            return
+        text = message.content
+        if message.guild is not None:
+            me = self.user
+            if message.guild.id != self._server_id or me is None:
+                return
+            if not any(user.id == me.id for user in message.mentions):
+                return
+            text = text.replace(f"<@{me.id}>", "").replace(f"<@!{me.id}>", "")
+        self._seen.append(message.id)
+        text = text.strip()
+        if not text:
+            await self._send(message.channel, "I can only read text messages.")
+        elif len(text) > MAX_MESSAGE:
+            await self._send(message.channel, f"Please stay below {MAX_MESSAGE} characters.")
+        else:
+            self._take(_Question(text, f"discord-{message.id}", message.channel))
+
+    async def on_interaction(self, interaction: discord.Interaction) -> None:
+        """A press of Approve or Cancel."""
+        pressed = str((interaction.data or {}).get("custom_id", ""))
+        if interaction.user.id != self._owner_id:
+            return
+        for prefix, approved in ((_APPROVE, True), (_REFUSE, False)):
+            place = interaction.channel
+            if pressed.startswith(prefix) and isinstance(place, discord.abc.Messageable):
+                await interaction.response.edit_message(view=None)
+                self._work.put_nowait(_Decision(pressed.removeprefix(prefix), approved, place))
+
+    def _take(self, question: _Question) -> None:
+        """Queue a question. "Stop" does not wait for its turn."""
+        if question.text.lower().strip(" .!") == "stop" and (self._busy or self._is_speaking()):
+            self._be_quiet()
+            self._conversation.stop()
+        else:
+            self._work.put_nowait(question)
+
+    async def _answer_next(self) -> None:
+        item = await self._work.get()
+        self._busy = True
+        try:
+            async with contextlib.AsyncExitStack() as stack:
+                with contextlib.suppress(discord.HTTPException):
+                    await stack.enter_async_context(item.place.typing())
+                answer = await self._answer(item)
+        finally:
+            self._busy = False
+        for note in answer.tools:
+            await self._send(item.place, f"-# {note}")
+        # Small print, so that the owner sees when a cloud model was used.
+        await self._send(
+            item.place, f"{answer.text}\n-# {answer.model}" if answer.model else answer.text
+        )
+        if answer.approval is not None:
+            await self._ask_approval(item.place, answer.approval)
+        if isinstance(item, _Question) and item.spoken:
+            waiting = " I need your approval. The buttons are in our messages."
+            await self._speak(f"{answer.text}{waiting if answer.approval else ''}")
+
+    async def _answer(self, item: _Question | _Decision) -> Answer:
+        def work() -> Answer:
+            if isinstance(item, _Question):
+                return self._conversation.ask(item.text, item.key)
+            return self._conversation.decide(item.approval_id, approved=item.approved)
+
+        try:
+            with logged_action("discord.answer"):
+                async with asyncio.timeout(ANSWER_SECONDS):
+                    return await asyncio.to_thread(work)
+        except TimeoutError:
+            self._conversation.stop()
+            return _problem("That took too long, so I stopped.")
+        except PageError as error:
+            return _problem(error.message)
+        except Exception as error:
+            return _problem(f"Something went wrong ({type(error).__name__}). See the log.")
+
+    async def _send(self, place: _Place, text: str) -> None:
+        for part in split_message(text):
+            await place.send(part, suppress_embeds=True)
+
+    async def _ask_approval(self, place: _Place, approval: Approval) -> None:
+        """Show exactly what would happen. Nothing in it may be hidden by formatting."""
+        view = discord.ui.View(timeout=None)
+        for label, style, prefix in (
+            ("Approve", discord.ButtonStyle.danger, _APPROVE),
+            ("Cancel", discord.ButtonStyle.secondary, _REFUSE),
+        ):
+            view.add_item(
+                discord.ui.Button(label=label, style=style, custom_id=f"{prefix}{approval.id}")
+            )
+        effect = literally(approval.effect)
+        parts = split_message(f"**This needs your approval:**\n{effect}")
+        for part in parts[:-1]:
+            await place.send(part, suppress_embeds=True)
+        await place.send(parts[-1], view=view, suppress_embeds=True)
+
+    async def _owner(self) -> discord.DMChannel:
+        user = self.get_user(self._owner_id) or await self.fetch_user(self._owner_id)
+        return user.dm_channel or await user.create_dm()
+
+    # Messages that P.A.G.E sends by itself
+
+    async def _look(self) -> None:
+        await self.wait_until_ready()
+        await asyncio.to_thread(self._modules.refresh)
+        if not is_on(self._modules):
+            await self.close()
+            return
+        for notice in await asyncio.to_thread(self._modules.outbox.undelivered, CHANNEL):
+            place = await self._owner()
+            for index, part in enumerate(split_message(notice.text)):
+                # Discord drops a repeat with the same nonce, in case marking it failed.
+                await place.send(part, nonce=f"notice-{notice.id}-{index}", suppress_embeds=True)
+            await asyncio.to_thread(self._modules.outbox.mark_delivered, CHANNEL, notice.id)
+        await asyncio.sleep(LOOK_SECONDS)
+
+    # The voice call
+
+    def call_name(self) -> str | None:
+        call = self._call()
+        return call.channel.name if call else None
+
+    async def join_owner(self) -> str:
+        """Join the voice channel that the owner is in."""
+        if self._speech is None:
+            raise PageError(
+                "speech_missing", "I can't hear or speak yet. Run `page discord --download-speech`."
+            )
+        server = self.get_guild(self._server_id)
+        if server is None:
+            raise PageError("server_missing", "I'm not on your Discord server. Check its ID.")
+        place = next(
+            (
+                channel
+                for channel in server.voice_channels
+                if self._owner_id in channel.voice_states
+            ),
+            None,
+        )
+        if place is None:
+            raise PageError("owner_not_in_call", "Join a voice channel first, then ask me again.")
+        call = self._call()
+        if call is not None and call.channel.id == place.id:
+            return place.name
+        await self.leave_call()
+        try:
+            call = await place.connect(cls=ListeningClient, timeout=CALL_SECONDS - 5)
+        except (discord.DiscordException, RuntimeError, OSError, TimeoutError) as error:
+            log_failure("discord.join", type(error).__name__)
+            raise PageError(
+                "call_failed",
+                "I could not join. I need permission to view, connect and speak there.",
+            ) from None
+        call.listen(OwnerEar(self._owner_id, self._sounds.put_nowait, self._be_quiet))
+        return place.name
+
+    async def leave_call(self) -> None:
+        for client in list(self.voice_clients):
+            await client.disconnect(force=True)
+
+    async def on_voice_state_update(
+        self, member: discord.Member, _: discord.VoiceState, __: discord.VoiceState
+    ) -> None:
+        call = self._call()
+        if call is None:
+            return
+        if member.id == self._owner_id and self._owner_id not in call.channel.voice_states:
+            await self.leave_call()
+        elif not self._is_alone(call):
+            # Somebody else came in, and an answer can be private.
+            self._be_quiet()
+
+    def _call(self) -> ListeningClient | None:
+        return next(
+            (call for call in self.voice_clients if isinstance(call, ListeningClient)), None
+        )
+
+    def _is_alone(self, call: ListeningClient) -> bool:
+        me = self.user.id if self.user else 0
+        return not set(call.channel.voice_states) - {self._owner_id, me}
+
+    async def _tick(self) -> None:
+        call = self._call()
+        if call is not None and call.ear is not None:
+            call.ear.tick()
+        await asyncio.sleep(0.1)
+
+    async def _listen_next(self) -> None:
+        """Turn one sentence into text, and queue it if it was meant for P.A.G.E."""
+        audio = await self._sounds.get()
+        call = self._call()
+        if call is None or self._speech is None:
+            return
+        with logged_action("discord.transcribe"):
+            said = await asyncio.to_thread(self._speech.transcribe, audio)
+        text = addressed(said, alone=self._is_alone(call)) if said else None
+        if text is None:
+            return
+        if not text:
+            await self._speak("Yes?")
+            return
+        place = await self._owner()
+        await self._send(place, f"> You said: {literally(text)}")
+        self._take(_Question(text[:MAX_MESSAGE], f"voice-{uuid.uuid4().hex}", place, spoken=True))
+
+    async def _speak(self, text: str) -> None:
+        """Say something, but only if nobody else is there to hear it."""
+        call = self._call()
+        words = for_speech(text)
+        if call is None or self._speech is None or not words or not self._is_alone(call):
+            return
+        with logged_action("discord.speak"):
+            sound = CallSound(await asyncio.to_thread(self._speech.speak, words))
+        if call.is_connected() and self._is_alone(call):
+            self._be_quiet()
+            call.play(sound)
+
+    def _is_speaking(self) -> bool:
+        call = self._call()
+        return call is not None and call.is_playing()
+
+    def _be_quiet(self) -> None:
+        call = self._call()
+        if call is not None and call.is_playing():
+            call.stop()
+
+
+def is_on(modules: Modules) -> bool:
+    return any(module.name == CHANNEL and module.state is State.ON for module in modules.all)
+
+
+def serve(
+    modules: Modules,
+    router: Router,
+    speech: Speech | None,
+    token: str,
+    link: CallLink,
+) -> None:
+    """Stay connected until stopped. While the module is off, wait without a connection."""
+    if not modules.settings.discord_owner_id:
+        raise PageError("owner_missing", "Set PAGE_DISCORD_OWNER_ID to your Discord user ID.")
+    runner = ToolRunner(modules)
+    chat = Chat(modules, runner, InstantRoute(modules, runner), router, start=run_now)
+    conversation = Conversation(modules, chat)
+
+    async def connect() -> None:
+        task = asyncio.current_task()
+        if task is not None:
+            with contextlib.suppress(NotImplementedError):
+                asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, task.cancel)
+        while True:
+            modules.refresh()
+            if is_on(modules):
+                async with Bot(modules, conversation, speech) as bot:
+                    link.bot = bot
+                    try:
+                        await bot.start(token)
+                    finally:
+                        link.bot = None
+            await asyncio.sleep(LOOK_SECONDS)
+
+    try:
+        asyncio.run(connect())
+    except (KeyboardInterrupt, asyncio.CancelledError):
+        # Ctrl+C and systemd's stop are the normal ways to end.
+        return
+    except discord.LoginFailure:
+        raise PageError("token_refused", "Discord refused the bot token. Set a new one.") from None
+    except (discord.DiscordException, aiohttp.ClientError, OSError) as error:
+        raise PageError(
+            "discord_unreachable", f"Cannot connect to Discord ({type(error).__name__})."
+        ) from None
+
+
+def _problem(text: str) -> Answer:
+    return Answer([Line(Who.PROBLEM, text)], None)

@@ -73,6 +73,21 @@ These replace Phase 1 of the build guide, which was an inbox.
 29. **Two cloud models:** a light one with more free requests by default, and a stronger one where a
     module asks for it. Both names are settings.
 
+30. **The Discord bot is P.A.G.E's own,** not the plugin of the build guide. The guide was written for
+    a brain that is a separate program. It is an adapter that the discord module switches on and off.
+31. **The bot also works on the owner's server,** when mentioned and in voice calls, not only in direct
+    messages. It still obeys one user ID only.
+32. **It speaks only when alone with the owner,** because answers can be personal. With others in the
+    call it needs to be called by name, and answers in writing.
+33. **Speech runs on P.A.G.E's own machine:** Moonshine listens and a Piper voice speaks, both through
+    `sherpa-onnx`. That costs nothing, and no recording leaves the machine or is stored. In a test on
+    generated speech, a listening model four times as large was not clearly better.
+34. **P.A.G.E reads voice packets itself.** discord.py cannot, the usual extension does not support the
+    end-to-end encryption that Discord requires since March 2026, and Pycord's support for it is not
+    released. It relies on inner parts of discord.py, so that library stays on version 2.7.
+35. **New optional dependencies:** `discord.py[voice]`, and `sherpa-onnx` with `numpy`. Everything else
+    works without them.
+
 ## Findings for later phases (checked December 2026)
 
 - **MCP Python SDK:** version 2 is current. `FastMCP` is now `MCPServer`, and older examples fail.
