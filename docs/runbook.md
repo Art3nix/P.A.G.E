@@ -145,10 +145,11 @@ Cancel a task on the card or in the chat.
 
 ## Connect an iPhone calendar
 
-P.A.G.E reads the calendars that the iPhone keeps in iCloud. It never changes them.
+P.A.G.E reads the calendars that the iPhone keeps in iCloud, and changes them only after you approved
+the exact change.
 
 1. On the iPhone, open the Calendar app and tap Calendars. Those listed under iCloud are the ones that
-   P.A.G.E can read. Calendars under Google, Outlook or Subscribed are not in iCloud, so it cannot.
+   P.A.G.E can use. Calendars under Google, Outlook or Subscribed are not in iCloud, so it cannot.
 2. Sign in at [account.apple.com](https://account.apple.com). Under Sign-In and Security, open
    App-Specific Passwords and create one named P.A.G.E. This needs two-factor authentication.
 3. Where P.A.G.E runs, set `PAGE_TIMEZONE` and run `page migrate`, then:
@@ -163,6 +164,13 @@ P.A.G.E reads the calendars that the iPhone keeps in iCloud. It never changes th
 
 The calendar is then read every 15 minutes while `page web` runs. `page calendar sync` reads it at
 once.
+
+To change something, ask in the chat, which needs a local model: "find two hours for the gym this
+week", "move the dentist to Friday at 10", "cancel lunch tomorrow". Without a model, use "Add an event"
+in the calendar panel of the web page. P.A.G.E shows what it would do and waits for Approve. Try it
+with an event of your own first, and look at the iPhone afterwards.
+
+After an update from a version that could only read, run `page migrate` and `page calendar sync` once.
 
 Such a password gives access to iCloud mail, contacts and calendars, and Apple cannot limit it further.
 It is in `icloud-login.json` in the data folder, which only the user running P.A.G.E can read, and not
@@ -278,6 +286,9 @@ To rehearse, set `PAGE_DATA_DIR` to an empty folder and restore there.
 | This is private, so only a local model may answer | Set up a local model, or start a new chat without "Private" |
 | Apple refused the calendar login | The app-specific password was revoked, for example by a new main password. Create one and run `page calendar connect` |
 | ... could not be read, after an answer about the calendar | iCloud refused one calendar, or an event is damaged. Everything else is shown |
+| The calendar has changed since you saw this | An event was added or moved between the preview and Approve. Ask again to see the new preview |
+| iCloud did not confirm the change | The connection broke. Look at the iPhone, then ask again if the change is missing |
+| P.A.G.E cannot change this event without a risk of damage | The event has something unusual in it, such as a change "from now on". Use the Calendar app |
 | The page says "Invalid host header" | Add the name in the address bar to `PAGE_WEB_HOSTS` |
 | The database has a newer version | The code is older than the data. Update the code |
 

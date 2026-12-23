@@ -69,6 +69,8 @@ whether the text is still true, so reread the parts you touched.
 - `Access.READ` and `Access.ADD` tools are pre-approved. Deletes, overwrites and saving personal facts
   are `Access.NEEDS_APPROVAL`: the owner approves each call. Everyday facts are saved at once, shown to
   the owner and easy to undo.
+- Every change to the owner's calendar, adding included, is `Access.NEEDS_APPROVAL`, and only what the
+  preview said is carried out.
 - Agents may read public web pages, only ones that a search found or the task names, and only through
   `Fetcher`, which refuses private addresses. Their one result is a draft.
 - P.A.G.E starts only programs from the owner's `actions.json`. No tool may add to it or change it, and a

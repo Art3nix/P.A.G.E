@@ -388,7 +388,7 @@ flowchart LR
     p[projects_items, projects_files, projects_tasks, projects_roles]
     m[memory_topics, memory_facts]
     more[one or more tables each: world, machine, protocols, initiative, ...]
-    c[calendar_events, calendar_status]
+    c[calendar_events, calendar_sources, calendar_status]
     t[thinking_...]:::later
   end
   focus[focus] --> f
@@ -652,11 +652,13 @@ for private use.
 
 ### `adapters/calendars/icloud.py`: the iCloud calendar
 
-It sends only requests that read, and sends the password only to addresses of iCloud.
+It reads calendars, and can add, replace or delete one event at a time. A change names the version of the
+event that it replaces, so iCloud refuses it if the event was changed on a phone meanwhile. The password
+goes only to addresses of iCloud.
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `ICloudCalendar` | A `CalendarProvider`. `connect` tries a login and saves it if it works, `fetch` finds the account's calendars and returns their events as iCalendar text, `disconnect` forgets the login | `app` |
+| `ICloudCalendar` | A `CalendarProvider`. `connect` tries a login and saves it if it works, `fetch` finds the account's calendars and returns their events as iCalendar text, `read`, `write` and `delete` work on one event, `disconnect` forgets the login | `app` |
 | `ICLOUD_URL` | Where every visit starts. iCloud then names the address of the account's calendars | This file |
 | `LOGIN_NAME` | `icloud-login.json` in the data folder, which only this user can read. It is not part of backups | This file |
 | `TIME_LIMIT_SECONDS` | How long one visit may take in total | This file |
@@ -867,8 +869,9 @@ rules, so there is nothing to train.
 | `Speech`, `Audio` | The interface of anything that hears and speaks, and the sound it works with | `Bot`; implemented by `LocalSpeech` |
 | `VoiceCall` | The interface of a call that P.A.G.E can join and leave | The discord module; implemented by `CallLink` |
 | `Notifier` | The interface of anything that sends the owner a message | Modules; the real one is `ModuleNotifier` |
-| `CalendarProvider` | The interface of a calendar service that P.A.G.E reads | `CalendarService`; the real one is `ICloudCalendar` |
-| `RemoteCalendar` | One calendar as a service sent it: a name and iCalendar texts | `CalendarProvider` |
+| `CalendarProvider` | The interface of a calendar service that P.A.G.E reads and changes. `write` and `delete` return False, and change nothing, if the entry is not at the given version any more | `CalendarService`, `CalendarEditor`; the real one is `ICloudCalendar` |
+| `RemoteCalendar` | One calendar as a service sent it: a name, an address, its entries, and whether the owner may change it | `CalendarProvider` |
+| `RemoteObject` | One entry of a calendar: an address, a version and the iCalendar text of an event with all its repetitions | `CalendarProvider`, `ical`, `changes` |
 | `WorldSource`, `FoundPlace`, `WeatherHour`, `Headline` | The interface of anything that knows the weather and the news, and what it returns | `WorldService`; the real one is `OnlineWorld` |
 | `WebReader`, `SearchResult` | The interface of anything that searches and reads the web | The agents; the real one is `OnlineWeb` |
 | `Machine`, `Vitals`, `GraphicsCard`, `FileEnd` | The interface of the computer that P.A.G.E runs on, and what it tells | `MachineService`; the real one is `LocalMachine` |
@@ -1826,8 +1829,8 @@ flowchart TD
 
 ## Module: calendar
 
-Reads the calendars of an iPhone, through iCloud, and answers questions about them. It cannot add,
-change or delete an event.
+Reads the calendars of an iPhone, through iCloud, and answers questions about them. It also adds,
+changes and deletes events, each time only after the owner approved a preview.
 
 ```mermaid
 flowchart LR
@@ -1845,6 +1848,27 @@ only the copy, so they are quick and still work when iCloud does not. Every answ
 copy is, whether the last sync failed and whether something could not be read, because a missing event
 would look like free time.
 
+A change goes the other way, one event at a time:
+
+```mermaid
+sequenceDiagram
+  actor Owner
+  participant Editor as changes.CalendarEditor
+  participant Copy as calendar_events
+  participant ICloud as iCloud
+  Owner->>Editor: "move the dentist to Friday"
+  Editor->>Copy: Which event? What overlaps?
+  Editor-->>Owner: Preview: from, to, calendar, overlaps
+  Owner->>Editor: Approve
+  Editor->>Copy: Do the overlaps still match the preview?
+  Editor->>ICloud: Read this event as it is now
+  Note over Editor: Does it still match the preview?<br/>Change the text and read it again:<br/>is only the wanted thing different?
+  Editor->>ICloud: Save it, if it is still that version
+  Editor->>Copy: Replace this event
+```
+
+If any of these questions gets the wrong answer, nothing is changed and the owner is told why.
+
 | Tool | What it does | Example sentence | Access |
 | --- | --- | --- | --- |
 | `calendar_today` | Lists today's events | "what's on my calendar today". The briefing answers "what's on today" | read |
@@ -1854,8 +1878,13 @@ would look like free time.
 | `calendar_next` | Shows what is going on now and the next event | "what's my next event" | read |
 | `calendar_free` | Finds free time of a given length, between 08:00 and 22:00 if not told otherwise | "where do I have two free hours this week" | read |
 | `calendar_sync` | Reads the calendar again now | "refresh my calendar" | add |
+| `calendar_add` | Adds an event on a known day, with a time or all day | None. "Add an event" in the panel | approval |
+| `calendar_fit` | Finds the first free time that is long enough and adds the event there. The preview names up to three other free times | None. "Add an event" in the panel, without a time | approval |
+| `calendar_change` | Moves one event, or changes its length, title or place. The event is found by words from its title | None. A model fills it in | approval |
+| `calendar_delete` | Deletes one event, one time of a repeating event, or all of its repetitions | None. A model fills it in | approval |
 
-- **Tables:** `calendar_events` is the copy, `calendar_status` says how the last sync went.
+- **Tables:** `calendar_events` is the copy, `calendar_sources` lists the calendars and which may be
+  changed, `calendar_status` says how the last sync went.
 - **Private:** every tool is marked `private`, so cloud models never get events. Without a local model,
   only the example sentences and ones like them can ask about the calendar.
 - **Job:** `calendar_sync`, every 15 minutes while `page web` runs. After Apple refuses the login it
@@ -1872,14 +1901,27 @@ How events count:
 - An invitation that the owner declined still counts if iCloud sends it as busy.
 - A time without a time zone means the owner's clock.
 
+What it does not change:
+
+- Events with guests, because iCloud could write to them, and calendars that are shared only to look at.
+- A repeating event "from now on". It changes one time, or deletes all of them.
+- The past. An event cannot be added at or moved to a time that is over.
+- Anything it does not understand completely. The Calendar app on the iPhone can still change it.
+
 ### `modules/calendar/models.py`: shapes
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `NoInput`, `ChosenDay`, `FindFree` | The inputs of the tools | `tools`, `service` |
+| `NoInput`, `ChosenDay`, `FindFree` | The inputs of the tools that read | `tools`, `service` |
+| `AddEvent`, `FitEvent`, `ChangeEvent`, `DeleteEvent` | The inputs of the tools that change something | `tools`, `changes` |
+| `ChosenEvent` | How an event is named: words from its title, and its day and time if needed | `ChangeEvent`, `DeleteEvent` |
+| `LocalTime`, `Text`, `Name` | A time on the owner's clock, and one line of text that may or may not be empty | The inputs |
+| `LONGEST_TEXT` | How long a title or place may be | This file, `ical` |
+| `Changed` | What a change did, in words | `changes` |
 | `EventList`, `NextEvent`, `FreeTime`, `SyncResult` | The results. `note` says how fresh they are | `service`, `tools`, `panel.js` |
 | `EventView` | One event with its time in words, such as "Wed 9 Jan 15:00 to 16:00" | The results |
-| `Event` | One event as stored, with either times in UTC or whole days | `ical`, `service`, `repository` |
+| `Event` | One event as stored, with either times in UTC or whole days. `address` and `occurrence` say where it is in iCloud and which repetition it is | `ical`, `service`, `changes`, `repository` |
+| `Source` | A calendar that the last sync found | `service`, `changes`, `repository` |
 | `SyncStatus` | How the last sync went, as stored | `service`, `repository` |
 
 ### `modules/calendar/ical.py`: reads iCalendar text
@@ -1889,16 +1931,40 @@ It uses the libraries `icalendar` and `recurring-ical-events` for repetitions an
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `read_events` | Turns iCalendar texts into an `Event` for every time they take place. One that cannot be read is counted, not hidden | `CalendarService.sync` |
-| `LONGEST_TEXT` | How long a title or place may be | This file |
+| `read_event` | The same for one event. Raises an error if it is damaged | `read_events`, `CalendarEditor` |
+| `occurrence_of` | Names a repetition by its original start, which stays the same when it is moved | This file, `edits` |
+| `clean` | Makes a text one line without control characters, and not too long | This file, `service`, `changes` |
+| `RECURRENCE` | The iCalendar property that says which repetition a part is about | This file, `edits` |
 | `MOST_REPETITIONS` | How often one event may take place before it is refused | This file |
 
-### `modules/calendar/service.py`: the logic
+### `modules/calendar/edits.py`: writes iCalendar text
+
+It starts from the text that iCloud has now, so alarms, notes and everything unknown stay as they are.
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `CalendarService` | One method per tool, plus `connect` and `disconnect` for the command, `sync_regularly` for the job and `briefing` for the briefing | `tools`, `cli` |
-| `Events` | The interface of where the copy is kept | `CalendarService` |
-| `describe`, `describe_sync` | Put an event, or the result of a sync, into one line of text | `tools`, `cli` |
+| `new_text` | The text of a new event | `CalendarEditor` |
+| `changed_text` | The text with one event, or one repetition of it, changed | `CalendarEditor` |
+| `text_without` | The text of a repeating event that skips one repetition | `CalendarEditor` |
+
+### `modules/calendar/changes.py`: plans and makes changes
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `CalendarEditor` | `plan_add`, `plan_fit`, `plan_change` and `plan_delete` work out a change and return the preview. `carry_out` does what the preview for the same request said, once, however often it is called | `tools` |
+| `DEFAULT_LENGTH` | How long a new event is, if not told: one hour | This file |
+| `MOST_DAYS` | How many days one search for free time may cover | This file |
+
+Plans are kept in memory. After a restart, a preview that was not approved yet must be asked for again.
+
+### `modules/calendar/service.py`: what is on the calendar
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `CalendarService` | One method per tool, plus `connect` and `disconnect` for the command, `sync_regularly` for the job and `briefing` for the briefing. `changing` is a lock, so that a sync and a change never mix | `tools`, `cli`, `changes` |
+| `Events` | The interface of where the copy is kept | `CalendarService`, `CalendarEditor` |
+| `describe`, `describe_sync` | Put an event, or the result of a sync, into one line of text | `tools`, `cli`, `changes` |
+| `next_five_minutes` | Rounds a time up, because nobody plans from 14:03:27 | This file, `changes` |
 | `SOON` | How long before an event it is worth saying | This file |
 | `SYNC_EVERY`, `RETRY_REFUSED` | How often the job reads the calendar, and how long it waits after a refused login | `tools`, this file |
 | `REFUSED` | The error code of a refused login | This file |
@@ -1910,7 +1976,7 @@ It uses the libraries `icalendar` and `recurring-ical-events` for repetitions an
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `SqliteEvents` | Reads and writes `calendar_events` and `calendar_status`. `replace_all` changes both together or not at all | `register` |
+| `SqliteEvents` | Reads and writes the three tables. `replace_all` changes all of them together or not at all, `replace_one` replaces one event with its repetitions | `register` |
 
 ### `modules/calendar/tools.py`: tools and sentences
 

@@ -1,7 +1,7 @@
-"""Reads the calendars of an Apple Account from iCloud, over CalDAV.
+"""Reads and changes the calendars of an Apple Account in iCloud, over CalDAV.
 
-It sends only two kinds of request, PROPFIND and REPORT, and both only read. Apple's app-specific
-passwords cannot be limited to reading or to calendars, so the limit is here, in the code.
+Reading uses the requests PROPFIND and REPORT. A change is one PUT or DELETE for one event. It names
+the version that it replaces, so iCloud refuses it if the event was changed on a phone meanwhile.
 """
 
 import json
@@ -11,6 +11,7 @@ import time
 from base64 import b64encode
 from collections.abc import Sequence
 from contextlib import closing
+from dataclasses import replace
 from datetime import UTC, datetime
 from http.client import HTTPConnection, HTTPException, HTTPResponse, HTTPSConnection
 from pathlib import Path
@@ -20,7 +21,7 @@ from xml.etree.ElementTree import Element, ParseError, fromstring
 from pydantic import BaseModel, ValidationError
 
 from page.core.errors import PageError
-from page.core.ports import RemoteCalendar
+from page.core.ports import RemoteCalendar, RemoteObject
 
 ICLOUD_URL = "https://caldav.icloud.com/"
 LOGIN_NAME = "icloud-login.json"
@@ -34,6 +35,7 @@ _PASSWORD = re.compile(r"[a-z]{4}(-?[a-z]{4}){3}")
 
 _DAV = "{DAV:}"
 _CALDAV = "{urn:ietf:params:xml:ns:caldav}"
+_MAY_WRITE = {"all", "write", "write-content", "bind"}
 _NAMESPACES = 'xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"'
 
 
@@ -73,9 +75,18 @@ class ICloudCalendar:
         session = _Session(self._url, self._load())
         home = session.find_home()
         return [
-            session.read_calendar(url, name, start, end)
-            for url, name in session.list_calendars(home)
+            session.read_calendar(calendar, start, end) for calendar in session.list_calendars(home)
         ]
+
+    def read(self, address: str) -> RemoteObject | None:
+        return _Session(self._url, self._load()).read_object(address)
+
+    def write(self, address: str, text: str, version: str | None) -> bool:
+        condition = {"If-None-Match": "*"} if version is None else {"If-Match": version}
+        return _Session(self._url, self._load()).change("PUT", address, condition, text)
+
+    def delete(self, address: str, version: str) -> bool:
+        return _Session(self._url, self._load()).change("DELETE", address, {"If-Match": version})
 
     def _load(self) -> _Login:
         try:
@@ -121,25 +132,22 @@ class _Session:
         self._start = url
         self._deadline = time.monotonic() + TIME_LIMIT_SECONDS
         token = b64encode(f"{login.account}:{login.password}".encode()).decode()
-        self._headers = {
-            "Authorization": f"Basic {token}",
-            "Content-Type": "application/xml; charset=utf-8",
-            "User-Agent": "P.A.G.E",
-        }
+        self._headers = {"Authorization": f"Basic {token}", "User-Agent": "P.A.G.E"}
 
     def find_home(self) -> str:
         """Return the address below which the account's calendars are. It differs per account."""
         principal = self._property(self._start, "d:current-user-principal")
         return self._property(principal, "c:calendar-home-set")
 
-    def list_calendars(self, home: str) -> list[tuple[str, str]]:
-        """Return the address and name of each calendar that can hold events."""
+    def list_calendars(self, home: str) -> list[RemoteCalendar]:
+        """Return each calendar that can hold events, still without its events."""
         body = (
             f"<d:propfind {_NAMESPACES}><d:prop><d:displayname/><d:resourcetype/>"
-            "<c:supported-calendar-component-set/></d:prop></d:propfind>"
+            "<c:supported-calendar-component-set/><d:current-user-privilege-set/>"
+            "</d:prop></d:propfind>"
         )
         address, answer = self._ask("PROPFIND", home, body, depth=1)
-        found: list[tuple[str, str]] = []
+        found: list[RemoteCalendar] = []
         for response in answer.iter(f"{_DAV}response"):
             kinds = response.find(f".//{_DAV}resourcetype")
             if kinds is None or kinds.find(f"{_CALDAV}calendar") is None:
@@ -148,10 +156,22 @@ class _Session:
             if components and "VEVENT" not in components:
                 continue  # A list of reminders.
             name = (response.findtext(f".//{_DAV}displayname") or "").strip()
-            found.append((_href(response, address), name or "Unnamed"))
+            url = _href(response, address)
+            found.append(
+                RemoteCalendar(
+                    name or "Unnamed",
+                    (),
+                    address=url if url.endswith("/") else f"{url}/",
+                    writable=_writable(response),
+                )
+            )
         return found
 
-    def read_calendar(self, url: str, name: str, start: datetime, end: datetime) -> RemoteCalendar:
+    def read_calendar(
+        self, calendar: RemoteCalendar, start: datetime, end: datetime
+    ) -> RemoteCalendar:
+        """Return the same calendar with its events."""
+        url = calendar.address
         body = (
             f"<c:calendar-query {_NAMESPACES}><d:prop><d:getetag/><c:calendar-data/></d:prop>"
             '<c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT">'
@@ -162,25 +182,48 @@ class _Session:
             objects, missing = self._objects(url, body)
             # Some servers list the events first and send their text only when asked for by address.
             for index in range(0, len(missing), _BATCH):
-                links = "".join(
-                    f"<d:href>{_escape(path)}</d:href>" for path in missing[index : index + _BATCH]
-                )
-                more, still_missing = self._objects(
-                    url,
-                    f"<c:calendar-multiget {_NAMESPACES}><d:prop><c:calendar-data/></d:prop>"
-                    f"{links}</c:calendar-multiget>",
-                )
+                more, still_missing = self._objects(url, _by_path(missing[index : index + _BATCH]))
                 if still_missing:
                     raise _unexpected()
                 objects += more
         except _RefusedError:
-            return RemoteCalendar(name, (), readable=False)
-        return RemoteCalendar(name, tuple(objects))
+            return replace(calendar, readable=False)
+        return replace(calendar, objects=tuple(objects))
 
-    def _objects(self, url: str, body: str) -> tuple[list[str], list[str]]:
-        """Return the events as text, and the paths of those that came without text."""
-        _, answer = self._ask("REPORT", url, body, depth=1)
-        objects: list[str] = []
+    def read_object(self, address: str) -> RemoteObject | None:
+        folder = address.rpartition("/")[0] + "/"
+        objects, missing = self._objects(folder, _by_path([urlsplit(address).path]))
+        if missing:
+            raise _unexpected()
+        # Under the address that was asked for, even if iCloud has moved the account since.
+        return replace(objects[0], address=address) if objects else None
+
+    def change(
+        self, method: str, address: str, condition: dict[str, str], text: str | None = None
+    ) -> bool:
+        """Send one change. False if the condition does not hold any more."""
+        if "" in condition.values():
+            raise _unexpected()  # Without a version, a newer change could get lost.
+        headers = {**condition, "Content-Type": "text/calendar; charset=utf-8"}
+        content = None if text is None else text.encode()
+        try:
+            _, status, _ = self._send(method, address, content, headers)
+        except PageError as error:
+            if error.code not in {"calendar_slow", "calendar_unreachable"}:
+                raise
+            raise _unsure() from None
+        if status in {200, 201, 204}:
+            return True
+        if status == 412 or (status == 404 and "If-Match" in condition):
+            return False
+        if status >= 500:
+            raise _unsure()
+        raise _RefusedError(status)
+
+    def _objects(self, url: str, body: str) -> tuple[list[RemoteObject], list[str]]:
+        """Return the events, and the paths of those that came without text."""
+        address, answer = self._ask("REPORT", url, body, depth=1)
+        objects: list[RemoteObject] = []
         missing: list[str] = []
         for response in answer.iter(f"{_DAV}response"):
             status = response.findtext(f"{_DAV}status") or ""
@@ -188,7 +231,8 @@ class _Session:
                 continue  # Deleted since it was listed.
             text = response.findtext(f".//{_CALDAV}calendar-data")
             if text and text.strip():
-                objects.append(text)
+                version = (response.findtext(f".//{_DAV}getetag") or "").strip()
+                objects.append(RemoteObject(_href(response, address), version, text))
             else:
                 missing.append(response.findtext(f"{_DAV}href") or "")
         return objects, missing
@@ -205,8 +249,22 @@ class _Session:
         return _href(found, address)
 
     def _ask(self, method: str, url: str, body: str, *, depth: int) -> tuple[str, Element]:
-        """Send one request. Returns the address that answered, and the answer."""
+        """Send one question. Returns the address that answered, and the answer."""
         content = f'<?xml version="1.0" encoding="utf-8"?>{body}'.encode()
+        headers = {"Depth": str(depth), "Content-Type": "application/xml; charset=utf-8"}
+        address, status, answer = self._send(method, url, content, headers)
+        if status in {403, 404}:
+            raise _RefusedError(status)
+        if status != 207:
+            raise PageError(
+                "calendar_unreachable", f"iCloud has a problem right now (status {status})."
+            )
+        return address, _parsed(answer)
+
+    def _send(
+        self, method: str, url: str, content: bytes | None, headers: dict[str, str]
+    ) -> tuple[str, int, bytes]:
+        """Send one request. Returns the address that answered, the status and the answer."""
         for _ in range(_MOST_REDIRECTS + 1):
             parts = self._trusted(url)
             left = self._deadline - time.monotonic()
@@ -217,14 +275,14 @@ class _Session:
             connection = kind(parts.hostname or "", parts.port, timeout=timeout)
             with closing(connection):
                 try:
-                    headers = {**self._headers, "Depth": str(depth)}
-                    connection.request(method, parts.path or "/", content, headers)
+                    every = {**self._headers, **headers}
+                    connection.request(method, parts.path or "/", content, every)
                     with connection.getresponse() as response:
                         location = response.getheader("Location")
                         if response.status in {301, 302, 307, 308} and location:
                             url = urljoin(url, location)
                             continue
-                        return url, _parsed(self._read(response))
+                        return url, response.status, self._read(response)
                 except TimeoutError:
                     raise _too_slow() from None
                 except (OSError, HTTPException):
@@ -249,13 +307,6 @@ class _Session:
                 "calendar_login_refused",
                 "Apple refused the calendar login. Create a new app-specific password and run"
                 " `page calendar connect`.",
-            )
-        if response.status in {403, 404}:
-            raise _RefusedError(response.status)
-        if response.status != 207:
-            raise PageError(
-                "calendar_unreachable",
-                f"iCloud has a problem right now (status {response.status}).",
             )
         body = bytearray()
         while piece := response.read(64 * 1024):
@@ -284,12 +335,37 @@ def _href(element: Element, base: str) -> str:
     return urljoin(base, href)
 
 
+def _by_path(paths: Sequence[str]) -> str:
+    """Ask for these events by their address."""
+    links = "".join(f"<d:href>{_escape(path)}</d:href>" for path in paths)
+    return (
+        f"<c:calendar-multiget {_NAMESPACES}><d:prop><d:getetag/><c:calendar-data/></d:prop>"
+        f"{links}</c:calendar-multiget>"
+    )
+
+
+def _writable(response: Element) -> bool:
+    """Whether the owner may change this calendar. If it is not said, iCloud decides later."""
+    allowed = response.find(f".//{_DAV}current-user-privilege-set")
+    if allowed is None or not len(allowed):
+        return True
+    return any(item.tag.removeprefix(_DAV) in _MAY_WRITE for item in allowed.iter())
+
+
 def _basic(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
 
 
 def _escape(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _unsure() -> PageError:
+    return PageError(
+        "calendar_unsure",
+        "iCloud did not confirm the change, so it may or may not have happened. Look at the"
+        " calendar before you try again.",
+    )
 
 
 def _too_slow() -> PageError:

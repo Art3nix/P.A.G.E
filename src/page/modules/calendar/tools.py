@@ -1,6 +1,7 @@
 """The calendar tools, the sentences that run them, the regular sync and the briefing section.
 
-All tools are private, so a cloud model never sees the owner's events.
+All tools are private, so a cloud model never sees the owner's events. The four that change the
+calendar wait for the owner's approval of the exact change.
 """
 
 from collections.abc import Callable
@@ -9,10 +10,15 @@ from pydantic import BaseModel
 
 from page.core.phrases import Number, Phrase
 from page.core.registry import Access, Job, Registry, Tool
+from page.modules.calendar.changes import CalendarEditor
 from page.modules.calendar.models import (
+    AddEvent,
+    ChangeEvent,
     ChosenDay,
+    DeleteEvent,
     EventList,
     FindFree,
+    FitEvent,
     FreeTime,
     NextEvent,
     NoInput,
@@ -23,7 +29,7 @@ _CALENDAR = "(my|the) (calendar|schedule|agenda)"
 _WHAT_IS = "(what is|what's)"
 
 
-def add_tools(registry: Registry, service: CalendarService) -> None:
+def add_tools(registry: Registry, service: CalendarService, editor: CalendarEditor) -> None:
     def add[Input: BaseModel](
         name: str,
         description: str,
@@ -46,6 +52,27 @@ def add_tools(registry: Registry, service: CalendarService) -> None:
         service.sync,
         Access.ADD,
     )
+
+    def add_change[Input: BaseModel](
+        name: str, description: str, input_model: type[Input], plan: Callable[[Input], str]
+    ) -> None:
+        access, do = Access.NEEDS_APPROVAL, editor.carry_out
+        registry.add_tool(Tool(name, description, access, input_model, do, plan, private=True))
+
+    add_change("calendar_add", "Add an event at a known day.", AddEvent, editor.plan_add)
+    add_change(
+        "calendar_fit",
+        "Find free time for something and add it there, such as two hours for the gym.",
+        FitEvent,
+        editor.plan_fit,
+    )
+    add_change(
+        "calendar_change",
+        "Move an event, or change its length, title or place.",
+        ChangeEvent,
+        editor.plan_change,
+    )
+    add_change("calendar_delete", "Delete or cancel an event.", DeleteEvent, editor.plan_delete)
     registry.add_job(Job("calendar_sync", service.sync_regularly, every=SYNC_EVERY))
     registry.add_section("Calendar", service.briefing)
     registry.add_signals(service.signals)
