@@ -86,6 +86,8 @@ def page(tmp_path: Path, clock: FakeClock) -> Generator[Everything]:
         ("run my good morning routine by yourself on weekdays at 7", "schedules_add"),
         ("whenever a job is finished, make a backup", "schedules_add_trigger"),
         ("anything at all", "memory_save"),
+        ("what did I decide about pricing?", "files_search"),
+        ("read me the rest of that document", "files_read"),
     ],
 )
 def test_the_right_tool_is_at_hand(page: Everything, question: str, tool: str) -> None:

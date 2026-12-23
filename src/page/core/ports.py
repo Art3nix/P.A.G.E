@@ -202,6 +202,41 @@ class Starter(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class FoundFile:
+    """One file in a folder that P.A.G.E may read."""
+
+    name: str
+    """Its path inside the folder, with "/" between the parts."""
+    size: int
+    changed_at: datetime
+
+
+@dataclass(frozen=True)
+class FilePage:
+    """The text of a file, or of one page of it."""
+
+    text: str
+    number: int | None = None
+    """The page, counted from 1. None if the file has no pages."""
+
+
+class FolderReader(Protocol):
+    """Reads the owner's folders, wherever they are. It cannot change anything in them."""
+
+    def files(self, folder: str) -> Sequence[FoundFile]:
+        """List the files that hold text, or raise PageError if the folder cannot be read."""
+        ...
+
+    def read(self, folder: str, name: str) -> Sequence[FilePage]:
+        """Return the text of one file.
+
+        PageError with the code `file_unavailable` means that it may work later. Any other code
+        means that this file will not work until it changes.
+        """
+        ...
+
+
 class OrderKind(StrEnum):
     """All that the owner's laptop can be asked to do."""
 
