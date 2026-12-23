@@ -85,13 +85,27 @@ async function show(state) {
   $("app").hidden = false;
   $("logout").hidden = false;
   timezone = state.timezone;
-  $("model").textContent = state.model ?? "typed commands only";
+  showModels(state.models);
   $("examples").replaceChildren(...state.examples.map(exampleButton));
   $("modules").replaceChildren(...state.modules.map(moduleRow));
   const wanted = new Set(state.modules.filter((item) => item.panel).map((item) => item.name));
   for (const name of panels.keys()) if (!wanted.has(name)) removePanel(name);
   for (const name of wanted) if (!panels.has(name)) await addPanel(name);
   await refreshPanels();
+}
+
+function showModels(models) {
+  $("mode").hidden = !models.cloud;
+  $("mode").value = models.mode;
+  const parts = models.usage.map((item) => {
+    const limit = item.limit === null ? "" : ` of ${item.limit}`;
+    const until = item.blocked_until === null ? "" : `, used up until ${time(item.blocked_until)}`;
+    return `${item.model}: ${item.used}${limit} requests today${until}`;
+  });
+  if (!models.local) {
+    parts.unshift(models.cloud ? "No local model is set up" : "Typed commands only");
+  }
+  $("usage").textContent = parts.join(" · ");
 }
 
 // Messages that P.A.G.E sent by itself, such as reminders. Reading one settles those before it.
@@ -192,6 +206,7 @@ const POLL_MS = 700;
 let shownChat = "";
 let changes = 0;
 let polling = null;
+let wasBusy = false;
 
 function chatLine(line) {
   const item = document.createElement("p");
@@ -199,7 +214,7 @@ function chatLine(line) {
   item.textContent = line.text;
   if (line.route) {
     const route = document.createElement("small");
-    route.textContent = line.route;
+    route.textContent = line.reason ? `${line.route} (${line.reason})` : line.route;
     item.append(route);
   }
   return item;
@@ -211,6 +226,11 @@ function showChat(chat) {
   $("send").hidden = chat.busy;
   $("stop").hidden = !chat.busy;
   $("ask").hidden = !chat.approval;
+  $("ask-cloud").hidden = !chat.can_ask_cloud;
+  $("private").checked = chat.private;
+  $("private").disabled = chat.busy || chat.approval !== null;
+  if (wasBusy && !chat.busy) call("/api/models").then(showModels).catch(fail);
+  wasBusy = chat.busy;
   if (chat.approval) {
     $("ask").dataset.id = chat.approval.id;
     $("ask-text").textContent = chat.approval.effect;
@@ -289,6 +309,18 @@ $("say").addEventListener("submit", async (event) => {
 
 $("stop").addEventListener("click", () => call("/api/chat/stop", {}).then(showChat).catch(fail));
 $("clear").addEventListener("click", () => call("/api/chat/clear", {}).then(showChat).catch(fail));
+$("ask-cloud").addEventListener("click", () => {
+  call("/api/chat/cloud", {}).then(showChat).catch(fail);
+});
+$("mode").addEventListener("change", (event) => {
+  call("/api/models", { mode: event.target.value }).then(showModels).catch(fail);
+});
+$("private").addEventListener("change", (event) => {
+  call("/api/chat/private", { on: event.target.checked }).then(showChat).catch((error) => {
+    fail(error);
+    loadChat().catch(fail);
+  });
+});
 $("ask-yes").addEventListener("click", () => decide(true));
 $("ask-no").addEventListener("click", () => decide(false));
 

@@ -1,25 +1,18 @@
 """Talks to Ollama, which runs a model on hardware that the owner controls."""
 
-import json
-import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import closing
-from http.client import HTTPConnection, HTTPException, HTTPResponse, HTTPSConnection
-from socket import SHUT_RDWR, socket
-from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, ValidationError
 
+from page.adapters.models.stream import Service
 from page.core.errors import PageError
 from page.core.provider import Message, Role, Stop, ToolCall, ToolSpec
 
 SILENCE_SECONDS = 180
 """How long the model may say nothing. A slow computer needs time to read a long conversation."""
-TIME_LIMIT_SECONDS = 600
 CONTEXT_TOKENS = 8192
-_CONNECT_SECONDS = 5
 _KEEP_LOADED = "30m"
-_LONGEST_LINE = 1024 * 1024
 _LONGEST_ANSWER = 50_000
 
 
@@ -54,7 +47,7 @@ class _InstalledList(BaseModel):
 
 class OllamaProvider:
     def __init__(self, url: str, model: str) -> None:
-        self._url = urlsplit(url)
+        self._service = Service("Ollama", url, _refusal)
         self._model = model if ":" in model else f"{model}:latest"
 
     @property
@@ -93,16 +86,10 @@ class OllamaProvider:
 
     def _require_local_model(self) -> None:
         """Ollama can also use its own cloud. Refuse that before sending any private text."""
-        connection = self._connect(_CONNECT_SECONDS)
-        with closing(connection):
-            try:
-                connection.request("GET", "/api/tags")
-                body = _checked(connection.getresponse()).read(_LONGEST_LINE)
-                installed = _InstalledList.model_validate_json(body).models
-            except ValidationError:
-                raise _unexpected() from None
-            except (OSError, HTTPException):
-                raise _unreachable() from None
+        try:
+            installed = _InstalledList.model_validate_json(self._service.get("/api/tags")).models
+        except ValidationError:
+            raise self._service.unexpected() from None
         found = next((model for model in installed if model.name == self._model), None)
         if found is None:
             raise PageError("model_missing", f"Ollama does not have the model {self._model}.")
@@ -111,62 +98,23 @@ class OllamaProvider:
 
     def _stream(self, path: str, request: object, stop: Stop) -> Iterator[_Chunk]:
         """Yield the answer piece by piece, and fail if it ends too early."""
-        deadline = time.monotonic() + TIME_LIMIT_SECONDS
-        connection = self._connect(_CONNECT_SECONDS)
-        with closing(connection):
-            try:
-                connection.connect()
-                opened: socket = connection.sock
-                opened.settimeout(SILENCE_SECONDS)
-                stop.on_request(lambda: _hang_up(opened))
-                body = json.dumps(request).encode()
-                connection.request("POST", path, body, {"Content-Type": "application/json"})
-                response = _checked(connection.getresponse())
-                while line := response.readline(_LONGEST_LINE):
+        with closing(self._service.lines(path, request, stop, SILENCE_SECONDS)) as lines:
+            for line in lines:
+                try:
                     chunk = _Chunk.model_validate_json(line)
-                    if chunk.error is not None:
-                        raise PageError("model_failed", "Ollama could not finish the answer.")
-                    yield chunk
-                    if chunk.done or stop.requested:
-                        return
-                    if time.monotonic() > deadline:
-                        raise PageError("model_slow", "The model took too long.")
-            except TimeoutError:
-                raise PageError("model_slow", "The model took too long.") from None
-            except ValidationError:
-                raise _unexpected() from None
-            except (OSError, HTTPException):
-                if stop.requested:
+                except ValidationError:
+                    raise self._service.unexpected() from None
+                if chunk.error is not None:
+                    raise PageError("model_failed", "Ollama could not finish the answer.")
+                yield chunk
+                if chunk.done:
                     return
-                raise _unreachable() from None
         if not stop.requested:
-            raise PageError("model_failed", "Ollama stopped in the middle of the answer.")
-
-    def _connect(self, timeout: float) -> HTTPConnection:
-        kind = HTTPSConnection if self._url.scheme == "https" else HTTPConnection
-        return kind(self._url.hostname or "", self._url.port, timeout=timeout)
+            raise self._service.cut_off()
 
 
-def _hang_up(opened: socket) -> None:
-    """Wake a thread that waits for the model. Ollama then stops working on the answer too."""
-    try:
-        opened.shutdown(SHUT_RDWR)
-    except OSError:
-        return  # It was closed already.
-
-
-def _checked(response: HTTPResponse) -> HTTPResponse:
-    if response.status != 200:
-        raise PageError("model_failed", f"Ollama refused the request (status {response.status}).")
-    return response
-
-
-def _unreachable() -> PageError:
-    return PageError("model_unreachable", "Ollama cannot be reached. Is it running?")
-
-
-def _unexpected() -> PageError:
-    return PageError("model_failed", "Ollama sent something unexpected.")
+def _refusal(status: int, _: bytes) -> PageError:
+    return PageError("model_failed", f"Ollama refused the request (status {status}).")
 
 
 def _message(message: Message) -> Mapping[str, object]:

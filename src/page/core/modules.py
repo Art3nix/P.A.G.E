@@ -30,7 +30,17 @@ from page.core.registry import Command, Context, Guidance, Register, Registry, S
 _MODULE_NAME = re.compile(r"[a-z][a-z0-9]*")
 _RESERVED_NAMES = {"core", "page", "schema", "sqlite"}
 BUILT_IN_COMMANDS = frozenset(
-    {"backup", "doctor", "key", "migrate", "module", "restore", "say", "web"}
+    {
+        "backup",
+        "cloud-key",
+        "doctor",
+        "key",
+        "migrate",
+        "module",
+        "restore",
+        "say",
+        "web",
+    }
 )
 
 

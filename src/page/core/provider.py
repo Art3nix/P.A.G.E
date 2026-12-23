@@ -1,14 +1,17 @@
 """What P.A.G.E needs from a language model, whichever model it is.
 
 A provider is an adapter that speaks to one model service. The chat knows only this interface, so
-another model means one new file in `adapters/models/` and one line in `app.py`.
+another model means one new file in `adapters/models/` and a change in `app.py`.
 """
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import timedelta
 from enum import StrEnum
 from threading import Lock
 from typing import Protocol
+
+from page.core.errors import PageError
 
 
 class Role(StrEnum):
@@ -24,6 +27,9 @@ class ToolCall:
 
     name: str
     arguments: Mapping[str, object]
+    id: str = ""
+    receipt: str = ""
+    """Data that the model wants back with this call. Only the model that made it can read it."""
 
 
 @dataclass(frozen=True)
@@ -34,6 +40,10 @@ class Message:
     """The tools that the model asked for, if it wrote this message."""
     tool: str | None = None
     """The tool that this is the result of, if the role is `TOOL`."""
+    origin: str = ""
+    """The label of the model that wrote this message."""
+    private: bool = False
+    """Whether this must never go to a cloud model."""
 
 
 @dataclass(frozen=True)
@@ -71,6 +81,16 @@ class Stop:
             requested = self._requested
         if requested:
             interrupt()
+
+
+class QuotaError(PageError):
+    """A service takes no more requests for now."""
+
+    def __init__(self, wait: timedelta | None = None, daily_limit: int | None = None) -> None:
+        """`wait` says how long, or is None if the quota of the whole day is used up."""
+        super().__init__("model_quota", "The free cloud quota is used up for now.")
+        self.wait = wait
+        self.daily_limit = daily_limit
 
 
 class ModelProvider(Protocol):
