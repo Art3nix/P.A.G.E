@@ -7,6 +7,10 @@ class NoInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class Calling(BaseModel):
+    """P.A.G.E will call in a moment."""
+
+
 class CallView(BaseModel):
     """The voice call as it is now."""
 

@@ -22,6 +22,8 @@ class Notice:
     module: str
     text: str
     created_at: datetime
+    urgent: bool = False
+    """Whether it is worth calling the owner."""
 
 
 class Outbox:
@@ -29,13 +31,14 @@ class Outbox:
         self._database = database
         self._clock = clock
 
-    def add(self, module: str, text: str, key: str) -> None:
+    def add(self, module: str, text: str, key: str, *, urgent: bool = False) -> None:
         """Store a message. The same key from the same module is stored only once."""
         with self._database.write() as connection:
             connection.execute(
-                "INSERT INTO core_notices (module, key, text, created_at) VALUES (?, ?, ?, ?)"
+                "INSERT INTO core_notices (module, key, text, created_at, urgent)"
+                " VALUES (?, ?, ?, ?, ?)"
                 " ON CONFLICT (module, key) DO NOTHING",
-                (module, key, text[:LONGEST_NOTICE], to_storage(self._clock.now())),
+                (module, key, text[:LONGEST_NOTICE], to_storage(self._clock.now()), int(urgent)),
             )
 
     def undelivered(self, channel: str, limit: int = 50) -> list[Notice]:
@@ -50,7 +53,13 @@ class Outbox:
                 (cursor["notice_id"] if cursor else 0, since, limit),
             )
             return [
-                Notice(row["id"], row["module"], row["text"], from_storage(row["created_at"]))
+                Notice(
+                    row["id"],
+                    row["module"],
+                    row["text"],
+                    from_storage(row["created_at"]),
+                    bool(row["urgent"]),
+                )
                 for row in rows
             ]
 
@@ -75,5 +84,5 @@ class ModuleNotifier:
         self._outbox = outbox
         self._module = module
 
-    def send(self, text: str, key: str) -> None:
-        self._outbox.add(self._module, text, key)
+    def send(self, text: str, key: str, *, urgent: bool = False) -> None:
+        self._outbox.add(self._module, text, key, urgent=urgent)
