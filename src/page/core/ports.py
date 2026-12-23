@@ -1,6 +1,6 @@
 """Interfaces that services depend on. Adapters and tests provide the implementations."""
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -389,4 +389,12 @@ class MailProvider(Protocol):
 
     def save_draft(self, draft: MailDraft) -> None:
         """Put a draft into the mailbox. Saving the same one again is fine."""
+        ...
+
+
+class OwnCode(Protocol):
+    """The source code of P.A.G.E itself. This only reads."""
+
+    def files(self) -> Mapping[str, str]:
+        """The text of every source file, by its path in the repository."""
         ...

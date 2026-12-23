@@ -20,6 +20,7 @@ from page.core.backup import back_up
 from page.core.config import Settings
 from page.core.db import Database, owns, restricted
 from page.core.errors import PageError
+from page.core.failures import FAILURES
 from page.core.logging import log_failure
 from page.core.migrations import Migration, load_migrations, migrate, pending_migrations
 from page.core.outbox import Outbox
@@ -122,6 +123,7 @@ class Modules:
         self.model = model
         self.sentences: Sentences | None = None
         """The instant route, once there is one. It sets this itself."""
+        FAILURES.attach()
         self._sources = sources
         self._lock = RLock()
         self._version = self._read_version()
@@ -202,6 +204,15 @@ class Modules:
                 if text:
                     found.append(text)
         return found
+
+    def refused(self, question: str, *, private: bool) -> None:
+        """Tell the working modules that a model could not do what the owner asked."""
+        for registry in self.active:
+            for function in registry.refusals:
+                try:
+                    function(question, private)
+                except Exception as error:
+                    log_failure("module.refused", type(error).__name__)
 
     def tiles(self) -> list[Tile]:
         """What the working modules show on the dashboard. One that fails says so."""
@@ -373,6 +384,7 @@ class Modules:
                 self.events,
                 lambda: self.sentences,
                 self.back_up,
+                FAILURES.take,
             )
             staged = Registry(name, context)
             source.load()(staged)
@@ -383,6 +395,7 @@ class Modules:
             return Module(name, State.FAILED, registry, error)
         except (Exception, SystemExit) as error:
             # The type only: exception text can contain private data.
+            log_failure(f"module.{name}", type(error).__name__)
             problem = PageError("module_broken", f"{name} cannot start ({type(error).__name__}).")
             return Module(name, State.FAILED, registry, problem)
         return Module(name, State.ON, registry)

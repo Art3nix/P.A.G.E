@@ -32,7 +32,7 @@ class ToolRunner:
         tool = self._modules.tool(name)
         try:
             with logged_action(f"tool.{name}"):
-                request = tool.input_model.model_validate(arguments)
+                request = _read(tool, arguments)
                 if tool.access is Access.NEEDS_APPROVAL and not approved:
                     _ask_approval(tool, request)
                 return tool.handler(request)
@@ -45,6 +45,14 @@ class ToolRunner:
             raise PageError(
                 "tool_crashed", f"{name} did not work ({type(error).__name__}). See the log."
             ) from None
+
+
+def _read(tool: Tool[BaseModel], arguments: Mapping[str, object]) -> BaseModel:
+    try:
+        return tool.input_model.model_validate(arguments)
+    except ValidationError as error:
+        # Wrong input is the caller's mistake, so the log must not call it a crash.
+        raise PageError("input_invalid", _explain(error)) from None
 
 
 def _ask_approval(tool: Tool[BaseModel], request: BaseModel) -> None:

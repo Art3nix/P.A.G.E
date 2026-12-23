@@ -51,6 +51,7 @@ flowchart TD
     schedules[schedules: does things by itself]
     laptop[laptop: programs and the screen there]
     calls[discord: join or leave a call]
+    repair[repair: notes failures, drafts fixes]
   end
   file[(page.sqlite3)]
   ollama[(Ollama, a separate program)]
@@ -67,7 +68,7 @@ flowchart TD
   calendars --> icloud
   internet --> public
   world & projects -. interface .-> internet
-  computer & actions -. interface .-> machine
+  computer & actions & repair -. interface .-> machine
   calendar -. interface .-> calendars
   mail -. interface .-> mailbox
   cli --> app
@@ -434,6 +435,7 @@ Modules never import each other. They meet in the core, which copes with any of 
 | tell the chat model how to behave now | `add_guidance` | `Chat`, before every question to a model |
 | add to the briefing | `add_section` | Any module that asks `context.sections()` |
 | tell the chat model what is known about a question | `add_recall` | `Chat`, before every question to a model |
+| hear when a model said that it cannot do something | `add_refusal` | `Chat`, after such an answer |
 | show facts on the dashboard | `add_tile` | The dashboard |
 | notice something worth saying | `add_signals` | Any module that asks `context.signals()`, which is `initiative` |
 | let names chosen by the owner run its tools | `add_shortcuts` | `InstantRoute` and the dashboard |
@@ -443,6 +445,7 @@ Modules never import each other. They meet in the core, which copes with any of 
 | send a message by itself | `context.notifier` | `Outbox` |
 | work regularly | `add_job` | `JobRunner` |
 | use a language model itself | `context.model` | The module |
+| learn what failed in this process | `context.failures` | One module, which is `repair` |
 
 ## How P.A.G.E reaches your laptop
 
@@ -501,7 +504,7 @@ flowchart LR
     p[projects_items, projects_files, projects_tasks, projects_roles, projects_goals]
     m[memory_topics, memory_facts]
     d[files_folders, files_documents, files_passages]
-    more[one or more tables each: world, machine, protocols, initiative, laptop, ...]
+    more[one or more tables each: world, machine, protocols, initiative, laptop, repair, ...]
     c[calendar_events, calendar_sources, calendar_status]
     ma[mail_messages, mail_watches, mail_status]
     t[thinking_...]:::later
@@ -550,6 +553,7 @@ moment.
 | `page mail connect`, `sync`, `disconnect` | Signs in to your mailbox, looks into it now, or forgets the login and the copy. Comes from the mail module | `MailService` |
 | `page migrate` | Creates the database or brings it up to date | `Modules.migrate` |
 | `page projects export <project> <folder>` | Writes a project's files into a new folder | `export` |
+| `page repair export <issue> <file>` | Writes a drafted fix as a patch, for review with Git | `export` |
 | `page doctor` | Checks health and changes nothing | `examine` |
 | `page backup <folder>` | Copies the live database into a new file | `back_up` |
 | `page restore <file>` | Restores a backup, never overwriting a database | `restore` |
@@ -783,6 +787,12 @@ for private use.
 | `LocalStarter` | A `Starter`. Runs one program with fixed arguments and without a shell, so nothing in them is interpreted | `app`, `companion` |
 | `LONGEST_END`, `START_LIMIT_SECONDS` | How much of a log it reads, and how long a program may take | This file |
 
+### `adapters/machine/own_code.py`: P.A.G.E's own source code
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `InstalledCode` | An `OwnCode`. `files` returns the text of all code below `src/page` and, if P.A.G.E runs from a copy of the repository, the tests and three named documents. It never writes, and leaves out hidden files, links, settings and data | `app` |
+
 ### `adapters/files/local.py`: folders on this computer
 
 It only reads. It leaves out hidden files, links, folders that programs fill (such as `node_modules`), data
@@ -886,7 +896,7 @@ It opens the inbox for reading only, and its one way to write is a new draft. Th
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `Modules` | Loads every module on its own and gives access to those that work. `all` lists them, `tool` and `command` find something by name, `migrate`, `switch` and `purge` change things, `leftovers` finds data of removed modules, `refresh` notices changes by another process, and `guidance`, `recall`, `sections`, `tiles`, `signals`, `events` and `shortcuts` collect what modules add. `back_up` makes a backup for them. `laptop` is where the laptop asks for orders, if a module offers that | Everything outside modules |
+| `Modules` | Loads every module on its own and gives access to those that work. `all` lists them, `tool` and `command` find something by name, `migrate`, `switch` and `purge` change things, `leftovers` finds data of removed modules, `refresh` notices changes by another process, and `guidance`, `recall`, `sections`, `tiles`, `signals`, `events` and `shortcuts` collect what modules add. `refused` tells them that a model could not do something, and `back_up` makes a backup for them. `laptop` is where the laptop asks for orders, if a module offers that | Everything outside modules |
 | `ModuleSource` | A module's name and how to import it | `app`, tests |
 | `installed` | The source of a module in `src/page/modules/` | `app` |
 | `Module` | One module with its state, its registry and the reason if it failed | `cli`, `web`, `doctor` |
@@ -899,8 +909,8 @@ It opens the inbox for reading only, and its one way to write is a new draft. Th
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `Registry` | Collects what one module adds: `add_migrations`, `add_tool`, `add_phrase`, `add_command`, `add_job`, `add_guidance`, `add_recall`, `add_section`, `add_tile`, `add_signals`, `add_shortcuts`, `set_topic`, `set_laptop` and `set_panel` | Modules, `Modules` |
-| `Context` | What a module builds its service from: settings, clock, a database locked to its tables, its notifier, all briefing sections and signals, the kinds of events, the typed sentences, a way to make a backup, and a model if there is one | Modules |
+| `Registry` | Collects what one module adds: `add_migrations`, `add_tool`, `add_phrase`, `add_command`, `add_job`, `add_guidance`, `add_recall`, `add_refusal`, `add_section`, `add_tile`, `add_signals`, `add_shortcuts`, `set_topic`, `set_laptop` and `set_panel` | Modules, `Modules` |
+| `Context` | What a module builds its service from: settings, clock, a database locked to its tables, its notifier, all briefing sections and signals, the kinds of events, the typed sentences, a way to make a backup, what failed lately, and a model if there is one | Modules |
 | `Guidance` | Instructions for the chat model, and whether the conversation needs a strong model or must stay private. `Modules` adds which module says so | Modules, `chat` |
 | `Section` | One module's part of the briefing | Modules |
 | `Tile`, `Row`, `Button`, `Place` | One module's part of the dashboard: rows of facts, perhaps with a button, on the side about the owner or about the world | Modules, `server` |
@@ -1091,9 +1101,19 @@ rules, so there is nothing to train.
 | --- | --- | --- |
 | `configure_logging` | Sends every log line through the safe formatter | `cli` |
 | `logged_action` | Wraps an action and logs its duration, status and error code | `cli`, `runner`, `web` |
-| `log_failure` | Logs one failure that is not part of a running action | `core/modules.py`, `instant`, `web` |
+| `log_failure` | Logs one failure that is not part of a running action | `core/modules.py`, `chat`, `instant`, `web` |
 | `SafeFormatter` | Drops everything except the allowed fields | `configure_logging` |
-| `LOGGER_NAME` | The name of P.A.G.E's logger | This file |
+| `LOGGER_NAME` | The name of P.A.G.E's logger | This file, `core/failures.py` |
+| `IDENTIFIER` | The form that an action or code must have to be logged | This file, `core/failures.py` |
+
+### `core/failures.py`: what went wrong lately
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `Failure` | One failure: the action, the code, and the file, function and line in P.A.G.E where it happened. Never the text of the exception. `crashed` tells a crash from an expected error | `FailureWatch`, `repair` |
+| `FailureWatch` | Listens to the log. `attach` starts it, `emit` keeps one failure, `take` hands over what is new | `core/modules.py` |
+| `FAILURES` | The one list of this process. Modules get its `take` as `context.failures` | `core/modules.py` |
+| `MOST_KEPT` | 200 failures. The oldest drop out if nobody takes them | This file |
 
 ### `core/ports.py` and `core/errors.py`: shared agreements
 
@@ -1113,6 +1133,7 @@ rules, so there is nothing to train.
 | `FolderReader`, `FoundFile`, `FilePage` | The interface of anything that lists and reads folders, and what it returns. Another computer can become a second one | `FileService`; the real one is `LocalFolders` |
 | `Starter` | The interface of anything that starts a program | `ActionService`; the real one is `LocalStarter` |
 | `LaptopDoor`, `LaptopReport`, `LaptopAction`, `Order`, `OrderKind`, `OrderResult` | The interface that the web server passes the laptop's words to, and what the two sides tell each other | `server`, `companion`; implemented by `LaptopService` |
+| `OwnCode` | The interface of P.A.G.E's own source code, to read only | `RepairWorker`; the real one is `InstalledCode` |
 | `PageError` | An expected failure: a code for the log and a message for people | Everything |
 
 ## Inside a module
@@ -2381,6 +2402,142 @@ flowchart LR
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `add_command` | Adds `page mail` to the registry | `register` |
+
+## Module: repair
+
+P.A.G.E notes its own failures and what it was asked for but cannot do. An agent then drafts a fix as a
+patch. **P.A.G.E never changes its own code:** the owner reads the patch, applies it on a branch, lets the
+tests run and merges it.
+
+```mermaid
+flowchart TD
+  log[anything that fails is logged] --> failures[core/failures: action, code, place]
+  failures -- every 30 seconds, or with a question --> issues[(repair_issues)]
+  asked[the owner wants something that no tool can do] --> missing[the model calls repair_missing] --> issues
+  asked --> refusal[chat: the model only says that it cannot] -- the owner's words --> issues
+  issues -- one a day by itself, or when the owner asks --> worker[worker: one at a time]
+  worker --> agent[agent: searches, reads and edits a copy in memory]
+  code[own_code: the source files, read only] --> agent
+  agent -- patch and summary --> drafts[(repair_drafts)]
+  drafts --> review{the owner reviews}
+  review -- page repair export --> git[git apply on a branch, tests, pull request]
+  review --> ignored[ignored, or drafted again]
+```
+
+What counts as a problem:
+
+- **Every crash,** which is an exception that nobody expected.
+- **Trouble with models, from the third time on:** wrong tool arguments, no answer, or a promise without a
+  tool. Once can happen. More often it points at an unclear tool.
+- **Every wish** that a model reports, or that the owner types as "wish: ..." or on the Repair card.
+- **Every answer that says "I cannot",** if no tool ran for it. Small models say so honestly but forget to report
+  it. The code recognises this by a pattern, so now and then it notes something that is not missing.
+- Other expected errors, such as "no calendar is connected", are not problems.
+
+The same failure or wish is one issue with a count. If something comes back after it was marked as fixed, it
+is open again. What is ignored stays ignored.
+
+| Tool | What it does | Example sentence | Access |
+| --- | --- | --- | --- |
+| `repair_missing` | Notes something that P.A.G.E cannot do. Models get it with every question | "wish: read recipes aloud" | add |
+| `repair_list` | Lists the issues. Private wishes are only counted | "show your issues" | read |
+| `repair_list_private` | Lists the private wishes. Never for a cloud model | None | read |
+| `repair_show` | Shows an issue with its newest draft | "show issue 3" | read |
+| `repair_draft` | Lets the agent work on an issue, also again | "fix issue 3" | add |
+| `repair_close` | Marks an issue as fixed or ignored, or opens it again | None | add |
+| `repair_reword` | Words a wish differently, without anything personal | None | needs approval |
+
+These limits are in the code:
+
+- **Privacy.** A failure is kept as names from the code, never with the text of the exception. A wish from
+  a private conversation never reaches an agent, until the owner approves a new wording. An agent can use
+  a cloud model, and what it writes may end up in a public repository.
+- **The owner's own words wait.** What P.A.G.E notes after an "I cannot" is what the owner said, word for word.
+  No agent gets it until the owner presses "Draft a fix" or words it differently.
+- **The agent** has four tools: find, read, replace and create, all on a copy in memory. It cannot run
+  anything or reach the internet. It cannot change `CLAUDE.md` or an existing migration, and may touch at
+  most 12 files.
+- **Nobody has run a draft.** P.A.G.E only checks that Python can read it. The tests run where the owner
+  applies the patch.
+- **Files that keep P.A.G.E safe or private are named** above the draft, such as `core/runner.py` or a
+  line with `Access`, so that the owner looks twice.
+- **Quota.** It starts at most one draft a day by itself. If the cloud model has no quota left, the issue
+  waits and is tried again every hour. A local model is usually too small to read this much code.
+
+Other facts:
+
+- **Tables:** `repair_issues` and `repair_drafts`. Every draft is kept.
+- **It also adds** the jobs `repair_look` and `repair_work`, a "Repairs" section in the briefing, a "Repairs"
+  tile, a card on the web page (`panel.js`), the command `page repair`, and a message when a draft is ready.
+- **Several programs.** Each program collects its own failures. The web page does so all the time, the
+  Discord bot when it next asks a model. A command that has ended loses them.
+- **Other modules it uses:** none.
+
+### `modules/repair/models.py`: shapes
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `AddWish`, `WishText`, `LONGEST_WISH` | The input of `repair_missing`, and what a wish may look like | `tools`, `service` |
+| `ChosenIssue`, `CloseIssue`, `Reword`, `ListIssues`, `NoInput` | The inputs of the other tools | `tools`, `service` |
+| `Kind` | A failure or a wish | `Issue` |
+| `Status`, `CLOSED` | Where an issue stands, and which states are closed | Everything here |
+| `Outcome` | What the owner decided: fixed, ignored or reopened | `CloseIssue` |
+| `Issue`, `IssueList`, `Draft`, `IssueDetails` | The results. `IssueDetails` names the changed files and the sensitive ones | `service`, `panel.js` |
+
+### `modules/repair/service.py`: the logic
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `RepairService` | `collect` notes failures, `collect_quietly` does so when a model is asked, `note_refusal` keeps what a model could not do, `choose` queues one issue a day. One method per tool: `add_wish`, `issues`, `private_wishes`, `show`, `want_draft`, `close`, `reword`. `briefing` and `tile` show what is open | `tools`, `cli`, `register` |
+| `Issues` | The interface of where issues and drafts are kept | `RepairService` |
+| `MODEL_TROUBLE`, `OFTEN` | The expected errors that count, and from which time on | `RepairService` |
+| `UNASKED_EVERY` | One day between drafts that nobody asked for | `RepairService` |
+| `MOST_LISTED` | How many issues one list shows | `RepairService` |
+
+### `modules/repair/agent.py`: drafts a fix
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `draft_fix` | Gives the agent one issue and lets it use its four tools until it writes a summary. Python that cannot be read goes back to it, and so does a change that it only described | `RepairWorker` |
+| `Fix` | The summary and the patch | `draft_fix`, `RepairWorker` |
+| `MAX_ROUNDS`, `MAX_MATERIAL`, `MAX_CHANGED` | How often it may ask the model, how much it may read, and how many files it may touch | This file |
+| `RULES_FILE` | `CLAUDE.md`, which it has to follow and cannot change | This file |
+
+### `modules/repair/patches.py`: the form of a draft
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `make_patch` | The difference between two sets of files, as `git apply` reads it | `draft_fix` |
+| `changed_files` | The files in a patch | `RepairService` |
+| `sensitive_files` | Those that need a closer look | `RepairService` |
+| `mistakes` | Finds Python that cannot be read, without running it | `draft_fix` |
+
+### `modules/repair/worker.py`: does the waiting work
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `RepairWorker` | `work` takes one issue, runs the agent, saves the draft and sends the message | The job `repair_work` |
+| `Queue` | What it needs from the database | `RepairWorker` |
+| `CLAIM_LASTS`, `MAX_ATTEMPTS`, `PAUSE` | When interrupted work is taken up again, how often, and how long to wait for the cloud model | This file |
+
+### `modules/repair/repository.py`: the tables
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `SqliteIssues` | Reads and writes both tables | `register` |
+
+### `modules/repair/tools.py`: tools and sentences
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_tools` | Adds the tools and sentences above to the registry | `register` |
+
+### `modules/repair/cli.py`: the export command
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_command` | Adds `page repair` to the registry | `register` |
+| `export` | Writes a draft into a new file and says how to review it | The command |
 
 ## Module: calendar
 

@@ -247,6 +247,21 @@ These replace the remaining phases of the build guide.
 - **A team writes drafts, like a single agent.** It cannot act outside the project, so no step needs approval.
 - **One message at the end,** not one for each document.
 
+### Repairing itself
+
+- **P.A.G.E drafts fixes and never applies them.** A draft is a patch that the owner reviews with Git. It has no
+  access to GitHub, because that key could change the code that enforces its own limits.
+- **Drafts are not tested by P.A.G.E.** That would mean running code that a model wrote, next to the owner's
+  data. The tests run on the owner's branch instead.
+- **Failures are collected from the log,** which cannot carry private text. So a report lacks the message of
+  an exception, and the agent has to work from the place in the code.
+- **"I cannot" is noticed in code,** with a pattern, because a small model never reported it with a tool in a
+  test. That keeps the owner's own words, so an agent gets them only after the owner has seen them.
+- **One draft a day without being asked,** so that the chat keeps its cloud quota.
+- **The agent is a loop of its own,** because modules never import each other. It may move to agents that
+  work in several steps once the core offers them.
+- **Wrong tool input is logged as `input_invalid`,** no longer as a crash.
+
 ## Findings for later phases (checked December 2026)
 
 - **MCP Python SDK:** version 2 is current. `FastMCP` is now `MCPServer`, and older examples fail.

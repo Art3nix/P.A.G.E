@@ -202,6 +202,31 @@ and days with only the free cloud quota. "What are my agents doing" shows how fa
 
 `tests/fake_ollama.py` also plays this through: write "business plan" in the chat.
 
+## Review a fix that P.A.G.E drafted
+
+P.A.G.E notes its own failures and what it cannot do yet, and drafts one fix a day while `page web` runs.
+Drafting needs a cloud model in practice, because a small local one cannot read enough code. Nothing changes
+until you apply a draft yourself. See them on the Repair card, or say "show your issues" and "fix issue 3".
+
+1. Read the summary and the patch. Look closely at the files that are named as sensitive.
+2. Write it into a file and apply it on a new branch, in a copy of the repository:
+
+   ```sh
+   page repair export 3 fix.patch
+   git switch -c fix-issue-3
+   git apply --3way fix.patch
+   uv run ruff check && uv run pyright && uv run pytest
+   ```
+
+   These tests run code that a model wrote, so read it before.
+3. Check that it contains nothing personal, push it and open a pull request.
+4. After the update, press "Mark as fixed". If the problem comes back, the issue opens again.
+
+A wish from a private conversation is never drafted. Press "Reword" and take out what is private. Do the same
+with requests that P.A.G.E noted in your own words, if they contain anything personal.
+
+To switch all of this off, run `page module off repair`.
+
 ## Connect an iPhone calendar
 
 P.A.G.E reads the calendars that the iPhone keeps in iCloud, and changes them only after you approved

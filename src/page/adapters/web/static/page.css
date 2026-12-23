@@ -37,6 +37,7 @@ p { margin: 0 0 .75rem; }
 .muted { color: var(--muted); font-weight: normal; }
 .bad { color: var(--bad); }
 pre { max-height: 24rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+pre.code { white-space: pre; overflow-wrap: normal; font: .8125rem/1.5 ui-monospace, "Cascadia Code", Menlo, monospace; }
 input, select, textarea {
   display: block;
   width: 100%;

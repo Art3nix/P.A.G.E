@@ -17,7 +17,8 @@ from typing import TextIO
 from page.core.errors import PageError
 
 LOGGER_NAME = "page"
-_IDENTIFIER = re.compile(r"[A-Za-z][A-Za-z0-9_.]{0,63}")
+IDENTIFIER = re.compile(r"[A-Za-z][A-Za-z0-9_.]{0,63}")
+"""The form of everything that may be logged. No sentence has it."""
 
 
 class SafeFormatter(logging.Formatter):
@@ -38,7 +39,7 @@ class SafeFormatter(logging.Formatter):
 
 
 def _identifier(value: object) -> str | None:
-    return value if isinstance(value, str) and _IDENTIFIER.fullmatch(value) else None
+    return value if isinstance(value, str) and IDENTIFIER.fullmatch(value) else None
 
 
 def configure_logging(level: str, stream: TextIO | None = None) -> None:

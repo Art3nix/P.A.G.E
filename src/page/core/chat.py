@@ -77,6 +77,11 @@ _CLAIM = re.compile(
     r"created|started|deleted|cancell?ed|noted)|(?:noted|saved|done)[.!])"
 )
 """Says that something was done. A net for small models, which promise more than they do."""
+_REFUSAL = re.compile(
+    r"(?i)\bI(?:'m| am)?(?: \w+ly| still)? (?:cannot|can't|can not|unable|not able|do not have|"
+    r"don't have)\b|\bnot (?:currently )?(?:supported|available)\b|\bno tool\b"
+)
+"""Says that something is not possible. Small models say so, but do not note it with a tool."""
 _CHECK = """\
 (From P.A.G.E, not from the owner.) You wrote that something was done or noted, but you called no \
 tool, so it is not. The owner's message was: “{question}” If that asks you to do or to remember \
@@ -166,6 +171,8 @@ class _Turn:
     """The modules whose tools the model asked to see, the latest last."""
     did_something: bool = False
     """Whether a tool ran that is more than a look."""
+    used_a_tool: bool = False
+    """Whether any tool ran, also one that only looks."""
     claim: Message | None = None
     """An answer that said something was done although no tool ran. The next round points it out."""
     was_checked: bool = False
@@ -454,7 +461,10 @@ class Chat:
                         if not turn.was_checked and turn.rounds < MAX_ROUNDS:
                             turn.claim, turn.was_checked = answer, True
                             continue
+                        log_failure("chat.claim", "empty_promise")
                         reply = f"{reply}\n\n{_NOT_DONE}"
+                    if not turn.used_a_tool and _REFUSAL.search(reply):
+                        self._modules.refused(turn.text, private=turn.private)
                     if not route.cloud and not turn.private:
                         self._last = turn
                     self._end(turn, Who.PAGE, reply, answer.origin, route.reason)
@@ -493,6 +503,7 @@ class Chat:
                 arguments["request_key"] = _request_key(turn, call)
             result = self._runner.run(call.name, arguments, approved=approved)
             text = result.model_dump_json()
+            turn.used_a_tool = True
             turn.did_something = turn.did_something or tool.access is not Access.READ
         except ApprovalRequiredError as error:
             with self._lock:

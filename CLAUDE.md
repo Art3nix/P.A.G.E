@@ -81,6 +81,8 @@ whether the text is still true, so reread the parts you touched.
   see one only if the owner allows it.
 - The laptop has its own `actions.json`, and `page-laptop` enforces it there. Orders to the laptop only
   name an action or ask about the screen. Pictures of the screen never leave the laptop.
+- P.A.G.E never changes its own code. The repair module drafts patches from a copy in memory, and only the
+  owner applies them. It gets no key to the repository and runs nothing that a model wrote.
 - Private text never goes to a cloud model. Mark tools that return personal things with `private=True`,
   and guidance for personal conversations too. `core/chat.py` does the rest.
 - Only the owner's Discord user ID is allowed: in direct messages, when the bot is mentioned on the
