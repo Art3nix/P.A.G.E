@@ -21,6 +21,7 @@ class Desk:
         # 15:00 in New York.
         self.clock = FakeClock(datetime(2030, 1, 1, 20, tzinfo=UTC))
         self.noticed: list[Signal] = []
+        self.urgent: list[bool] = []
 
         def sensor(registry: Registry) -> None:
             registry.add_signals(lambda: self.noticed)
@@ -48,6 +49,7 @@ class Desk:
         new = self.modules.outbox.undelivered("test")
         if new:
             self.modules.outbox.mark_delivered("test", new[-1].id)
+        self.urgent = [notice.urgent for notice in new]
         return [notice.text for notice in new]
 
 
@@ -68,9 +70,11 @@ def test_news_is_told_once_and_together(desk: Desk) -> None:
 def test_at_night_only_what_is_urgent(desk: Desk) -> None:
     desk.noticed = [Signal("a", "Ice."), Signal("b", "Fire!", urgent=True)]
     assert desk.hears(hours=8) == ["Fire!"]
+    assert desk.urgent == [True]
     assert desk.hears(hours=8) == []
     # 07:30 in the morning.
     assert desk.hears(minutes=30) == ["Ice."]
+    assert desk.urgent == [False]
 
 
 def test_what_is_no_longer_true_in_the_morning_is_not_said(desk: Desk) -> None:

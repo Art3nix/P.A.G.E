@@ -14,6 +14,12 @@ from page.modules.projects.worker import AgentWorker
 
 def register(registry: Registry, web: WebReader | None = None) -> None:
     """Put the module together. Without `web`, agents know only the project's files."""
+    registry.set_topic(
+        "projects with files, and agents that research, plan and write",
+        "project projects agent agents research investigate analyse analyze "
+        "report document draft plan business file files write review role "
+        "compare find team goal",
+    )
     context = registry.context
     store = SqliteProjects(context.database)
     service = ProjectService(store, context.clock, can_delegate=context.model is not None)
@@ -26,6 +32,9 @@ def register(registry: Registry, web: WebReader | None = None) -> None:
     add_command(registry, service)
     registry.add_job(Job("projects_work", worker.work, timedelta(seconds=5)))
     registry.add_section("Projects", service.briefing)
-    registry.add_signals(service.signals)
+    registry.add_signals(
+        service.signals,
+        {"draft": "an agent has finished a draft", "goal": "a team of agents is done with a goal"},
+    )
     registry.add_tile(service.tile)
     registry.set_panel(folder / "panel.js")

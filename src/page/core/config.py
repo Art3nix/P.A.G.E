@@ -51,6 +51,9 @@ class Settings(BaseModel):
     """The only Discord user that the bot listens to."""
     discord_server_id: int = Field(default=0, ge=0)
     """The Discord server where the bot may join voice. Without one, only direct messages work."""
+    discord_call_room_id: int = Field(default=0, ge=0)
+    """The voice channel for private calls. The bot picks up when the owner enters it, and calls the
+    owner there. Without one, it does neither."""
 
     @field_validator("data_dir")
     @classmethod

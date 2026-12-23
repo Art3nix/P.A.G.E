@@ -3,6 +3,7 @@
 import os
 import re
 import stat
+import sys
 from pathlib import Path
 
 from page.core.errors import PageError
@@ -36,10 +37,18 @@ def write_private(path: Path, text: str) -> None:
         raise PageError("key_unavailable", f"Cannot write {path}.") from None
 
 
+def is_open_to_others(path: Path) -> bool:
+    """Whether other users of this computer could read a file.
+
+    Windows does not say it this way. There, a folder below the user's own is closed to others.
+    """
+    return sys.platform != "win32" and bool(stat.S_IMODE(path.stat().st_mode) & 0o077)
+
+
 def read_private(path: Path) -> str | None:
     """Return the text of a private file, or None if it is missing or empty."""
     try:
-        if stat.S_IMODE(path.stat().st_mode) & 0o077:
+        if is_open_to_others(path):
             raise PageError(
                 "not_private", f"Other users can read {path}. Run `chmod 600` on it, then retry."
             )

@@ -109,6 +109,15 @@ These replace Phase 1 of the build guide, which was an inbox.
 - **Handing work to an agent needs no approval,** because it costs nothing and changes nothing. This
   must be reconsidered before a paid model is ever used.
 
+### Private calls
+
+- **A voice channel stands in for a private call.** Discord's interface for bots joins voice channels of
+  servers only. The bot picks up when the owner enters that one channel, and in no other, so it never
+  walks in on a call with friends.
+- **A call from P.A.G.E is a few messages with a link,** because a bot cannot make Discord ring. The
+  urgent text itself is always written first, so nothing depends on picking up.
+- **Urgent is a mark on the notice.** Whoever sends it decides, and each channel does what it can with it.
+
 ### Calendar
 
 These replace the Google calendar of the build guide's Phase 3.
@@ -116,9 +125,20 @@ These replace the Google calendar of the build guide's Phase 3.
 - **iCloud is read over CalDAV, with an app-specific password.** The other way, a public calendar
   link, lets anyone who has the link read the calendar. Apple's newer sign-in without a password works
   only in apps that support it with Apple.
-- **Reading only is enforced in the code.** Apple cannot limit an app-specific password to reading or to
-  calendars, so the adapter has no request that writes. The password is asked for in the terminal,
-  is kept in a file of its own, and goes only to addresses of iCloud.
+- **The limits are in the code.** Apple cannot limit an app-specific password to reading or to
+  calendars. So the adapter can change one event of a calendar and nothing else, and only the four
+  tools that need the owner's approval use that. The password is asked for in the terminal, is kept
+  in a file of its own, and goes only to addresses of iCloud.
+- **Every change is shown first, and exactly that is done.** This includes adding an event, as the
+  build guide asked. If the event or the time around it has changed since the preview, nothing
+  happens and the owner is told to ask again.
+- **A change touches as little as possible.** It starts from the event as iCloud has it now, and the
+  new text is read again before it is sent. If anything else would change, the event is left alone.
+- **Events with guests are left to the Calendar app.** Changing one could make iCloud write to other
+  people, and nobody has tried what it sends.
+- **Of a repeating event, one time is changed or deleted,** or the whole event is deleted. "From now
+  on" is left to the Calendar app.
+- **Without a named calendar, a new event goes to the one with the most events.** The preview names it.
 - **P.A.G.E keeps a copy and answers from it.** Each answer says how old the copy is.
 - **Events are private.** Cloud models never get them, so without a local model only typed
   sentences can ask about the calendar.
@@ -162,6 +182,92 @@ These replace the remaining phases of the build guide.
   `sherpa-onnx`. YuNet and SFace for faces, because their licences (MIT and Apache 2.0) allow any use, unlike
   the better known InsightFace models. **New optional dependency:** `opencv-python-headless`, only for faces.
 - **New dependency:** `psutil`, to read load, memory and battery on every system.
+
+### First run with a real model
+
+- **A local model sees an index and only the tools that fit.** All tools were 13,000 tokens, its window is
+  8,192, and Ollama refuses what does not fit. Word comparison picks them, because asking a model first
+  would double the wait. A larger window was rejected: it costs memory on the graphics card, and small models
+  choose worse among many tools.
+- **A cloud model still gets all tools.** It has room, and opening a module would cost a request.
+- **Models get the owner's local time.** This tells a cloud service the offset from UTC, which it could guess
+  from when requests arrive. The name of the time zone still stays here.
+- **A promise without a tool is checked in code,** with a pattern, because a small model said "I'll keep that
+  in mind" and saved nothing.
+- **Agents may use 10 requests of the strong cloud model a day** until its real limit is known, then half of it.
+
+### Answers from files
+
+- **A copy with a word index, no embeddings.** SQLite can search text by itself, which needs no second model
+  and little memory. It misses other words for the same thing, so the model is asked to add them. If that
+  turns out too weak, embeddings can be added behind `Files` without changing the tools.
+- **The chat names the sources, not only the model.** A small model forgets to, or names the wrong one.
+- **Folders are private by default,** and the owner can allow cloud models to see one. Without a local model,
+  only typed sentences can search the others.
+- **Only the command line adds a folder,** like the list of programs, so a hidden instruction in a document
+  cannot open more of the disk.
+- **The copy is in the database,** so it is in backups too, and works while a disk is not connected.
+- **New dependency:** `pypdf`, to read PDFs. It is plain Python, and runs as a separate program with a time
+  limit. Scanned pages have no text, and reading them would need another model.
+
+### Schedules
+
+- **A schedule runs one sentence that works without a model,** like a step of a protocol. A stored question
+  for a model was rejected: it would use up the free quota unseen, and could come out differently each time.
+- **Events are the signals that modules send already,** given a name. So a schedule waits for something that
+  the owner is told about anyway, and no module needs new code to be waited for.
+- **A schedule runs in quiet hours too,** because the owner chose the time.
+
+### Laptop
+
+- **The laptop asks, and P.A.G.E never connects to it.** Remote control the usual way needs an open port on
+  the laptop, and whoever takes over the server could then do anything there.
+- **There are only two kinds of orders,** an action by its name and a look at the screen. Free shell access,
+  moving the mouse and typing were rejected: a web page or a document could talk a model into misuse.
+- **The laptop keeps its own list and checks it itself.** This extends the rule about `actions.json` to a
+  second file, which P.A.G.E cannot change either.
+- **A model on the laptop looks at the picture.** Screens show passwords and private messages, so a cloud
+  model never sees one, and P.A.G.E's server does not either.
+- **The laptop has a key of its own,** so a lost laptop can be locked out without signing out everywhere,
+  and its key does not open the chat.
+- **New optional dependency:** `pillow`, only for pictures of the screen.
+
+### Mail
+
+- **P.A.G.E cannot send mail at all.** It saves drafts, and the owner sends them from a mail app. A send tool
+  behind an approval was rejected: a mail from a stranger is the easiest way to fool a model, and one
+  careless click cannot be undone.
+- **IMAP with an app password,** as with the calendar. It works with most services and needs no registration
+  with Google. Microsoft no longer allows it, so Outlook mailboxes are left out.
+- **Only the beginning of each mail is stored,** for two weeks. The whole text is fetched when it is read.
+- **Mail is private.** Summaries need the local model.
+- **A mail is worth a message only if the owner waits for it.** Everything else shows in the briefing and
+  on the dashboard.
+
+### Teams of agents
+
+- **Code decides the order, models decide the content.** Agents that call each other freely were rejected: they
+  can go in circles, and with a free quota of a few requests a day that ends in nothing. Here a goal takes
+  at most 10 tasks.
+- **One agent at a time still,** because later steps build on earlier ones, and one local model answers one
+  question at a time anyway.
+- **A team writes drafts, like a single agent.** It cannot act outside the project, so no step needs approval.
+- **One message at the end,** not one for each document.
+
+### Repairing itself
+
+- **P.A.G.E drafts fixes and never applies them.** A draft is a patch that the owner reviews with Git. It has no
+  access to GitHub, because that key could change the code that enforces its own limits.
+- **Drafts are not tested by P.A.G.E.** That would mean running code that a model wrote, next to the owner's
+  data. The tests run on the owner's branch instead.
+- **Failures are collected from the log,** which cannot carry private text. So a report lacks the message of
+  an exception, and the agent has to work from the place in the code.
+- **"I cannot" is noticed in code,** with a pattern, because a small model never reported it with a tool in a
+  test. That keeps the owner's own words, so an agent gets them only after the owner has seen them.
+- **One draft a day without being asked,** so that the chat keeps its cloud quota.
+- **The agent is a loop of its own,** because modules never import each other. It may move to agents that
+  work in several steps once the core offers them.
+- **Wrong tool input is logged as `input_invalid`,** no longer as a crash.
 
 ## Findings for later phases (checked December 2026)
 

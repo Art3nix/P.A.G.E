@@ -1,8 +1,8 @@
-"""The logic of the calendar.
+"""What is on the calendar.
 
 A sync copies the events around today from the calendar service into P.A.G.E's own table. Every
 question is answered from that copy, so answers are quick and still work when the service is down.
-Each answer says how old the copy is.
+Each answer says how old the copy is. `changes.py` changes the calendar.
 """
 
 from collections.abc import Sequence
@@ -16,7 +16,7 @@ from page.core.clock import to_local
 from page.core.errors import PageError
 from page.core.ports import CalendarProvider, Clock, Notifier
 from page.core.registry import Place, Row, Signal, Tile
-from page.modules.calendar.ical import read_events
+from page.modules.calendar.ical import clean, read_events
 from page.modules.calendar.models import (
     ChosenDay,
     Event,
@@ -26,6 +26,7 @@ from page.modules.calendar.models import (
     FreeTime,
     NextEvent,
     NoInput,
+    Source,
     SyncResult,
     SyncStatus,
 )
@@ -48,8 +49,18 @@ _DAY = timedelta(days=1)
 class Events(Protocol):
     """Where the copy of the calendar is kept."""
 
-    def replace_all(self, events: Sequence[Event], status: SyncStatus) -> None:
+    def replace_all(
+        self, events: Sequence[Event], sources: Sequence[Source], status: SyncStatus
+    ) -> None:
         """Replace the whole copy and its status in one step."""
+        ...
+
+    def replace_one(self, address: str, events: Sequence[Event]) -> None:
+        """Replace every repetition of one event in the copy."""
+        ...
+
+    def sources(self) -> list[Source]:
+        """The calendars that the last sync found, the one with the most events first."""
         ...
 
     def save_status(self, status: SyncStatus) -> None: ...
@@ -79,7 +90,8 @@ class CalendarService:
         self._clock = clock
         self._zone = zone
         self._notifier = notifier
-        self._syncing = Lock()
+        self.changing = Lock()
+        """Held while the copy is replaced, so that a sync and a change never mix."""
 
     def connect(self, account: str, password: str) -> SyncResult:
         self._provider.connect(account, password)
@@ -87,17 +99,17 @@ class CalendarService:
 
     def disconnect(self) -> None:
         """Forget the login and the copy. The calendar itself stays as it is."""
-        with self._syncing:
+        with self.changing:
             self._provider.disconnect()
             self._events.clear()
 
     def sync(self, request: NoInput) -> SyncResult:
         """Copy the calendar now. If that fails, the old copy stays and the reason is kept."""
         del request
-        with self._syncing:
-            today = self._today()
+        with self.changing:
+            today = self.this_day()
             first, last = today - timedelta(days=DAYS_BACK), today + timedelta(days=DAYS_AHEAD)
-            start, end = self._at(first, 0), self._at(last, 24)
+            start, end = self.at(first, 0), self.at(last, 24)
             try:
                 calendars = self._provider.fetch(start, end)
             except PageError as error:
@@ -114,7 +126,12 @@ class CalendarService:
             status = SyncStatus(
                 synced_at=now, first_day=first, last_day=last, gaps=gaps, tried_at=now
             )
-            self._events.replace_all(events, status)
+            sources = [
+                Source(address=item.address, name=clean(item.name), writable=item.writable)
+                for item in calendars
+                if item.address and item.readable
+            ]
+            self._events.replace_all(events, sources, status)
             return SyncResult(
                 events=len(events),
                 calendars=[item.name for item in calendars if item.readable],
@@ -143,11 +160,11 @@ class CalendarService:
 
     def today(self, request: NoInput) -> EventList:
         del request
-        return self._list(self._today(), 1)
+        return self._list(self.this_day(), 1)
 
     def tomorrow(self, request: NoInput) -> EventList:
         del request
-        return self._list(self._today() + _DAY, 1)
+        return self._list(self.this_day() + _DAY, 1)
 
     def day(self, request: ChosenDay) -> EventList:
         return self._list(request.day, 1)
@@ -155,35 +172,35 @@ class CalendarService:
     def week(self, request: NoInput) -> EventList:
         """Today and the six days after it."""
         del request
-        return self._list(self._today(), 7)
+        return self._list(self.this_day(), 7)
 
     def next(self, request: NoInput) -> NextEvent:
         """What is going on now, and the next event with a time."""
         del request
-        note = self._note(self._require_copy())
+        note = self.note(self.require_copy())
         now = self._clock.now()
         events = self._events.timed_between(now, now + timedelta(days=DAYS_AHEAD))
         coming = next((event for event in events if _start(event) > now), None)
         return NextEvent(
             note=note,
-            now=[self._view(event) for event in events if _start(event) <= now][:MOST_EVENTS],
-            next=None if coming is None else self._view(coming),
+            now=[self.view(event) for event in events if _start(event) <= now][:MOST_EVENTS],
+            next=None if coming is None else self.view(coming),
         )
 
     def free(self, request: FindFree) -> FreeTime:
         """Gaps between busy events, within the given hours of each day."""
-        note = self._note(self._require_copy())
+        note = self.note(self.require_copy())
         wanted = timedelta(minutes=request.hours * 60 + request.minutes or DEFAULT_FREE_MINUTES)
-        now = _next_five_minutes(self._clock.now())
-        today = self._today()
+        now = next_five_minutes(self._clock.now())
+        today = self.this_day()
         slots: list[str] = []
         for offset in range(request.days):
             day = today + timedelta(days=offset)
-            opens = max(self._at(day, request.from_hour), now)
-            closes = self._at(day, request.to_hour)
+            opens = max(self.at(day, request.from_hour), now)
+            closes = self.at(day, request.to_hour)
             slots += [
                 self._slot(start, end)
-                for start, end in self._free_between(opens, closes)
+                for start, end in self.free_between(opens, closes)
                 if end - start >= wanted
             ]
         all_day = self._events.all_day_between(today, today + timedelta(days=request.days - 1))
@@ -191,7 +208,7 @@ class CalendarService:
             note=note,
             free=slots[:MOST_SLOTS],
             not_shown=max(0, len(slots) - MOST_SLOTS),
-            all_day=[self._view(event) for event in all_day[:MOST_SLOTS]],
+            all_day=[self.view(event) for event in all_day[:MOST_SLOTS]],
         )
 
     def briefing(self) -> list[str]:
@@ -199,11 +216,11 @@ class CalendarService:
         status = self._events.status()
         if status.synced_at is None:
             return [status.problem] if status.problem else []
-        today = self._list(self._today(), 1)
+        today = self._list(self.this_day(), 1)
         lines = [describe(event) for event in today.events] or ["No events today."]
         if today.not_shown:
             lines.append(f"And {today.not_shown} more.")
-        if status.problem or status.gaps or self._is_old(status.synced_at):
+        if self.is_doubtful(status):
             lines.append(today.note)
         return lines
 
@@ -220,12 +237,12 @@ class CalendarService:
         found: list[Signal] = []
         for event in events:
             if _start(event) - now <= SOON:
-                view = self._view(event, self._local_day(event))
+                view = self.view(event, self._local_day(event))
                 key = f"soon-{_start(event).isoformat()}-{event.title}"
-                found.append(Signal(key, f"Coming up: {describe(view)}", urgent=True))
+                found.append(Signal(key, f"Coming up: {describe(view)}", True, "soon"))
         for first, second in pairwise(events):
             if first.ends_at is not None and _start(second) < first.ends_at:
-                times = f"{self._when(first, None)} and {self._when(second, None)}"
+                times = f"{self.when(first, None)} and {self.when(second, None)}"
                 found.append(
                     Signal(
                         f"overlap-{_start(first).isoformat()}-{_start(second).isoformat()}",
@@ -238,12 +255,12 @@ class CalendarService:
         """Today's events, or nothing until a calendar is connected."""
         if self._events.status().synced_at is None:
             return Tile("Today", [], Place.YOU)
-        today = self._list(self._today(), 1)
+        today = self._list(self.this_day(), 1)
         rows = [Row(event.title, event.place, event.when) for event in today.events]
         return Tile("Today", rows or [Row("No events today")], Place.YOU)
 
     def _list(self, first: date, days: int) -> EventList:
-        status = self._require_copy()
+        status = self.require_copy()
         last = first + timedelta(days=days - 1)
         if (status.first_day and first < status.first_day) or (
             status.last_day and last > status.last_day
@@ -254,19 +271,20 @@ class CalendarService:
             )
         events = [
             *self._events.all_day_between(first, last),
-            *self._events.timed_between(self._at(first, 0), self._at(last, 24)),
+            *self._events.timed_between(self.at(first, 0), self.at(last, 24)),
         ]
         # In order of days, with all-day events at the top of theirs.
         events.sort(key=lambda event: max(first, event.first_day or self._local_day(event)))
         day = first if days == 1 else None
         return EventList(
-            note=self._note(status),
+            note=self.note(status),
             period=_name(first) if day else f"{_name(first)} to {_name(last)}",
-            events=[self._view(event, day) for event in events[:MOST_EVENTS]],
+            events=[self.view(event, day) for event in events[:MOST_EVENTS]],
             not_shown=max(0, len(events) - MOST_EVENTS),
         )
 
-    def _require_copy(self) -> SyncStatus:
+    def require_copy(self) -> SyncStatus:
+        """How the last sync went, or a PageError if there has never been one."""
         status = self._events.status()
         if status.synced_at is not None:
             return status
@@ -288,7 +306,8 @@ class CalendarService:
         }
         self._events.save_status(self._events.status().model_copy(update=changes))
 
-    def _note(self, status: SyncStatus) -> str:
+    def note(self, status: SyncStatus) -> str:
+        """How fresh the copy is, and what may be missing."""
         if status.synced_at is None:
             return ""
         parts = [f"As of {_moment(to_local(status.synced_at, self._zone))}."]
@@ -300,10 +319,16 @@ class CalendarService:
             parts.append(status.gaps)
         return " ".join(parts)
 
+    def is_doubtful(self, status: SyncStatus) -> bool:
+        """Whether the copy is old or has gaps, so that an answer should say so."""
+        old = status.synced_at is None or self._is_old(status.synced_at)
+        return bool(status.problem or status.gaps or old)
+
     def _is_old(self, synced_at: datetime) -> bool:
         return self._clock.now() - synced_at > 4 * SYNC_EVERY
 
-    def _free_between(self, opens: datetime, closes: datetime) -> list[tuple[datetime, datetime]]:
+    def free_between(self, opens: datetime, closes: datetime) -> list[tuple[datetime, datetime]]:
+        """The gaps between busy events."""
         if opens >= closes:
             return []
         free: list[tuple[datetime, datetime]] = []
@@ -317,10 +342,10 @@ class CalendarService:
             free.append((opens, closes))
         return free
 
-    def _view(self, event: Event, day: date | None = None) -> EventView:
-        return EventView(when=self._when(event, day), title=event.title, place=event.place)
+    def view(self, event: Event, day: date | None = None) -> EventView:
+        return EventView(when=self.when(event, day), title=event.title, place=event.place)
 
-    def _when(self, event: Event, day: date | None) -> str:
+    def when(self, event: Event, day: date | None = None) -> str:
         """The time in words. Leaves out the date if it is just `day`."""
         if event.first_day is not None and event.last_day is not None:
             if event.first_day == event.last_day:
@@ -343,13 +368,13 @@ class CalendarService:
         opens, closes = to_local(start, self._zone), to_local(end, self._zone)
         return f"{_moment(opens)} to {closes:%H:%M} ({length})"
 
-    def _today(self) -> date:
+    def this_day(self) -> date:
         return to_local(self._clock.now(), self._zone).date()
 
     def _local_day(self, event: Event) -> date:
         return to_local(_start(event), self._zone).date()
 
-    def _at(self, day: date, hour: int) -> datetime:
+    def at(self, day: date, hour: int) -> datetime:
         """An hour of the owner's clock. Hour 24 is the next midnight."""
         if hour == 24:
             day, hour = day + _DAY, 0
@@ -373,7 +398,7 @@ def _start(event: Event) -> datetime:
     return event.starts_at
 
 
-def _next_five_minutes(moment: datetime) -> datetime:
+def next_five_minutes(moment: datetime) -> datetime:
     """Round up, because nobody plans from 14:03:27."""
     over = timedelta(
         minutes=moment.minute % 5, seconds=moment.second, microseconds=moment.microsecond

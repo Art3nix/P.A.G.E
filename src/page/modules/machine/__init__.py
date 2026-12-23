@@ -12,6 +12,11 @@ from page.modules.machine.tools import add_tools
 
 
 def register(registry: Registry, machine: Machine) -> None:
+    registry.set_topic(
+        "the computer's health, long calculations, backups",
+        "computer machine laptop server disk memory processor graphics battery "
+        "job jobs calculation simulation running backup",
+    )
     context = registry.context
     service = MachineService(
         machine,
@@ -24,5 +29,8 @@ def register(registry: Registry, machine: Machine) -> None:
     add_tools(registry, service)
     add_command(registry, service)
     registry.add_job(Job("machine_look", service.look, every=timedelta(minutes=1)))
-    registry.add_signals(service.signals)
+    registry.add_signals(
+        service.signals,
+        {"done": "a long job has finished", "stuck": "a long job may be stuck"},
+    )
     registry.add_tile(service.tile)

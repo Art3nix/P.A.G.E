@@ -9,6 +9,10 @@ from page.modules.focus.tools import add_tools
 
 
 def register(registry: Registry) -> None:
+    registry.set_topic(
+        "a timer for working on one task",
+        "focus timer concentrate work session sessions pause break pomodoro minutes",
+    )
     context = registry.context
     service = FocusService(SqliteSessions(context.database), context.clock, context.settings.zone)
     folder = files("page.modules.focus")

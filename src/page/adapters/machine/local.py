@@ -21,6 +21,8 @@ _CARD_COMMAND = (
     "--format=csv,noheader,nounits",
 )
 _CARD_PROGRAMS = ("nvidia-smi", "/usr/lib/wsl/lib/nvidia-smi")
+_NO_WINDOW: int = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+"""Keeps Windows from flashing a black window for each program."""
 _CARDS_LAST_SECONDS = 15
 """Asking the graphics card takes a moment, so the answer is used for a while."""
 
@@ -84,6 +86,7 @@ class LocalStarter:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 timeout=START_LIMIT_SECONDS,
+                creationflags=_NO_WINDOW,
                 check=False,
             )
         except subprocess.TimeoutExpired:
@@ -99,7 +102,12 @@ class LocalStarter:
 def _read_cards(program: str) -> tuple[GraphicsCard, ...]:
     try:
         answer = subprocess.run(  # noqa: S603 - always the same command
-            [program, *_CARD_COMMAND], capture_output=True, text=True, timeout=5, check=True
+            [program, *_CARD_COMMAND],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+            creationflags=_NO_WINDOW,
         ).stdout
         return tuple(
             GraphicsCard(

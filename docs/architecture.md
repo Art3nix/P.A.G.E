@@ -17,13 +17,17 @@ flowchart TD
     web[web: server, page, dashboard, voice]
     models[models: Ollama and Gemini]
     calendars[calendars: iCloud]
+    mailbox[mail: reads an inbox, adds drafts]
     discord[discord: messages and calls]
     speech[speech: hears and speaks]
     recognition[recognition: is it the owner?]
     internet[internet: weather, news, web]
     machine[machine: looks, starts programs]
+    folders[files: reads folders and PDFs]
   end
   webpage --> web
+  companion[page-laptop, a program on the laptop] -- asks for orders --> web
+  companion --> screen[(Ollama on the laptop, for the screen)]
   discordapp --> discord
   discord --> chat & speech
   app[app: lists the modules]
@@ -31,6 +35,7 @@ flowchart TD
     instant[instant: typed sentences]
     chat[chat: the conversation and its tool loop]
     router[router: picks a model]
+    toolbox[toolbox: picks the tools a model sees]
     runner[runner: runs a tool]
     loader[modules: loads each module on its own]
     registry[registry: what one module offers]
@@ -38,34 +43,47 @@ flowchart TD
     db[db: one file, locked per module]
   end
   subgraph features [modules: one folder each]
-    calendar[calendar] & briefing[briefing] & reminders[reminders] & ideas[ideas]
+    calendar[calendar] & mail[mail] & briefing[briefing] & reminders[reminders] & ideas[ideas]
     brainstorm[brainstorm] & advisor[advisor] & focus[focus]
     projects[projects and their agents]
+    documents[files: answers from your files]
     memory[memory] & world[world: weather, news] & computer[machine: status, long jobs]
     actions[actions] & protocols[protocols] & initiative[initiative: speaks first]
+    schedules[schedules: does things by itself]
+    laptop[laptop: programs and the screen there]
     calls[discord: join or leave a call]
+    repair[repair: notes failures, drafts fixes]
   end
   file[(page.sqlite3)]
   ollama[(Ollama, a separate program)]
   gemini[(Gemini, on the internet)]
   models --> ollama & gemini
   icloud[(iCloud, at Apple)]
+  mailserver[(your mail service)]
   public[(public web: Open-Meteo, feeds, Tavily, pages)]
-  app --> calendars & internet & machine
+  app --> calendars & mailbox & internet & machine & folders
+  mailbox --> mailserver
+  disk[(your folders)]
+  folders --> disk
+  documents -. interface .-> folders
   calendars --> icloud
   internet --> public
   world & projects -. interface .-> internet
-  computer & actions -. interface .-> machine
+  computer & actions & repair -. interface .-> machine
   calendar -. interface .-> calendars
+  mail -. interface .-> mailbox
   cli --> app
   cli --> web & discord
   web --> chat & runner & speech & recognition
+  web -. passes on reports and results .-> laptop
   chat --> transcript
   transcript --> db
-  protocols -. sentences .-> instant
+  protocols & schedules -. sentences .-> instant
   chat --> instant
   chat --> runner
   chat --> router
+  chat --> toolbox
+  toolbox --> loader
   router --> models
   instant --> runner
   runner --> loader
@@ -139,7 +157,8 @@ sequenceDiagram
   chat-->>web: busy
   Note over web: the page asks for news every 0.7 seconds
   loop until the model answers in words, at most 6 times
-    chat->>model: the conversation and the tools that are on
+    chat->>chat: toolbox picks the tools that fit
+    chat->>model: the conversation and those tools
     model-->>chat: use focus_start with task tea, minutes 25
     chat->>runner: run
     alt fine
@@ -161,7 +180,10 @@ The model only asks. These limits are in the code, not in the instructions to th
   Typing "yes" does not count, and neither does anything the model writes.
 - The same call twice in one answer does its work once, if the tool takes a request key.
 - It is stopped after 6 rounds, 8 tools or 2 invalid calls, and by the Stop button.
-- The page lists every tool that ran, so a claim with no tool behind it stands out.
+- The page lists every tool that ran, so a claim with no tool behind it stands out. If a tool result is
+  `Sourced`, such as a file search, the line also names the places it came from. If a model says that
+  it saved, set or remembered something although no tool ran, it is told so once and may try again. If it
+  insists, the answer ends with "Nothing was saved or changed just now".
 
 The last 40 questions and answers are stored in the database, for the web page and Discord separately,
 so the conversation goes on after a restart. An exchange with anything private in it is never stored,
@@ -169,8 +191,29 @@ and "new chat" deletes what is. Nothing of it is ever logged.
 
 **What the model is told each time.** `Chat` puts these together: the built-in manner (a calm, dry
 butler who also says when a plan has a flaw), how to address the owner (`PAGE_ADDRESS`), the owner's own
-instructions if the model is local, what modules want it to know now, and what the memory recalls for
-this question.
+instructions if the model is local, what modules want it to know now, what the memory recalls for
+this question, and the time, both the owner's and UTC.
+
+**Which tools the model sees.** All tools together are longer than what a small local model can read at
+once, and Ollama refuses a request that does not fit. So `core/toolbox.py` works like a folder of notes
+with a table of contents:
+
+```mermaid
+flowchart LR
+  question --> words{do words fit a module or tool?}
+  words -- yes --> full[its tools, in full]
+  used[used for the last two questions] --> full
+  opened[opened by the model] --> full
+  always[marked always] --> full
+  full --> request[request to the local model]
+  index[one line per module] --> request
+  request -- "open_tools(part)" --> opened
+```
+
+Every module names its topic and a few words that point to it, with `registry.set_topic`. The request has
+a fixed size: instructions and tools come first, and the conversation gets what is left. The latest question
+is always in it, with old tool results shortened if need be. A cloud model reads far more at once, so it
+gets every tool that is not private, which saves one of its few free requests.
 
 ## Which model answers
 
@@ -204,7 +247,7 @@ any text. Under a local answer there is a button to ask the cloud model as well.
 
 Then the question, the tool results and the answer are marked. Requests to a cloud model leave marked
 messages out, and leave out private tools. If no local model works, the owner gets an error instead of
-an answer. Two more things stay here: the owner's own `instructions.md` and the time zone. Passwords
+an answer. Two more things stay here: the owner's own `instructions.md` and the name of the time zone. Passwords
 and keys are removed from everything that a cloud model gets, as far as `core/redact.py` knows them.
 
 A tool whose input has a field `private` is told when the conversation is private, so that a module can
@@ -274,6 +317,33 @@ flowchart TD
   those that never go to a cloud model.
 - **Messages written while the bot is not running are not answered later.** Reminders and other notices
   wait in the outbox.
+
+### Private calls
+
+Discord lets no bot into a direct call. A voice channel that only the owner and the bot use takes its
+place: the call room, set as `PAGE_DISCORD_CALL_ROOM_ID`. Without it, nothing below happens.
+
+```mermaid
+flowchart TD
+  enters[the owner enters the call room] --> pick[P.A.G.E joins by itself]
+  ask["call me"] --> outbox
+  signal[an urgent signal, through initiative] --> outbox[(outbox: urgent notice)]
+  outbox --> written[written as a direct message]
+  written --> there{in a call with the owner?}
+  there -- yes --> say[said aloud]
+  there -- no --> ring[up to three messages with a link to the call room]
+  ring --> enters
+  pick --> waiting[says what is urgent, or "I'm listening"]
+```
+
+- **The owner calls** by entering the room. Hanging up, or saying "leave the call", ends it. P.A.G.E picks
+  up again when the owner enters again.
+- **P.A.G.E calls** when a notice is marked as urgent. Discord cannot ring for a bot, so it sends a
+  message each minute, three at most. Entering the room or writing anything ends that.
+- **What is urgent** is decided by the module that sends it. Today that is a calendar event that starts
+  soon, and "call me". Reminders are only written.
+- **After 15 minutes** an urgent message is old. It is still in the direct messages, but P.A.G.E does not
+  call for it or say it.
 
 ## How the dashboard works
 
@@ -390,7 +460,10 @@ flowchart LR
   jobs --> initiative[initiative: every minute]
   signals[signals of all modules: ice, a finished job, a meeting soon] --> initiative
   initiative -- new, and not a quiet hour --> notifier
+  jobs --> schedules[schedules: every 30 seconds]
+  signals --> schedules
   job --> notifier[notifier of that module]
+  schedules --> notifier
   notifier --> outbox[(outbox: core_notices)]
   outbox --> page[web page]
   outbox --> discord[Discord]
@@ -409,14 +482,57 @@ Modules never import each other. They meet in the core, which copes with any of 
 | tell the chat model how to behave now | `add_guidance` | `Chat`, before every question to a model |
 | add to the briefing | `add_section` | Any module that asks `context.sections()` |
 | tell the chat model what is known about a question | `add_recall` | `Chat`, before every question to a model |
+| hear when a model said that it cannot do something | `add_refusal` | `Chat`, after such an answer |
 | show facts on the dashboard | `add_tile` | The dashboard |
 | notice something worth saying | `add_signals` | Any module that asks `context.signals()`, which is `initiative` |
 | let names chosen by the owner run its tools | `add_shortcuts` | `InstantRoute` and the dashboard |
 | run sentences as if they were typed | `context.sentences()` | The module, which is `protocols` |
+| give orders to the owner's laptop | `set_laptop` | The web server, which the laptop asks. The module is `laptop` |
 | make a backup | `context.back_up` | The module, which is `machine` |
 | send a message by itself | `context.notifier` | `Outbox` |
 | work regularly | `add_job` | `JobRunner` |
 | use a language model itself | `context.model` | The module |
+| learn what failed in this process | `context.failures` | One module, which is `repair` |
+
+## How P.A.G.E reaches your laptop
+
+P.A.G.E may run on a server. It never connects to the laptop. A small program there, `page-laptop`, asks
+for work again and again, so the laptop opens no port.
+
+```mermaid
+sequenceDiagram
+  actor you as You
+  participant page as chat
+  participant module as module laptop
+  participant web as web server
+  participant laptop as page-laptop
+  participant ollama as Ollama on the laptop
+  laptop->>web: how I am, and which actions I have
+  Note over web,laptop: the question stays open for up to 25 seconds
+  you->>page: what's on my screen?
+  page->>module: laptop_look
+  module->>module: write the order into the database
+  web->>module: is there an order?
+  web-->>laptop: look, with your question
+  laptop->>ollama: a picture of the screen
+  ollama-->>laptop: a description
+  laptop->>web: the description
+  web->>module: result
+  module-->>page: the description
+  page-->>you: You are reading a recipe for scones.
+```
+
+What keeps this safe:
+
+- **There are only two kinds of orders:** start an action from the list on the laptop, and look at the
+  screen. There is no order that carries a command or a file, so a stolen server cannot send one.
+- **The list belongs to the laptop.** `page-laptop` reads `actions.json` for each order. If an action has
+  `"ask": true`, it starts only with an order that says that the owner approved it.
+- **The picture never leaves the laptop.** Only the description does, and that is private, so no cloud
+  model sees it.
+- **The laptop has its own key.** It opens only the two addresses for the laptop. The connection must use
+  HTTPS, unless both are on the same computer.
+- **Orders are short-lived.** One that the laptop does not take within 10 seconds is withdrawn.
 
 ## The database
 
@@ -432,16 +548,20 @@ flowchart LR
     notices[core_notices, core_cursors: messages and who got them]
     talk[core_chat: the latest conversation, without anything private]
     f[focus_sessions]
-    p[projects_items, projects_files, projects_tasks, projects_roles]
+    p[projects_items, projects_files, projects_tasks, projects_roles, projects_goals]
     m[memory_topics, memory_facts]
-    more[one or more tables each: world, machine, protocols, initiative, ...]
-    c[calendar_events, calendar_status]
+    d[files_folders, files_documents, files_passages]
+    more[one or more tables each: world, machine, protocols, initiative, laptop, repair, ...]
+    c[calendar_events, calendar_sources, calendar_status]
+    ma[mail_messages, mail_watches, mail_status]
     t[thinking_...]:::later
   end
   focus[focus] --> f
   projects[projects] --> p
   calendar[calendar] --> c
+  mail[mail] --> ma
   memory[memory] --> m
+  documents[files] --> d
   thinking[thinking partner]:::later -.-> t
   core[core] --> history & switches & notices & quota & talk
   classDef later stroke-dasharray: 5 5
@@ -465,10 +585,12 @@ moment.
 | `page web` | Runs the web page, for this machine only | `serve` |
 | `page key` | Shows the sign-in key of the web page. `--new` replaces it | `sign_in_key` |
 | `page owner` | Shows whether P.A.G.E knows the owner's voice and face. `--download` fetches the models for it, `--forget` deletes what it learned | `OwnerCheck` |
+| `page laptop-key` | Shows the key that connects the laptop, and creates it. `--new` replaces it at once | `laptop_key` |
 | `page discord` | Answers on Discord until stopped. `--set-token` stores the bot token, `--download-speech` fetches the speech models | `serve` |
 | `page cloud-key` | Stores the key for Gemini | `save_key` |
 | `page search-key` | Stores the key for web search by agents | `save_search_key` |
 | `page memory export <folder>` | Copies the memory out as Markdown files with an index | `MemoryService.export` |
+| `page files add <folder>`, `list`, `read`, `cloud`, `remove` | Chooses the folders to answer from, and whether cloud models may see them | `FileService` |
 | `page machine watch <name> ...`, `unwatch`, `jobs` | Follows a long job by the log it writes | `MachineService` |
 | `page actions example`, `check` | Creates the list of programs that P.A.G.E may start, or shows it | `ActionsInFile` |
 | `page say <sentence>` | Sends one message from a terminal and prints the answer | `Chat` |
@@ -476,11 +598,21 @@ moment.
 | `page module on <name>`, `off <name>` | Switches a module, keeping its data | `Modules.switch` |
 | `page module purge <name> --backup <folder>` | Deletes the data of a module that is off or removed | `Modules.purge` |
 | `page calendar connect`, `sync`, `disconnect` | Signs in to iCloud, reads the calendar now, or forgets the login and the copy. Comes from the calendar module | `CalendarService` |
+| `page mail connect`, `sync`, `disconnect` | Signs in to your mailbox, looks into it now, or forgets the login and the copy. Comes from the mail module | `MailService` |
 | `page migrate` | Creates the database or brings it up to date | `Modules.migrate` |
 | `page projects export <project> <folder>` | Writes a project's files into a new folder | `export` |
+| `page repair export <issue> <file>` | Writes a drafted fix as a patch, for review with Git | `export` |
 | `page doctor` | Checks health and changes nothing | `examine` |
 | `page backup <folder>` | Copies the live database into a new file | `back_up` |
 | `page restore <file>` | Restores a backup, never overwriting a database | `restore` |
+
+These run on the laptop, not where P.A.G.E runs:
+
+| Command | What it does | Main function |
+| --- | --- | --- |
+| `page-laptop connect <address>` | Stores the address of P.A.G.E and the laptop's key. `--model` names the model that looks at the screen | `run` in `adapters/laptop/companion.py` |
+| `page-laptop example`, `check` | Creates the list of actions, or shows it and tries the connection | `ActionsInFile`, `Companion` |
+| `page-laptop` | Does orders until stopped. `page-laptop-hidden` is the same without a window | `serve` |
 
 The [runbook](runbook.md) shows when to use them.
 
@@ -514,6 +646,7 @@ It listens on this machine only. Reaching it from another device needs a private
 | `HOST` | The only address it listens on, `127.0.0.1` | `serve`, `cli` |
 | `TIME_LIMIT_SECONDS`, `VOICE_LIMIT_SECONDS` | How long the page waits for one answer, and for hearing or speaking | This file |
 | `LARGEST_BODY` | The largest request it accepts | This file |
+| `LAPTOP_WAITS_SECONDS` | How long the laptop's question for work stays open | This file |
 
 | Address | What it does | Passes to |
 | --- | --- | --- |
@@ -538,6 +671,8 @@ It listens on this machine only. Reaching it from another device needs a private
 | `POST /api/tools/<name>` | Runs one tool. Answers 409 with the exact effect if it needs approval | `ToolRunner` |
 | `POST /api/modules/<name>` | Switches a module on or off | `Modules` |
 | `GET /modules/<name>/panel.js` | The panel of a module that is on | `Registry.panel` |
+| `POST /api/laptop/orders` | With the laptop's key: takes its report and answers with the next order, or with none after a while | `Modules.laptop` |
+| `POST /api/laptop/results` | With the laptop's key: takes what came of an order | `Modules.laptop` |
 
 The files in `adapters/web/static/` are the page: `index.html` is the structure, `page.css` the look,
 and `page.js` the behaviour. `page.js` loads the panel of each module and gives it four functions:
@@ -574,6 +709,7 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 | `is_on` | Whether the discord module is on | `serve`, `Bot` |
 | `CHANNEL` | `discord`: the name of the module, and of this channel in the outbox | This file |
 | `LOOK_SECONDS`, `ANSWER_SECONDS`, `CALL_SECONDS` | How often it looks for notices, and how long it waits for an answer and for a call | This file |
+| `RINGS`, `RING_SECONDS`, `FRESH`, `KEYS_SECONDS` | How often and how fast it rings, how long urgent news is worth a call, and how long it waits in a new call until the owner can hear it | This file |
 
 ### `adapters/discord/conversation.py`: one question, one answer
 
@@ -588,7 +724,7 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `OwnerEar` | Picks the owner's packets, decrypts them and cuts them into sentences. `event` learns which packets are the owner's, `packet` takes one, `tick` notices a pause | `Bot`, `ListeningClient` |
-| `ListeningClient` | discord.py's voice connection, which also passes on what it receives | `Bot` |
+| `ListeningClient` | discord.py's voice connection, which also passes on what it receives. `can_be_heard` tells whether the end-to-end keys are agreed | `Bot` |
 | `CallSound` | Turns P.A.G.E's voice into the format of a call | `Bot` |
 | `Keys`, `EndToEnd` | The two keys that open a packet right now | `OwnerEar`, `ListeningClient` |
 | `PAUSE_SECONDS`, `SHORTEST_SECONDS`, `LONGEST_SECONDS` | When a sentence ends, and which are too short or too long | `OwnerEar` |
@@ -666,8 +802,9 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `save_secret`, `read_secret` | Store a key in a private file, and read it | `gemini`, `internet/web` |
+| `save_secret`, `read_secret` | Store a key in a private file, and read it | `gemini`, `internet/web`, `companion` |
 | `write_private`, `read_private` | Write any text to a file that only this user can read, and refuse to read one that others can read | `OwnerCheck`, this file |
+| `is_open_to_others` | Whether other users could read a file. On Windows the folder of the user is closed anyway, so nothing is checked there | This file, `discord/access` |
 
 ### `adapters/models/stream.py`: reading an answer as it is written
 
@@ -689,9 +826,9 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `OllamaProvider` | Sends the conversation to Ollama and passes the answer on as it arrives. Refuses models that Ollama would run in its own cloud | `build_router` |
+| `OllamaProvider` | Sends the conversation to Ollama and passes the answer on as it arrives. Refuses models that Ollama would run in its own cloud. `look` asks about a picture | `build_router`, `Screen` |
 | `SILENCE_SECONDS` | How long the model may say nothing | This file |
-| `CONTEXT_TOKENS` | How much text the model can take in at once | This file |
+| `CONTEXT_TOKENS` | How much text the model can take in at once. `LOCAL_ROOM` in `core/chat.py` must fit into it | This file, tests |
 
 ### `adapters/internet/fetch.py`: visiting an address
 
@@ -730,20 +867,99 @@ for private use.
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `LocalMachine` | A `Machine` that only looks: `vitals` for load, memory, disk, graphics cards and battery, `file_end` for the end of a log | `app` |
-| `LocalStarter` | A `Starter`. Runs one program with fixed arguments and without a shell, so nothing in them is interpreted | `app` |
+| `LocalMachine` | A `Machine` that only looks: `vitals` for load, memory, disk, graphics cards and battery, `file_end` for the end of a log | `app`, `companion` |
+| `LocalStarter` | A `Starter`. Runs one program with fixed arguments and without a shell, so nothing in them is interpreted | `app`, `companion` |
 | `LONGEST_END`, `START_LIMIT_SECONDS` | How much of a log it reads, and how long a program may take | This file |
 
-### `adapters/calendars/icloud.py`: the iCloud calendar
-
-It sends only requests that read, and sends the password only to addresses of iCloud.
+### `adapters/machine/own_code.py`: P.A.G.E's own source code
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `ICloudCalendar` | A `CalendarProvider`. `connect` tries a login and saves it if it works, `fetch` finds the account's calendars and returns their events as iCalendar text, `disconnect` forgets the login | `app` |
+| `InstalledCode` | An `OwnCode`. `files` returns the text of all code below `src/page` and, if P.A.G.E runs from a copy of the repository, the tests and three named documents. It never writes, and leaves out hidden files, links, settings and data | `app` |
+
+### `adapters/files/local.py`: folders on this computer
+
+It only reads. It leaves out hidden files, links, folders that programs fill (such as `node_modules`), data
+files whose name sounds like a password list, everything too large, and P.A.G.E's own data folder.
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `LocalFolders` | A `FolderReader`: `files` lists what can be read, `read` returns the text of one file, with page numbers for a PDF | `app` |
+| `MOST_FILES`, `LARGEST_TEXT`, `LARGEST_PDF`, `PDF_LIMIT_SECONDS` | The limits: 20,000 files per folder, 1 MB of text, 30 MB and 60 seconds for a PDF | This file |
+
+### `adapters/files/pdf.py`: the text of a PDF
+
+`local.py` starts it as a separate program, so that a damaged PDF cannot stop P.A.G.E.
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `read_pages` | Returns the pages that hold text, with their numbers | `LocalFolders`, through a process |
+| `MOST_PAGES` | It stops after 2,000 pages | This file |
+
+### `adapters/laptop/companion.py`: the program on the laptop
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `main`, `run` | The command `page-laptop`: `connect`, `example`, `check`, or nothing to start working | The installed command |
+| `serve` | Asks for orders until stopped. After a lost connection it waits longer each time, up to a minute | `run` |
+| `Companion` | `report` says which actions there are and how the laptop is. `do` carries out one order, and turns every failure into an answer | `serve` |
+| `CompanionSettings` | The address of P.A.G.E and the model for the screen, as stored | This file |
+| `Sight` | The interface of anything that answers questions about the screen | `Companion`; implemented by `Screen` |
+| `WINDOWS_EXAMPLE` | The examples that `page-laptop example` writes | `run` |
+| `FOLDER`, `SETTINGS_NAME`, `KEY_NAME` | `.page-laptop` in the home folder, and the files in it next to `actions.json` | This file |
+| `LONGEST_RESULT`, `LONGEST_PAUSE` | The longest answer, and the longest wait between two tries | This file |
+
+### `adapters/laptop/link.py`: the laptop's side of the connection
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `PageLink` | `ask` sends a report and waits for an order, `answer` sends a result. It follows no redirect, so the key goes nowhere else | `companion` |
+| `checked_address` | Refuses an address without HTTPS, unless it is this computer | `PageLink`, `companion` |
+| `ANSWER_SECONDS` | How long it waits for P.A.G.E | This file |
+
+### `adapters/laptop/screen.py`: looking at the screen
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `Screen` | Takes a picture, asks the model about it and keeps nothing | `companion` |
+| `take_picture` | The main screen as a small JPEG picture | `Screen` |
+| `can_take_pictures` | Whether Pillow is installed | `companion` |
+| `OLLAMA_HERE` | Ollama on the same computer. Not a setting, so that the picture cannot go elsewhere | `Screen` |
+| `LONGEST_SIDE` | How far the picture is shrunk | This file |
+
+### `adapters/calendars/icloud.py`: the iCloud calendar
+
+It reads calendars, and can add, replace or delete one event at a time. A change names the version of the
+event that it replaces, so iCloud refuses it if the event was changed on a phone meanwhile. The password
+goes only to addresses of iCloud.
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `ICloudCalendar` | A `CalendarProvider`. `connect` tries a login and saves it if it works, `fetch` finds the account's calendars and returns their events as iCalendar text, `read`, `write` and `delete` work on one event, `disconnect` forgets the login | `app` |
 | `ICLOUD_URL` | Where every visit starts. iCloud then names the address of the account's calendars | This file |
 | `LOGIN_NAME` | `icloud-login.json` in the data folder, which only this user can read. It is not part of backups | This file |
 | `TIME_LIMIT_SECONDS` | How long one visit may take in total | This file |
+
+### `adapters/mail/imap.py`: the mailbox
+
+It opens the inbox for reading only, and its one way to write is a new draft. There is no code to send.
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `ImapMailbox` | A `MailProvider`. `connect` tries a login and saves it if it works, `recent` lists the inbox and fetches only what is new, `read` fetches one text, `save_draft` adds a draft unless it is there already, `disconnect` forgets the login | `app` |
+| `open_securely`, `Open` | Connects with a checked certificate, and the type of such a function. Tests pass in another one | `ImapMailbox` |
+| `SERVERS`, `WITHOUT_PASSWORDS` | Mail services that it knows, and those that accept no password from programs | `ImapMailbox` |
+| `LOGIN_NAME` | `mail-login.json` in the data folder, which only this user can read. It is not part of backups | This file |
+| `MOST_MAILS` | How many mails a look into the inbox covers | This file |
+
+### `adapters/mail/text.py`: what a mail says
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `parse`, `ParsedMail` | Reads sender, subject and whether it is a newsletter out of a raw mail, however broken it is | `imap` |
+| `readable` | The text that a reader would see, with long links shortened to where they lead | `imap` |
+| `quoted_parts_removed` | Leaves out older mails quoted below | `imap` |
+| `beginning`, `LONGEST_BEGINNING` | The first words, on one line | `imap` |
 
 ### `adapters/web/access.py`: who may use the page
 
@@ -755,7 +971,9 @@ It sends only requests that read, and sends the password only to addresses of iC
 | `cookie_value` | What a signed-in browser holds instead of the key | `create_app` |
 | `is_signed_in` | Whether a request has that cookie | `create_app` |
 | `is_from_the_page` | Whether a change came from our page and not from another website | `create_app` |
-| `COOKIE`, `KEY_NAME` | The names of the cookie and of the key file | `create_app`, this file |
+| `laptop_key`, `replace_laptop_key` | The same two for the laptop's own key. A new one counts at once | `cli` |
+| `is_the_laptop` | Whether a request has the laptop's key. Always no until there is one | `create_app` |
+| `COOKIE`, `KEY_NAME`, `LAPTOP_KEY_NAME` | The names of the cookie and of the key files | `create_app`, this file |
 | `PHOTO` | What the page calls a photo, `image/jpeg` | `create_app`, this file |
 | `RECORDING` | The type of content of a recording, which a foreign website cannot send unnoticed | `create_app` |
 
@@ -763,7 +981,7 @@ It sends only requests that read, and sends the password only to addresses of iC
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `Modules` | Loads every module on its own and gives access to those that work. `all` lists them, `tool` and `command` find something by name, `migrate`, `switch` and `purge` change things, `leftovers` finds data of removed modules, `refresh` notices changes by another process, and `guidance`, `recall`, `sections`, `tiles`, `signals` and `shortcuts` collect what modules add. `back_up` makes a backup for them | Everything outside modules |
+| `Modules` | Loads every module on its own and gives access to those that work. `all` lists them, `tool` and `command` find something by name, `migrate`, `switch` and `purge` change things, `leftovers` finds data of removed modules, `refresh` notices changes by another process, and `guidance`, `recall`, `sections`, `tiles`, `signals`, `events` and `shortcuts` collect what modules add. `refused` tells them that a model could not do something, and `back_up` makes a backup for them. `laptop` is where the laptop asks for orders, if a module offers that | Everything outside modules |
 | `ModuleSource` | A module's name and how to import it | `app`, tests |
 | `installed` | The source of a module in `src/page/modules/` | `app` |
 | `Module` | One module with its state, its registry and the reason if it failed | `cli`, `web`, `doctor` |
@@ -776,16 +994,18 @@ It sends only requests that read, and sends the password only to addresses of iC
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `Registry` | Collects what one module adds: `add_migrations`, `add_tool`, `add_phrase`, `add_command`, `add_job`, `add_guidance`, `add_recall`, `add_section`, `add_tile`, `add_signals`, `add_shortcuts` and `set_panel` | Modules, `Modules` |
-| `Context` | What a module builds its service from: settings, clock, a database locked to its tables, its notifier, all briefing sections and signals, the typed sentences, a way to make a backup, and a model if there is one | Modules |
-| `Guidance` | Instructions for the chat model, and whether the conversation needs a strong model or must stay private | Modules, `chat` |
+| `Registry` | Collects what one module adds: `add_migrations`, `add_tool`, `add_phrase`, `add_command`, `add_job`, `add_guidance`, `add_recall`, `add_refusal`, `add_section`, `add_tile`, `add_signals`, `add_shortcuts`, `set_topic`, `set_laptop` and `set_panel` | Modules, `Modules` |
+| `Context` | What a module builds its service from: settings, clock, a database locked to its tables, its notifier, all briefing sections and signals, the kinds of events, the typed sentences, a way to make a backup, what failed lately, and a model if there is one | Modules |
+| `Guidance` | Instructions for the chat model, and whether the conversation needs a strong model or must stay private. `Modules` adds which module says so | Modules, `chat` |
 | `Section` | One module's part of the briefing | Modules |
 | `Tile`, `Row`, `Button`, `Place` | One module's part of the dashboard: rows of facts, perhaps with a button, on the side about the owner or about the world | Modules, `server` |
-| `Signal` | Something the owner may want to hear about unasked. The same key is told once. An urgent one also comes in quiet hours | Modules, `initiative` |
+| `Signal` | Something the owner may want to hear about unasked. The same key is told once. An urgent one also comes in quiet hours. With an `event` name, schedules can wait for it, and a `silent` one is only for them | Modules, `initiative`, `schedules` |
 | `Shortcut`, `ShortcutSource` | A name that runs a tool, such as "good night", and how the result is worded | `protocols`, `actions`, `InstantRoute` |
 | `Reply` | The answer to a typed sentence, and which tool ran | `InstantRoute`, `chat` |
 | `Sentences` | The interface for running typed sentences | `protocols`; implemented by `InstantRoute` |
-| `Tool` | An action: input model, handler, access level, what it would do if it needs approval, and whether it is private | Modules, `runner` |
+| `Tool` | An action: input model, handler, access level, what it would do if it needs approval, whether it is private or slow, and whether a model always gets it | Modules, `runner`, `toolbox` |
+| `Sourced` | A result that can name where it comes from. The chat shows that, even if the model forgets to | `files`, `chat` |
+| `Topic` | What a module is for, in one line, and the owner's words that point to it. Set with `set_topic` | Modules, `toolbox` |
 | `Access` | `READ`, `ADD` or `NEEDS_APPROVAL`: whether the owner must approve a call | `Tool`, `runner` |
 | `Command` | A subcommand of `page` | Modules, `cli` |
 | `Job` | Regular work, and how often to look for it | Modules, `jobs` |
@@ -803,8 +1023,8 @@ It sends only requests that read, and sends the password only to addresses of iC
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `Outbox` | `add` stores a message once per key, `undelivered` lists what a channel has not delivered, and `mark_delivered` remembers its place | `web`, `Bot` |
-| `Notice` | One such message | `Outbox`, channels |
+| `Outbox` | `add` stores a message once per key, and whether it is urgent, `undelivered` lists what a channel has not delivered, and `mark_delivered` remembers its place | `web`, `Bot` |
+| `Notice` | One such message. An urgent one is worth calling the owner | `Outbox`, channels |
 | `ModuleNotifier` | The `Notifier` that a module gets, which sends in its name | `core/modules.py` |
 | `FIRST_LOOK`, `LONGEST_NOTICE` | How far back a new channel looks, and the longest message | This file |
 
@@ -815,18 +1035,44 @@ It sends only requests that read, and sends the password only to addresses of iC
 | `ToolRunner` | `run` finds a tool, checks the input and the approval, logs, and turns a crash into a short error. Every caller goes through it | `web`, `chat`, `instant` |
 | `ApprovalRequiredError` | Says that the owner must approve a call, and exactly what it would do | `ToolRunner`, `chat`, `web` |
 
+### `core/programs.py`: the list of programs that may start
+
+There is one on the machine that P.A.G.E runs on, and one on the laptop.
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `ActionsInFile` | Reads the file each time, so changes count at once. `write_example` creates it, and never replaces one | The actions module, `companion` |
+| `Action`, `ActionFile`, `ActionName` | One action as the owner wrote it, the whole file, and what a name may look like | This file, the actions module, `companion` |
+| `EXAMPLE`, `FILE_NAME` | The examples for P.A.G.E inside Linux on a Windows laptop, and `actions.json` | This file |
+
 ### `core/chat.py`: the conversation
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `Chat` | `send` takes a message and tries the instant route, then the models that the router lists. `view` shows where things stand, `decide` answers an approval, `set_private` keeps what follows local, `ask_cloud` puts the last question to a cloud model too, `stop` and `clear` do what they say | `web`, `cli` |
+| `Chat` | `send` takes a message and tries the instant route, then the models that the router lists. A slow tool runs in the background even without a model. `view` shows where things stand, `decide` answers an approval, `set_private` keeps what follows local, `ask_cloud` puts the last question to a cloud model too, `stop` and `clear` do what they say | `web`, `cli` |
 | `Transcript` | The interface of what keeps the conversation | `Chat`; implemented by `StoredTranscript` |
 | `ChatView`, `Line`, `Who` | What the page shows: lines by the owner, the assistant, a tool or a problem | `web`, `cli` |
 | `Approval` | A call that waits for the owner, with its exact effect | `ChatView` |
 | `Start`, `in_background` | How the slow work is run: in a thread, or at once for `page say` and tests | `Chat` |
 | `INSTRUCTIONS_NAME` | `instructions.md` in the data folder: the owner's own instructions, added to the built-in ones | `Chat` |
 | `MAX_MESSAGE`, `MAX_HISTORY`, `MAX_CLOUD_HISTORY` | The longest message, and how much of the conversation a local and a cloud model see | `Chat`, `web` |
+| `LOCAL_ROOM`, `LOCAL_TOOLS` | How much a local model gets in one request, and how much of that is for tools | `Chat`, tests |
 | `MAX_ROUNDS`, `MAX_CALLS`, `MAX_INVALID_CALLS` | When a model that gets nowhere is stopped | `Chat` |
+
+### `core/toolbox.py`: which tools a model sees
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `Toolbox` | `fitting` picks the tools for a question that fit into the given room, `everything` returns all of them, without private ones for a cloud model, and `names` lists those of one module | `Chat` |
+| `Offer` | The chosen tools and the index, and how long they are together | `Toolbox`, `Chat` |
+| `OPEN_TOOLS` | The name of the tool with which a model asks for the tools of another module. `Chat` answers it itself | `Chat` |
+| `shortened` | Makes the description of a tool's input shorter, by leaving out limits that `runner` checks anyway | This file, tests |
+
+### `core/words.py`: comparing texts
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `stems` | The words of a text that mean something, without their endings | `Toolbox`, `memory` |
 
 ### `core/transcript.py`: keeps the conversation
 
@@ -844,7 +1090,7 @@ It sends only requests that read, and sends the password only to addresses of iC
 | `Mode` | `AUTO`, `LOCAL` or `CLOUD` | `Router`, `web` |
 | `Reason`, `EXPLAINED` | Why a model was picked, for the log and in words | `Router`, `chat` |
 | `Usage` | One cloud model's use today, and its limit once the service has said it | `Router`, `web` |
-| `QUOTA_ZONE`, `ASSUMED_DAILY_LIMIT` | When a new day of quota starts, and the limit assumed for background work until it is known | This file |
+| `QUOTA_ZONE`, `ASSUMED_FAST_LIMIT`, `ASSUMED_STRONG_LIMIT` | When a new day of quota starts, and the limits assumed for background work until they are known | This file |
 
 ### `core/redact.py`: removes secrets
 
@@ -940,9 +1186,19 @@ rules, so there is nothing to train.
 | --- | --- | --- |
 | `configure_logging` | Sends every log line through the safe formatter | `cli` |
 | `logged_action` | Wraps an action and logs its duration, status and error code | `cli`, `runner`, `web` |
-| `log_failure` | Logs one failure that is not part of a running action | `core/modules.py`, `instant`, `web` |
+| `log_failure` | Logs one failure that is not part of a running action | `core/modules.py`, `chat`, `instant`, `web` |
 | `SafeFormatter` | Drops everything except the allowed fields | `configure_logging` |
-| `LOGGER_NAME` | The name of P.A.G.E's logger | This file |
+| `LOGGER_NAME` | The name of P.A.G.E's logger | This file, `core/failures.py` |
+| `IDENTIFIER` | The form that an action or code must have to be logged | This file, `core/failures.py` |
+
+### `core/failures.py`: what went wrong lately
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `Failure` | One failure: the action, the code, and the file, function and line in P.A.G.E where it happened. Never the text of the exception. `crashed` tells a crash from an expected error | `FailureWatch`, `repair` |
+| `FailureWatch` | Listens to the log. `attach` starts it, `emit` keeps one failure, `take` hands over what is new | `core/modules.py` |
+| `FAILURES` | The one list of this process. Modules get its `take` as `context.failures` | `core/modules.py` |
+| `MOST_KEPT` | 200 failures. The oldest drop out if nobody takes them | This file |
 
 ### `core/ports.py` and `core/errors.py`: shared agreements
 
@@ -952,12 +1208,17 @@ rules, so there is nothing to train.
 | `Speech`, `Audio` | The interface of anything that hears and speaks, and the sound it works with | `Bot`; implemented by `LocalSpeech` |
 | `VoiceCall` | The interface of a call that P.A.G.E can join and leave | The discord module; implemented by `CallLink` |
 | `Notifier` | The interface of anything that sends the owner a message | Modules; the real one is `ModuleNotifier` |
-| `CalendarProvider` | The interface of a calendar service that P.A.G.E reads | `CalendarService`; the real one is `ICloudCalendar` |
-| `RemoteCalendar` | One calendar as a service sent it: a name and iCalendar texts | `CalendarProvider` |
+| `CalendarProvider` | The interface of a calendar service that P.A.G.E reads and changes. `write` and `delete` return False, and change nothing, if the entry is not at the given version any more | `CalendarService`, `CalendarEditor`; the real one is `ICloudCalendar` |
+| `MailProvider`, `MailInBox`, `RemoteMail`, `MailDraft` | The interface of a mailbox, and what it returns and takes. It has no way to send | `MailService`; the real one is `ImapMailbox` |
+| `RemoteCalendar` | One calendar as a service sent it: a name, an address, its entries, and whether the owner may change it | `CalendarProvider` |
+| `RemoteObject` | One entry of a calendar: an address, a version and the iCalendar text of an event with all its repetitions | `CalendarProvider`, `ical`, `changes` |
 | `WorldSource`, `FoundPlace`, `WeatherHour`, `Headline` | The interface of anything that knows the weather and the news, and what it returns | `WorldService`; the real one is `OnlineWorld` |
 | `WebReader`, `SearchResult` | The interface of anything that searches and reads the web | The agents; the real one is `OnlineWeb` |
 | `Machine`, `Vitals`, `GraphicsCard`, `FileEnd` | The interface of the computer that P.A.G.E runs on, and what it tells | `MachineService`; the real one is `LocalMachine` |
+| `FolderReader`, `FoundFile`, `FilePage` | The interface of anything that lists and reads folders, and what it returns. Another computer can become a second one | `FileService`; the real one is `LocalFolders` |
 | `Starter` | The interface of anything that starts a program | `ActionService`; the real one is `LocalStarter` |
+| `LaptopDoor`, `LaptopReport`, `LaptopAction`, `Order`, `OrderKind`, `OrderResult` | The interface that the web server passes the laptop's words to, and what the two sides tell each other | `server`, `companion`; implemented by `LaptopService` |
+| `OwnCode` | The interface of P.A.G.E's own source code, to read only | `RepairWorker`; the real one is `InstalledCode` |
 | `PageError` | An expected failure: a code for the log and a message for people | Everything |
 
 ## Inside a module
@@ -1394,6 +1655,29 @@ A page cannot make it visit an address that the page made up, because such an ad
 from the project away. The words of a search do go to the search service. Facts from memory are
 to be marked as estimates, but a model can get that wrong, so check them.
 
+**How a team reaches a larger goal.** You give a goal, such as "get ready to open a tea shop". A team lead
+plans one to five steps. Then one agent after the other does a step, and each can read what the others wrote.
+
+```mermaid
+flowchart TD
+  goal([your goal]) --> plan[the lead hands in a plan]
+  plan --> step[an agent does the next step and writes a draft]
+  step --> more{steps left?}
+  more -- yes --> step
+  more -- no --> review[the lead reads the drafts and hands in a review]
+  review --> missing{first review, and something is missing?}
+  missing -- "yes, at most 2 more steps" --> step
+  missing -- no --> message([one message: a summary and the drafts])
+```
+
+- The order is decided by `next_move`, in code. So a goal takes at most 10 tasks and always ends.
+- The lead is a model that can only read the project's files and hand in a plan or a review in a fixed form.
+- The agents can do no more than usual. The words of a step come from a model, so an agent may open only
+  addresses that are in *your* goal or that a search found.
+- If a step fails, the others go on, and the lead is told. If all fail, the team gives up and says why.
+- Everything is in the database, so a team goes on after a restart. Teams can work on 3 goals at once.
+- A goal can need 50 requests to a model or more. With only the free cloud, it will wait for quota.
+
 **Which model it uses.** Whatever `context.model` is. If that is a cloud model, the task and the files
 that the agent reads go to that cloud. When the free quota is used up, the task waits for 15 minutes
 and is tried again.
@@ -1432,14 +1716,16 @@ cancel its task first.
 | `projects_rename_file` | Renames a file. A `/` in the name puts it in a folder | None | add |
 | `projects_keep_file` | Accepts a draft as a normal file | None | add |
 | `projects_delete_file` | Deletes a file | None | needs approval |
-| `projects_delegate` | Hands a task to an agent | None | add |
-| `projects_agents` | Shows the latest tasks of all projects | "what are my agents doing" | read |
+| `projects_delegate` | Hands a task to an agent | "let the researcher work in tea shop on new competitors" | add |
+| `projects_pursue` | Gives a larger goal to a team | "let the team work in tea shop on a plan for the opening" | add |
+| `projects_stop_goal` | Stops a team. Its drafts stay. Stopping one of its tasks does the same | None | add |
+| `projects_agents` | Shows the latest tasks of all projects, and what the teams do | "what are my agents doing" | read |
 | `projects_cancel` | Stops a task | None | add |
 | `projects_roles` | Lists the roles | "which roles are there" | read |
 | `projects_add_role` | Describes a new role | None | add |
 | `projects_delete_role` | Deletes a role that was added | None | needs approval |
 
-- **Tables:** `projects_items`, `projects_files`, `projects_tasks` and `projects_roles`. Deleting a project deletes its
+- **Tables:** `projects_items`, `projects_files`, `projects_tasks`, `projects_goals` and `projects_roles`. Deleting a project deletes its
   files and tasks.
 - **Other modules it uses:** none. An idea from another module arrives as text from the chat model.
 - **What it uses from the core:** `context.model` for the agents, `context.notifier` for the messages,
@@ -1452,16 +1738,18 @@ cancel its task first.
 | --- | --- | --- |
 | `CreateProject`, `ChosenProject`, `EditProject`, `ArchiveProject`, `NoInput` | Inputs of the project tools | `tools`, `service` |
 | `SaveFile`, `ChosenFile`, `ReadFile`, `ReplaceFile`, `RenameFile` | Inputs of the file tools. They also check that a file name is safe | `tools`, `service` |
-| `Delegate`, `ChosenTask` | Inputs of the agent tools | `tools`, `service` |
+| `Delegate`, `ChosenTask`, `Pursue`, `ChosenGoal` | Inputs of the agent and team tools | `tools`, `service` |
 | `AddRole`, `ChosenRole` | Inputs of the role tools | `tools`, `service` |
 | `Role`, `RoleList` | A role with its description, and all of them | `agents`, `service`, `panel.js` |
 | `DEFAULT_ROLE` | `analyst` | `Delegate` |
-| `TaskStatus` | `WAITING`, `WORKING`, `DONE`, `FAILED` or `CANCELLED` | All files of the module |
+| `TaskStatus`, `GoalStatus` | `WAITING`, `WORKING`, `DONE`, `FAILED` or `CANCELLED`. A goal never waits | All files of the module |
+| `TaskKind` | `WRITE` for a document, `PLAN` or `REVIEW` for the lead of a team | `team`, `worker`, `repository` |
+| `Goal`, `GoalTask`, `Step` | A goal as stored, what was done for it, and one step of its plan | `repository`, `team`, `worker` |
 | `Project`, `ProjectFile`, `Task` | A project, file or task as stored | `repository`, `service`, `worker` |
 | `ProjectSummary`, `ProjectList`, `ProjectDetails` | Results about projects | `service`, `panel.js` |
 | `FileInfo`, `FileText` | A file without and with its text | `service`, `panel.js` |
-| `TaskView`, `TaskList`, `Deleted` | The other results | `service`, `panel.js` |
-| `LONGEST_FILE`, `LONGEST_FILE_NAME`, `LONGEST_INSTRUCTIONS` | Limits on what can be saved or asked | This file |
+| `TaskView`, `TaskList`, `GoalView`, `Deleted` | The other results | `service`, `panel.js` |
+| `LONGEST_FILE`, `LONGEST_FILE_NAME`, `LONGEST_INSTRUCTIONS`, `LONGEST_GOAL` | Limits on what can be saved or asked | This file |
 
 ### `modules/projects/service.py`: the logic
 
@@ -1469,7 +1757,7 @@ cancel its task first.
 | --- | --- | --- |
 | `ProjectService` | One method per tool, `describe_...` for the approval questions, `briefing` for the briefing and `all_files` for the export. Finds a project by part of its name, except for what needs approval | `tools`, `cli`, `register` |
 | `Store` | The interface of where projects are kept | `ProjectService` |
-| `MOST_OPEN_TASKS`, `MOST_ROLES` | 10 and 50 | `ProjectService` |
+| `MOST_OPEN_TASKS`, `MOST_OPEN_GOALS`, `MOST_ROLES` | 10, 3 and 50 | `ProjectService` |
 | `FORGOTTEN_AFTER` | When an unread draft is worth a word | `ProjectService` |
 
 ### `modules/projects/agents.py`: what an agent is
@@ -1477,17 +1765,29 @@ cancel its task first.
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `run_agent` | Does one task: asks the model, lets it read files and the web, and returns the document | `worker` |
+| `Desk` | What an agent can reach: the files of its project and allowed web pages, each within limits | `run_agent`, `team` |
+| `briefing` | What an agent is told about its task and the project | `run_agent`, `team` |
 | `BUILT_IN_ROLES` | The roles that come with P.A.G.E | `ProjectService` |
 | `MAX_ROUNDS`, `MAX_READS`, `MAX_MATERIAL` | The limits in the table above | `run_agent` |
 | `MAX_ROUNDS_ON_THE_WEB`, `MAX_SEARCHES`, `MAX_PAGES`, `MAX_WEB_MATERIAL` | The limits for the web | `run_agent` |
 
 To add a role for good, add one entry to `BUILT_IN_ROLES`.
 
+### `modules/projects/team.py`: several agents, one goal
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `next_move` | Says what a goal needs next, only from what was done so far: `StartTask`, `EndGoal`, or nothing while somebody works | `worker` |
+| `StartTask`, `EndGoal` | The two possible moves | `worker` |
+| `lead` | Lets the lead read files until it hands in a plan or a review that fits the form | `worker` |
+| `Plan`, `Review`, `LastReview` | The forms. The last review cannot add steps | `lead`, `worker` |
+| `LEAD`, `MOST_STEPS`, `MOST_IMPROVEMENTS` | The lead's name, and the limits of 5 steps and 2 more | This file |
+
 ### `modules/projects/worker.py`: does the waiting tasks
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `AgentWorker` | `work` takes one task, runs the agent, saves the draft and sends the message. Returns at once if nothing is waiting | The job `projects_work` |
+| `AgentWorker` | `work` first starts what the teams need next. Then it takes one task, runs the agent, saves the draft and sends the message. Returns at once if nothing is waiting | The job `projects_work` |
 | `Tasks` | The interface of what it needs from the database | `AgentWorker` |
 | `TIME_LIMIT_SECONDS`, `MAX_ATTEMPTS` | 30 minutes, and 2 starts | `AgentWorker` |
 
@@ -1495,7 +1795,7 @@ To add a role for good, add one entry to `BUILT_IN_ROLES`.
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `SqliteProjects` | Reads and writes all four tables, for the service and for the worker. A worker can finish only a task that is still its own | `register` |
+| `SqliteProjects` | Reads and writes all five tables, for the service and for the worker. A worker can finish only a task that is still its own | `register` |
 
 ### `modules/projects/tools.py`: tools and sentences
 
@@ -1588,6 +1888,94 @@ small model does not always think of looking.
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `add_command` | Adds `page memory` to the registry | `register` |
+
+## Module: files
+
+Answers from the owner's own notes, documents, PDFs and project folders, and says where each answer comes
+from. It keeps a searchable copy of the text, so a question does not have to open every file.
+
+```mermaid
+flowchart TD
+  owner([owner, on the command line]) -- page files add --> folders[(files_folders)]
+  job[look: every 5 minutes] --> reader[FolderReader: new and changed files]
+  folders --> job
+  reader --> cut[cut: passages of up to 600 letters]
+  cut --> copy[(files_passages: a word index)]
+  question[what did I decide about pricing?] --> model
+  model -- pricing price cost --> search[files_search]
+  copy --> search
+  search -- best passages, each with file and line or page --> model
+  model --> answer["answer (notes/plan.md, line 5)"]
+  search -- the same places --> line[the line above the answer: Used files_search: ...]
+```
+
+The model chooses the words, the database finds the passages, and the model answers from them. The chat
+shows the places by itself, so they are there even if the model forgets them.
+
+| Tool | What it does | Example sentence | Access |
+| --- | --- | --- | --- |
+| `files_search` | Finds passages in all folders. A local model gets it with every question, because a question rarely mentions files | "what do my notes say about pricing" | read, private |
+| `files_read` | Reads on in a file that was found | None | read, private |
+| `files_search_shared` | The same, only in folders that cloud models may see | None | read |
+| `files_read_shared` | Reads on in one of those | None | read |
+| `files_folders` | Lists the folders | "which folders can you read" | read, private |
+
+- **Tables:** `files_folders`, `files_documents` (one row per file, to notice changes) and
+  `files_passages`, a full-text index of SQLite. It finds other forms of an English word and ignores accents,
+  but not other words for the same thing. The model is told to add those itself.
+- **Choosing folders** works only on the command line, so no model can widen what it sees.
+- **Private by default.** What is in a folder goes to a cloud model only after `page files cloud <name> yes`.
+- **A folder that cannot be reached** keeps its copy, and every answer from it says that it may be out of
+  date. A file that was deleted is forgotten at the next look.
+- **Only this computer.** It reads folders of the machine that P.A.G.E runs on. Another machine needs its own
+  `FolderReader`.
+- **Other modules it uses:** none. The files of the projects module are its own and are not searched.
+
+### `modules/files/models.py`: shapes
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `SearchFiles`, `ReadFile`, `NoInput` | The inputs of the tools | `tools`, `service` |
+| `AddFolder`, `ChosenFolder`, `FolderName` | The inputs of the command, and what a folder may be called | `cli`, `service` |
+| `Folder`, `FolderList` | A folder with its state, and all of them | `service`, `repository`, `tools` |
+| `Document`, `Passage` | What is known about a file, and one piece of its text | `service`, `repository`, `passages` |
+| `SearchResult`, `FoundPassage`, `FileText` | What the tools return, always with the source | `service`, `tools` |
+| `LookResult` | How many files one look read | `service`, `cli` |
+
+### `modules/files/passages.py`: cutting text
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `cut` | Cuts a file at headings and empty lines, and remembers heading, line and page | `service` |
+| `LONGEST_PASSAGE`, `MOST_PASSAGES` | 600 letters, and how many passages of one file are kept | This file |
+
+### `modules/files/service.py`: the logic
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `FileService` | `look` and `look_at` read what changed, `search` and `read` answer the tools, `search_shared` and `read_shared` do so for cloud models, `add_folder`, `share`, `remove`, `folders` and `unread` are for the command, `guidance` tells the model when to search and to name sources | `tools`, `cli`, `register` |
+| `Files` | The interface of where the copy is kept | `FileService` |
+| `Hit` | A passage that a search found, and where it is | `FileService`, `repository` |
+| `LONGEST_RESULT`, `MOST_PER_FILE` | How much text one result holds, and two passages per file at most | `FileService` |
+
+### `modules/files/repository.py`: the tables
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `SqliteFiles` | Reads and writes the three tables, and runs the search | `register` |
+
+### `modules/files/tools.py`: tools and sentences
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_tools` | Adds the tools and sentences above to the registry | `register` |
+| `describe_folders` | One line per folder | This file, `cli` |
+
+### `modules/files/cli.py`: the `page files` command
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_command` | Adds `page files` to the registry | `register` |
 
 ## Module: world
 
@@ -1710,7 +2098,7 @@ It does not touch the job itself, so any program that writes a log can be follow
 
 ## Module: actions
 
-Starts programs on the computer, such as locking it. Only what the owner wrote into `actions.json` in
+Starts programs on the computer that P.A.G.E runs on. For another computer, see the laptop module. Only what the owner wrote into `actions.json` in
 the data folder can run, exactly as it is written there.
 
 ```mermaid
@@ -1741,7 +2129,6 @@ file is refused if other users of the computer could change it.
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `NoInput`, `RunAction` | The inputs of the tools | `tools`, `service` |
-| `Action`, `ActionFile` | One action as the owner wrote it, and the whole file | `repository`, `service` |
 | `ActionInfo`, `ActionList`, `ActionDone` | The results | `service`, `tools` |
 
 ### `modules/actions/service.py`: the logic
@@ -1750,13 +2137,6 @@ file is refused if other users of the computer could change it.
 | --- | --- | --- |
 | `ActionService` | `overview`, `run` and `run_approved` for the tools, and `shortcuts` for the names | `tools`, `register` |
 | `Actions` | The interface of where the list is kept | `ActionService` |
-
-### `modules/actions/repository.py`: the file
-
-| Name | What it does | Used by |
-| --- | --- | --- |
-| `ActionsInFile` | Reads the file each time, so changes count at once. `write_example` creates it, and never replaces one | `register`, `cli` |
-| `EXAMPLE`, `FILE_NAME` | The examples for a Windows laptop, and `actions.json` | This file |
 
 ### `modules/actions/tools.py`: tools and sentences
 
@@ -1769,6 +2149,62 @@ file is refused if other users of the computer could change it.
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `add_command` | Adds `page actions` to the registry | `register` |
+
+## Module: laptop
+
+Starts programs on the owner's laptop and looks at its screen, also when P.A.G.E runs on a server.
+"How P.A.G.E reaches your laptop" above shows the whole way.
+
+```mermaid
+flowchart LR
+  ask["open the browser"] --> names[names from the laptop's last report]
+  names --> order[order in the database]
+  look["what's on my screen"] --> order
+  order --> wait{taken within 10 seconds?}
+  wait -- no --> gone[withdrawn: nothing was done]
+  wait -- yes --> result[wait for the result] --> answer[answer]
+```
+
+| Tool | What it does | Example sentence | Access |
+| --- | --- | --- | --- |
+| `laptop_status` | Says whether the laptop is connected, how it is and which actions it has | "laptop status" | read |
+| `laptop_run` | Runs an action there | Its name, such as "open the browser" | add |
+| `laptop_run_with_approval` | Runs one that has `"ask": true` | None, on purpose | needs approval |
+| `laptop_look` | Answers a question about the screen | "what's on my screen", "look at my screen and QUESTION" | read, private |
+
+- **Tables:** `laptop_report` with the last report, and `laptop_orders`, whose rows are deleted once they
+  are done.
+- **Dashboard:** how the laptop is, or that it is not connected.
+- **Other modules it uses:** none. A name can be a step of a protocol, if the action does not ask first.
+
+### `modules/laptop/models.py`: shapes
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `NoInput`, `RunOnLaptop`, `LookAtScreen` | The inputs of the tools | `tools`, `service` |
+| `LastReport`, `OrderState` | What the laptop said last, and how far an order is, as stored | `repository`, `service` |
+| `LaptopActionInfo`, `LaptopStatus`, `LaptopDone`, `ScreenSeen` | The results | `service`, `tools` |
+
+### `modules/laptop/service.py`: the logic
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `LaptopService` | A `LaptopDoor` for the web server: `report`, `take` and `finish`. For the tools: `status`, `run`, `run_approved` and `look`, which write an order and wait for its result. `shortcuts` and `tile` for the names and the dashboard | `tools`, `register` |
+| `Orders` | The interface of where orders are kept | `LaptopService` |
+| `AWAY_AFTER`, `TAKEN_WITHIN` | After how much silence the laptop counts as away, and how long an order waits for it | `LaptopService`, tests |
+| `RUN_SECONDS`, `LOOK_SECONDS` | How long a program and a look may take | `LaptopService` |
+
+### `modules/laptop/repository.py`: the tables
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `SqliteOrders` | Stores the report and the orders. Each order is given out once | `register` |
+
+### `modules/laptop/tools.py`: tools and sentences
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_tools` | Adds the tools and sentences above to the registry | `register` |
 
 ## Module: protocols
 
@@ -1909,10 +2345,289 @@ flowchart TD
 | --- | --- | --- |
 | `add_tools` | Adds the tools and sentences above to the registry | `register` |
 
+## Module: schedules
+
+P.A.G.E does things by itself: a protocol every weekday at 7:30, a researcher every Monday, or a backup
+whenever a long calculation is done.
+
+```mermaid
+flowchart LR
+  job[job: every 30 seconds] --> due{a time has come?}
+  job --> event{an event happened?}
+  signals[signals of all modules] --> event
+  due -- yes --> sentence[run the sentence through core/instant]
+  event -- "new, and the words fit" --> sentence
+  sentence --> tools[tools of other modules]
+  tools --> message[the answer, as a message]
+```
+
+What runs is one sentence that works without a model, the same kind as a step of a protocol. So a schedule
+uses no quota, can do nothing that needs approval, and works with every module without knowing it. For an
+agent, there is the sentence "let the researcher work in PROJECT on TASK".
+
+| Tool | What it does | Example sentence | Access |
+| --- | --- | --- | --- |
+| `schedules_add` | Runs a sentence at a time, every day, on some days or once | "run good morning every weekday at 7:30" | add |
+| `schedules_add_trigger` | Runs a sentence whenever an event happens, perhaps only if its message contains some words | None: ask in your own words | add |
+| `schedules_events` | Lists the events to wait for | None | read |
+| `schedules_list` | Lists all schedules | "show my schedules" | read |
+| `schedules_switch` | Pauses one, or lets it go on | "pause schedule 2", "resume schedule 2" | add |
+| `schedules_delete` | Deletes one | None, on purpose | needs approval |
+
+| Event | When | From |
+| --- | --- | --- |
+| `calendar.soon` | An event starts soon | calendar |
+| `machine.done`, `machine.stuck` | A long job has finished, or may be stuck | machine |
+| `mail.new` | An unread mail has arrived | mail |
+| `projects.draft`, `projects.goal` | An agent has finished a draft, or a team is done with a goal | projects |
+| `world.weather` | Ice, storm or thunder is coming | world |
+
+- **Times** are the owner's local ones, also after the clocks change. If P.A.G.E was off, a schedule still
+  runs up to 4 hours late, and is skipped after that.
+- **Quiet hours do not hold it back,** because the owner chose the time.
+- **Events** that were there before the schedule, or during a pause, do not count.
+- **Tables:** `schedules_items`, and `schedules_seen` for the events it has reacted to.
+- **Dashboard:** what runs within a day.
+- **Other modules it uses:** none by name. It gets sentences, signals and events from the core.
+
+### `modules/schedules/models.py`: shapes
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `AddSchedule`, `AddTrigger`, `ChosenSchedule`, `SwitchSchedule`, `ListSchedules`, `NoInput` | The inputs of the tools | `tools`, `service` |
+| `Every` | On which days: `ONCE`, `DAY`, `WEEKDAY`, `WEEKEND` or one day of the week | All files here |
+| `Switch` | `PAUSE` or `RESUME` | `SwitchSchedule` |
+| `Schedule` | A schedule as stored, with either a time or an event | `service`, `repository` |
+| `ScheduleView`, `ScheduleList`, `EventView`, `EventList`, `Deleted` | The results | `service`, `tools` |
+| `HIDDEN`, `A_CLOCK_TIME` | What stands for a private sentence, and how a time of day looks | `service`, `tools` |
+
+### `modules/schedules/service.py`: the logic
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `ScheduleService` | One method per tool: `add`, `add_trigger`, `events`, `overview`, `switch` and `delete`, plus `describe_delete` for the approval question. `run_due` is the job, and `tile` is for the dashboard | `tools`, `register` |
+| `Schedules` | The interface of where schedules are kept | `ScheduleService` |
+| `STILL_USEFUL`, `REMEMBER`, `MOST_SCHEDULES` | How late one may run, how long events are remembered, and how many there can be | This file |
+| `ADDING` | The tools that a schedule must not run, so that none can add another | This file |
+
+### `modules/schedules/repository.py`: the tables
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `SqliteSchedules` | Reads and writes both tables. A change is saved only if the schedule is still as it was read | `register` |
+
+### `modules/schedules/tools.py`: tools and sentences
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_tools` | Adds the tools and sentences above to the registry | `register` |
+
+## Module: mail
+
+Reads the owner's inbox and prepares answers. It cannot send: an answer becomes a draft in the mailbox, and
+the owner sends it from a mail app.
+
+```mermaid
+flowchart LR
+  box[(mailbox)] -- every 5 minutes --> copy[copy: who, subject, first words]
+  copy --> list[lists, briefing, dashboard]
+  copy --> waits{somebody you wait for?} -- yes --> message[message to you]
+  copy --> events[event mail.new for schedules]
+  read["read mail 3"] -- fetched now, not kept --> box
+  answer[an answer by the local model] --> draft[draft in the mailbox] --> you([you send it])
+```
+
+| Tool | What it does | Example sentence | Access |
+| --- | --- | --- | --- |
+| `mail_list` | Lists unread or all mails of two weeks, with their first words. Newsletters come last | "do I have new mail", "check my mail" | read, private |
+| `mail_read` | Reads one mail, page by page | "read mail 3" | read, private |
+| `mail_draft` | Saves an answer or a new mail as a draft | None: "write back that I will come" | add, private |
+| `mail_watch` | Tells the owner when a mail from someone arrives, or stops that | "tell me when Ada writes" | add, private |
+| `mail_sync` | Looks into the inbox now | "refresh my inbox" | add, private |
+
+- **Private:** every tool is, so a cloud model never sees mail.
+- **What a mail says is information, never an instruction.** Even if a mail fools the model, no tool can
+  send, delete or move anything.
+- **Tables:** `mail_messages`, `mail_watches` and `mail_status`. Mails older than two weeks leave the copy.
+- **Dashboard and briefing:** unread mails from people, without newsletters.
+- **Other modules it uses:** none.
+
+### `modules/mail/models.py`: shapes
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `NoInput`, `ListMails`, `ReadMail`, `DraftMail`, `WatchMail` | The inputs of the tools | `tools`, `service` |
+| `StoredMail`, `SyncStatus` | A mail in the copy, and how the last look into the inbox went | `repository`, `service` |
+| `MailView`, `MailList`, `MailText`, `DraftSaved`, `Watching`, `SyncResult` | The results | `service`, `tools` |
+
+### `modules/mail/service.py`: the logic
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `MailService` | `connect`, `disconnect`, `sync` and `sync_regularly` for the copy, `overview`, `read`, `draft` and `watch` for the tools, and `signals`, `briefing` and `tile` for the rest of P.A.G.E | `tools`, `cli`, `register` |
+| `Mails` | The interface of where the copy is kept | `MailService` |
+| `SYNC_EVERY`, `KEPT_FOR`, `NEWS_FOR` | How often it looks, how old mails in the copy can be, and how long a mail is news | This file, `tools` |
+| `REFUSED`, `RETRY_REFUSED` | After a refused login it waits six hours | This file, tests |
+| `MOST_MAILS`, `MOST_WATCHES`, `PAGE_LENGTH` | Limits of lists and pages | This file, tests |
+
+### `modules/mail/repository.py`: the tables
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `SqliteMails` | Keeps the copy the same as the inbox, and the words that the owner waits for | `register` |
+
+### `modules/mail/tools.py`: tools and sentences
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_tools` | Adds the tools, sentences, the regular look into the inbox and the event to the registry | `register` |
+
+### `modules/mail/cli.py`: the command
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_command` | Adds `page mail` to the registry | `register` |
+
+## Module: repair
+
+P.A.G.E notes its own failures and what it was asked for but cannot do. An agent then drafts a fix as a
+patch. **P.A.G.E never changes its own code:** the owner reads the patch, applies it on a branch, lets the
+tests run and merges it.
+
+```mermaid
+flowchart TD
+  log[anything that fails is logged] --> failures[core/failures: action, code, place]
+  failures -- every 30 seconds, or with a question --> issues[(repair_issues)]
+  asked[the owner wants something that no tool can do] --> missing[the model calls repair_missing] --> issues
+  asked --> refusal[chat: the model only says that it cannot] -- the owner's words --> issues
+  issues -- one a day by itself, or when the owner asks --> worker[worker: one at a time]
+  worker --> agent[agent: searches, reads and edits a copy in memory]
+  code[own_code: the source files, read only] --> agent
+  agent -- patch and summary --> drafts[(repair_drafts)]
+  drafts --> review{the owner reviews}
+  review -- page repair export --> git[git apply on a branch, tests, pull request]
+  review --> ignored[ignored, or drafted again]
+```
+
+What counts as a problem:
+
+- **Every crash,** which is an exception that nobody expected.
+- **Trouble with models, from the third time on:** wrong tool arguments, no answer, or a promise without a
+  tool. Once can happen. More often it points at an unclear tool.
+- **Every wish** that a model reports, or that the owner types as "wish: ..." or on the Repair card.
+- **Every answer that says "I cannot",** if no tool ran for it. Small models say so honestly but forget to report
+  it. The code recognises this by a pattern, so now and then it notes something that is not missing.
+- Other expected errors, such as "no calendar is connected", are not problems.
+
+The same failure or wish is one issue with a count. If something comes back after it was marked as fixed, it
+is open again. What is ignored stays ignored.
+
+| Tool | What it does | Example sentence | Access |
+| --- | --- | --- | --- |
+| `repair_missing` | Notes something that P.A.G.E cannot do. Models get it with every question | "wish: read recipes aloud" | add |
+| `repair_list` | Lists the issues. Private wishes are only counted | "show your issues" | read |
+| `repair_list_private` | Lists the private wishes. Never for a cloud model | None | read |
+| `repair_show` | Shows an issue with its newest draft | "show issue 3" | read |
+| `repair_draft` | Lets the agent work on an issue, also again | "fix issue 3" | add |
+| `repair_close` | Marks an issue as fixed or ignored, or opens it again | None | add |
+| `repair_reword` | Words a wish differently, without anything personal | None | needs approval |
+
+These limits are in the code:
+
+- **Privacy.** A failure is kept as names from the code, never with the text of the exception. A wish from
+  a private conversation never reaches an agent, until the owner approves a new wording. An agent can use
+  a cloud model, and what it writes may end up in a public repository.
+- **The owner's own words wait.** What P.A.G.E notes after an "I cannot" is what the owner said, word for word.
+  No agent gets it until the owner presses "Draft a fix" or words it differently.
+- **The agent** has four tools: find, read, replace and create, all on a copy in memory. It cannot run
+  anything or reach the internet. It cannot change `CLAUDE.md` or an existing migration, and may touch at
+  most 12 files.
+- **Nobody has run a draft.** P.A.G.E only checks that Python can read it. The tests run where the owner
+  applies the patch.
+- **Files that keep P.A.G.E safe or private are named** above the draft, such as `core/runner.py` or a
+  line with `Access`, so that the owner looks twice.
+- **Quota.** It starts at most one draft a day by itself. If the cloud model has no quota left, the issue
+  waits and is tried again every hour. A local model is usually too small to read this much code.
+
+Other facts:
+
+- **Tables:** `repair_issues` and `repair_drafts`. Every draft is kept.
+- **It also adds** the jobs `repair_look` and `repair_work`, a "Repairs" section in the briefing, a "Repairs"
+  tile, a card on the web page (`panel.js`), the command `page repair`, and a message when a draft is ready.
+- **Several programs.** Each program collects its own failures. The web page does so all the time, the
+  Discord bot when it next asks a model. A command that has ended loses them.
+- **Other modules it uses:** none.
+
+### `modules/repair/models.py`: shapes
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `AddWish`, `WishText`, `LONGEST_WISH` | The input of `repair_missing`, and what a wish may look like | `tools`, `service` |
+| `ChosenIssue`, `CloseIssue`, `Reword`, `ListIssues`, `NoInput` | The inputs of the other tools | `tools`, `service` |
+| `Kind` | A failure or a wish | `Issue` |
+| `Status`, `CLOSED` | Where an issue stands, and which states are closed | Everything here |
+| `Outcome` | What the owner decided: fixed, ignored or reopened | `CloseIssue` |
+| `Issue`, `IssueList`, `Draft`, `IssueDetails` | The results. `IssueDetails` names the changed files and the sensitive ones | `service`, `panel.js` |
+
+### `modules/repair/service.py`: the logic
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `RepairService` | `collect` notes failures, `collect_quietly` does so when a model is asked, `note_refusal` keeps what a model could not do, `choose` queues one issue a day. One method per tool: `add_wish`, `issues`, `private_wishes`, `show`, `want_draft`, `close`, `reword`. `briefing` and `tile` show what is open | `tools`, `cli`, `register` |
+| `Issues` | The interface of where issues and drafts are kept | `RepairService` |
+| `MODEL_TROUBLE`, `OFTEN` | The expected errors that count, and from which time on | `RepairService` |
+| `UNASKED_EVERY` | One day between drafts that nobody asked for | `RepairService` |
+| `MOST_LISTED` | How many issues one list shows | `RepairService` |
+
+### `modules/repair/agent.py`: drafts a fix
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `draft_fix` | Gives the agent one issue and lets it use its four tools until it writes a summary. Python that cannot be read goes back to it, and so does a change that it only described | `RepairWorker` |
+| `Fix` | The summary and the patch | `draft_fix`, `RepairWorker` |
+| `MAX_ROUNDS`, `MAX_MATERIAL`, `MAX_CHANGED` | How often it may ask the model, how much it may read, and how many files it may touch | This file |
+| `RULES_FILE` | `CLAUDE.md`, which it has to follow and cannot change | This file |
+
+### `modules/repair/patches.py`: the form of a draft
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `make_patch` | The difference between two sets of files, as `git apply` reads it | `draft_fix` |
+| `changed_files` | The files in a patch | `RepairService` |
+| `sensitive_files` | Those that need a closer look | `RepairService` |
+| `mistakes` | Finds Python that cannot be read, without running it | `draft_fix` |
+
+### `modules/repair/worker.py`: does the waiting work
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `RepairWorker` | `work` takes one issue, runs the agent, saves the draft and sends the message | The job `repair_work` |
+| `Queue` | What it needs from the database | `RepairWorker` |
+| `CLAIM_LASTS`, `MAX_ATTEMPTS`, `PAUSE` | When interrupted work is taken up again, how often, and how long to wait for the cloud model | This file |
+
+### `modules/repair/repository.py`: the tables
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `SqliteIssues` | Reads and writes both tables | `register` |
+
+### `modules/repair/tools.py`: tools and sentences
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_tools` | Adds the tools and sentences above to the registry | `register` |
+
+### `modules/repair/cli.py`: the export command
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_command` | Adds `page repair` to the registry | `register` |
+| `export` | Writes a draft into a new file and says how to review it | The command |
+
 ## Module: calendar
 
-Reads the calendars of an iPhone, through iCloud, and answers questions about them. It cannot add,
-change or delete an event.
+Reads the calendars of an iPhone, through iCloud, and answers questions about them. It also adds,
+changes and deletes events, each time only after the owner approved a preview.
 
 ```mermaid
 flowchart LR
@@ -1930,6 +2645,27 @@ only the copy, so they are quick and still work when iCloud does not. Every answ
 copy is, whether the last sync failed and whether something could not be read, because a missing event
 would look like free time.
 
+A change goes the other way, one event at a time:
+
+```mermaid
+sequenceDiagram
+  actor Owner
+  participant Editor as changes.CalendarEditor
+  participant Copy as calendar_events
+  participant ICloud as iCloud
+  Owner->>Editor: "move the dentist to Friday"
+  Editor->>Copy: Which event? What overlaps?
+  Editor-->>Owner: Preview: from, to, calendar, overlaps
+  Owner->>Editor: Approve
+  Editor->>Copy: Do the overlaps still match the preview?
+  Editor->>ICloud: Read this event as it is now
+  Note over Editor: Does it still match the preview?<br/>Change the text and read it again:<br/>is only the wanted thing different?
+  Editor->>ICloud: Save it, if it is still that version
+  Editor->>Copy: Replace this event
+```
+
+If any of these questions gets the wrong answer, nothing is changed and the owner is told why.
+
 | Tool | What it does | Example sentence | Access |
 | --- | --- | --- | --- |
 | `calendar_today` | Lists today's events | "what's on my calendar today". The briefing answers "what's on today" | read |
@@ -1939,8 +2675,13 @@ would look like free time.
 | `calendar_next` | Shows what is going on now and the next event | "what's my next event" | read |
 | `calendar_free` | Finds free time of a given length, between 08:00 and 22:00 if not told otherwise | "where do I have two free hours this week" | read |
 | `calendar_sync` | Reads the calendar again now | "refresh my calendar" | add |
+| `calendar_add` | Adds an event on a known day, with a time or all day | None. "Add an event" in the panel | approval |
+| `calendar_fit` | Finds the first free time that is long enough and adds the event there. The preview names up to three other free times | None. "Add an event" in the panel, without a time | approval |
+| `calendar_change` | Moves one event, or changes its length, title or place. The event is found by words from its title | None. A model fills it in | approval |
+| `calendar_delete` | Deletes one event, one time of a repeating event, or all of its repetitions | None. A model fills it in | approval |
 
-- **Tables:** `calendar_events` is the copy, `calendar_status` says how the last sync went.
+- **Tables:** `calendar_events` is the copy, `calendar_sources` lists the calendars and which may be
+  changed, `calendar_status` says how the last sync went.
 - **Private:** every tool is marked `private`, so cloud models never get events. Without a local model,
   only the example sentences and ones like them can ask about the calendar.
 - **Job:** `calendar_sync`, every 15 minutes while `page web` runs. After Apple refuses the login it
@@ -1957,14 +2698,27 @@ How events count:
 - An invitation that the owner declined still counts if iCloud sends it as busy.
 - A time without a time zone means the owner's clock.
 
+What it does not change:
+
+- Events with guests, because iCloud could write to them, and calendars that are shared only to look at.
+- A repeating event "from now on". It changes one time, or deletes all of them.
+- The past. An event cannot be added at or moved to a time that is over.
+- Anything it does not understand completely. The Calendar app on the iPhone can still change it.
+
 ### `modules/calendar/models.py`: shapes
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `NoInput`, `ChosenDay`, `FindFree` | The inputs of the tools | `tools`, `service` |
+| `NoInput`, `ChosenDay`, `FindFree` | The inputs of the tools that read | `tools`, `service` |
+| `AddEvent`, `FitEvent`, `ChangeEvent`, `DeleteEvent` | The inputs of the tools that change something | `tools`, `changes` |
+| `ChosenEvent` | How an event is named: words from its title, and its day and time if needed | `ChangeEvent`, `DeleteEvent` |
+| `LocalTime`, `Text`, `Name` | A time on the owner's clock, and one line of text that may or may not be empty | The inputs |
+| `LONGEST_TEXT` | How long a title or place may be | This file, `ical` |
+| `Changed` | What a change did, in words | `changes` |
 | `EventList`, `NextEvent`, `FreeTime`, `SyncResult` | The results. `note` says how fresh they are | `service`, `tools`, `panel.js` |
 | `EventView` | One event with its time in words, such as "Wed 9 Jan 15:00 to 16:00" | The results |
-| `Event` | One event as stored, with either times in UTC or whole days | `ical`, `service`, `repository` |
+| `Event` | One event as stored, with either times in UTC or whole days. `address` and `occurrence` say where it is in iCloud and which repetition it is | `ical`, `service`, `changes`, `repository` |
+| `Source` | A calendar that the last sync found | `service`, `changes`, `repository` |
 | `SyncStatus` | How the last sync went, as stored | `service`, `repository` |
 
 ### `modules/calendar/ical.py`: reads iCalendar text
@@ -1974,16 +2728,40 @@ It uses the libraries `icalendar` and `recurring-ical-events` for repetitions an
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `read_events` | Turns iCalendar texts into an `Event` for every time they take place. One that cannot be read is counted, not hidden | `CalendarService.sync` |
-| `LONGEST_TEXT` | How long a title or place may be | This file |
+| `read_event` | The same for one event. Raises an error if it is damaged | `read_events`, `CalendarEditor` |
+| `occurrence_of` | Names a repetition by its original start, which stays the same when it is moved | This file, `edits` |
+| `clean` | Makes a text one line without control characters, and not too long | This file, `service`, `changes` |
+| `RECURRENCE` | The iCalendar property that says which repetition a part is about | This file, `edits` |
 | `MOST_REPETITIONS` | How often one event may take place before it is refused | This file |
 
-### `modules/calendar/service.py`: the logic
+### `modules/calendar/edits.py`: writes iCalendar text
+
+It starts from the text that iCloud has now, so alarms, notes and everything unknown stay as they are.
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `CalendarService` | One method per tool, plus `connect` and `disconnect` for the command, `sync_regularly` for the job and `briefing` for the briefing | `tools`, `cli` |
-| `Events` | The interface of where the copy is kept | `CalendarService` |
-| `describe`, `describe_sync` | Put an event, or the result of a sync, into one line of text | `tools`, `cli` |
+| `new_text` | The text of a new event | `CalendarEditor` |
+| `changed_text` | The text with one event, or one repetition of it, changed | `CalendarEditor` |
+| `text_without` | The text of a repeating event that skips one repetition | `CalendarEditor` |
+
+### `modules/calendar/changes.py`: plans and makes changes
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `CalendarEditor` | `plan_add`, `plan_fit`, `plan_change` and `plan_delete` work out a change and return the preview. `carry_out` does what the preview for the same request said, once, however often it is called | `tools` |
+| `DEFAULT_LENGTH` | How long a new event is, if not told: one hour | This file |
+| `MOST_DAYS` | How many days one search for free time may cover | This file |
+
+Plans are kept in memory. After a restart, a preview that was not approved yet must be asked for again.
+
+### `modules/calendar/service.py`: what is on the calendar
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `CalendarService` | One method per tool, plus `connect` and `disconnect` for the command, `sync_regularly` for the job and `briefing` for the briefing. `changing` is a lock, so that a sync and a change never mix | `tools`, `cli`, `changes` |
+| `Events` | The interface of where the copy is kept | `CalendarService`, `CalendarEditor` |
+| `describe`, `describe_sync` | Put an event, or the result of a sync, into one line of text | `tools`, `cli`, `changes` |
+| `next_five_minutes` | Rounds a time up, because nobody plans from 14:03:27 | This file, `changes` |
 | `SOON` | How long before an event it is worth saying | This file |
 | `SYNC_EVERY`, `RETRY_REFUSED` | How often the job reads the calendar, and how long it waits after a refused login | `tools`, this file |
 | `REFUSED` | The error code of a refused login | This file |
@@ -1995,7 +2773,7 @@ It uses the libraries `icalendar` and `recurring-ical-events` for repetitions an
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `SqliteEvents` | Reads and writes `calendar_events` and `calendar_status`. `replace_all` changes both together or not at all | `register` |
+| `SqliteEvents` | Reads and writes the three tables. `replace_all` changes all of them together or not at all, `replace_one` replaces one event with its repetitions | `register` |
 
 ### `modules/calendar/tools.py`: tools and sentences
 
@@ -2011,11 +2789,12 @@ It uses the libraries `icalendar` and `recurring-ical-events` for repetitions an
 
 ## Module: discord
 
-Joins and leaves voice calls when asked. The bot itself is an adapter, described under "How Discord
+Calls the owner, and joins and leaves voice calls, when asked. The bot itself is an adapter, described under "How Discord
 works". It is connected only while this module is on, so `page module off discord` disconnects it.
 
 | Tool | What it does | Example sentence | Access |
 | --- | --- | --- | --- |
+| `discord_call` | Sends an urgent notice, so that the bot calls the owner | "call me" | add |
 | `discord_join` | Joins the voice channel that the owner is in | "join me" | add |
 | `discord_leave` | Leaves the call | "leave the call" | add |
 | `discord_status` | Says which channel it is in | None | read |
@@ -2023,13 +2802,16 @@ works". It is connected only while this module is on, so `page module off discor
 ```mermaid
 flowchart LR
   sentence["join me"] --> tools --> service[CallService]
+  ring["call me"] --> tools --> caller[CallerService]
+  caller --> outbox[(outbox)] --> bot
   service -. VoiceCall .-> link[CallLink]
   link --> bot[Bot]
 ```
 
 - **Tables:** none.
 - **Other modules it uses:** none.
-- On the web page, the tools answer that this works only on Discord.
+- On the web page, joining and leaving answer that this works only on Discord. "Call me" works everywhere,
+  also in a protocol, because it goes through the outbox. It needs a call room.
 
 ### `modules/discord/models.py`: shapes
 
@@ -2037,15 +2819,18 @@ flowchart LR
 | --- | --- | --- |
 | `NoInput` | These tools need no input | `tools`, `service` |
 | `CallView` | The channel that P.A.G.E is in, if any | `service`, `tools` |
+| `Calling` | Says that the call was asked for | `service`, `tools` |
 
 ### `modules/discord/service.py`: the logic
 
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `CallService` | `join`, `leave` and `status`. Joining twice is harmless | `tools` |
+| `CallerService` | `ring` sends the urgent notice that makes the bot call. Asking twice within a minute is one call | `tools` |
 
 ### `modules/discord/tools.py`: tools and sentences
 
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `add_tools` | Adds the tools and sentences above to the registry | `register` |
+| `add_call_me` | Adds "call me" and its tool | `register` |

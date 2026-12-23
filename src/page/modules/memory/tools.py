@@ -26,6 +26,7 @@ def add_tools(registry: Registry, service: MemoryService) -> None:
             add,
             SaveFact,
             service.save,
+            always=True,
         )
     )
     registry.add_tool(

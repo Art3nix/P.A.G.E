@@ -9,6 +9,8 @@ from base64 import b64encode
 from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from email.message import Message
+from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
@@ -39,10 +41,36 @@ class FakeICloud:
         """A failure for each path that should fail."""
         self.redirect: dict[str, str] = {}
         self.leaves_out_text = False
+        self.read_only: set[str] = set()
+        """Names of calendars that are shared with the owner only to look at."""
+        self.changed: dict[str, str | None] = {}
+        """What clients saved, by path. None if they deleted it."""
         self.answer: bytes | None = None
 
     def path(self, name: str) -> str:
         return f"/1234/calendars/{list(self.calendars).index(name)}/"
+
+    def objects(self, name: str) -> dict[str, str]:
+        """The path and text of each event in a calendar."""
+        path = self.path(name)
+        events: dict[str, str | None] = {
+            f"{path}{index}.ics": text for index, text in enumerate(self.calendars[name])
+        }
+        events |= {item: text for item, text in self.changed.items() if item.startswith(path)}
+        return {item: text for item, text in events.items() if text is not None}
+
+    def change(self, path: str, text: str | None, headers: Message) -> int:
+        """Save an event, or delete it without a text. Returns the HTTP status."""
+        name = next(name for name in self.calendars if path.startswith(self.path(name)))
+        if name in self.read_only:
+            return 403
+        old = self.objects(name).get(path)
+        if headers["If-None-Match"] == "*" and old is not None:
+            return 412
+        if headers["If-Match"] and (old is None or headers["If-Match"] != version(old)):
+            return 412
+        self.changed[path] = text
+        return 201 if old is None else 204
 
     def reply(self, method: str, path: str, body: bytes) -> str:
         wanted = fromstring(body)  # noqa: S314 - our own client sent it
@@ -70,17 +98,20 @@ class FakeICloud:
                     *(
                         _one(
                             self.path(name),
-                            f"<d:displayname>{escape(name)}</d:displayname>{_CALENDAR}{_holds('VEVENT')}",
+                            f"<d:displayname>{escape(name)}</d:displayname>{_CALENDAR}"
+                            f"{_holds('VEVENT')}{_rights(name in self.read_only)}",
                         )
                         for name in self.calendars
                     ),
                 ]
             )
         name = next(name for name in self.calendars if self.path(name) == path)
-        events = {f"{path}{index}.ics": text for index, text in enumerate(self.calendars[name])}
+        events = self.objects(name)
         if wanted.tag.endswith("calendar-multiget"):
             asked = [item.text or "" for item in wanted.iter("{DAV:}href")]
-            return "".join(_event(item, events[item]) for item in asked)
+            return "".join(
+                _event(item, events[item]) if item in events else _missing(item) for item in asked
+            )
         return "".join(
             _event(item, None if self.leaves_out_text else text) for item, text in events.items()
         )
@@ -95,7 +126,27 @@ def _one(path: str, properties: str) -> str:
 
 def _event(path: str, text: str | None) -> str:
     data = "" if text is None else f"<c:calendar-data>{escape(text)}</c:calendar-data>"
-    return _one(path, f'<d:getetag>"1"</d:getetag>{data}')
+    return _one(path, f"<d:getetag>{escape(version(text or ''))}</d:getetag>{data}")
+
+
+def _missing(path: str) -> str:
+    return (
+        f"<d:response><d:href>{path}</d:href><d:status>HTTP/1.1 404 Not Found</d:status>"
+        "</d:response>"
+    )
+
+
+def _rights(read_only: bool) -> str:
+    rights = "<d:read/>" if read_only else "<d:read/><d:write/>"
+    return (
+        f"<d:current-user-privilege-set><d:privilege>{rights}</d:privilege>"
+        "</d:current-user-privilege-set>"
+    )
+
+
+def version(text: str) -> str:
+    """Another one for every text, as a server gives it."""
+    return f'"{sha256(text.encode()).hexdigest()[:12]}"'
 
 
 @contextmanager
@@ -109,8 +160,14 @@ def running(fake: FakeICloud, port: int = 0) -> Generator[FakeICloud]:
         def do_REPORT(self) -> None:
             self._answer()
 
+        def do_PUT(self) -> None:
+            self._answer()
+
+        def do_DELETE(self) -> None:
+            self._answer()
+
         def _answer(self) -> None:
-            body = self.rfile.read(int(self.headers["Content-Length"]))
+            body = self.rfile.read(int(self.headers["Content-Length"] or 0))
             fake.requests.append((self.command, self.path, self.headers["Depth"]))
             if self.headers["Authorization"] != expected:
                 self._send(401, b"")
@@ -118,6 +175,9 @@ def running(fake: FakeICloud, port: int = 0) -> Generator[FakeICloud]:
                 self._send(301, b"", fake.redirect[self.path])
             elif self.path in fake.status:
                 self._send(fake.status[self.path], b"")
+            elif self.command in {"PUT", "DELETE"}:
+                text = body.decode() if self.command == "PUT" else None
+                self._send(fake.change(self.path, text, self.headers), b"")
             elif fake.answer is not None:
                 self._send(207, fake.answer)
             else:

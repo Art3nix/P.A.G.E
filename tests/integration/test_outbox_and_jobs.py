@@ -25,9 +25,10 @@ def test_notices_reach_every_channel_once(tmp_path: Path, clock: FakeClock) -> N
     notifier = outbox.for_module("sample")
     for _ in range(2):
         notifier.send("Tea is ready", "tea")
-    outbox.for_module("other").send("Tea is cold", "tea")
+    outbox.for_module("other").send("Tea is cold", "tea", urgent=True)
     first, second = outbox.undelivered("web")
     assert (first.module, first.text, second.text) == ("sample", "Tea is ready", "Tea is cold")
+    assert (first.urgent, second.urgent) == (False, True)
 
     outbox.mark_delivered("web", first.id)
     outbox.mark_delivered("web", first.id - 1)
@@ -104,7 +105,7 @@ def test_one_broken_module_does_not_spoil_the_briefing(tmp_path: Path, clock: Fa
         Section("Broken", ["broken could not be read."]),
         Section("Fine", ["one"]),
     ]
-    assert modules.guidance() == [Guidance("Be kind.")]
+    assert modules.guidance() == [Guidance("Be kind.", module="fine")]
 
 
 @pytest.mark.parametrize("name", ["core_notices", "core_cursors"])

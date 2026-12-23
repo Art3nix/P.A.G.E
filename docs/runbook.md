@@ -76,10 +76,38 @@ P.A.G.E speaks up when something matters, but not between 22:00 and 7:30. Change
 23:00 to 8:00". "Leave me alone for 2 hours" and "you can talk again" work at any time. To end it for
 good, run `page module off initiative`.
 
+## Schedules
+
+"Run good morning every weekday at 7:30" lets P.A.G.E do that by itself, while `page web` runs. Any sentence
+that works without a model is fine, such as "run system status every monday at 9:00". For an agent, write
+"run let the researcher work in tea shop on new competitors every monday at 8:00".
+
+To wait for an event, ask a model: "whenever a long job finishes, make a backup". "Show my schedules" lists
+them, and "pause schedule 2" and "resume schedule 2" do what they say.
+
 ## Memory
 
 It remembers everyday things by itself and shows them on the dashboard for a day, with an Undo button.
 "Forget that" takes back the last one. To read all of it, run `page memory export /path/to/new/folder`.
+
+## Answer from your files
+
+```sh
+page files add ~/notes                      # reads it now, and again every 5 minutes
+page files add ~/shop --name shop --cloud   # cloud models may see this one
+page files list                             # also names files that could not be read
+page files cloud shop no
+page files remove shop                      # forgets the copy. Your files stay
+```
+
+Then ask "what did I decide about pricing?". The line above the answer names the files and the lines or
+pages that it came from. "What do my notes say about pricing" shows the passages without any model.
+
+It reads text, Markdown, code and PDFs. It skips hidden files, links, data files whose names sound like
+passwords, texts over 1 MB, and scanned PDFs, which hold only pictures. It never changes a file.
+
+P.A.G.E reads folders of the machine that it runs on. What it read is also in the backups. Without a
+local model, a cloud model can answer only from folders added with `--cloud`.
 
 ## Follow a long job
 
@@ -104,7 +132,34 @@ page actions check      # shows what is in it
 
 Edit the file. Each action has a `name`, the program with its arguments in `run`, and optionally `says` and
 `"ask": true` to be asked each time. The examples are for P.A.G.E in WSL on a Windows laptop. P.A.G.E
-runs programs on the machine where `page web` runs, and on no other.
+runs these programs on the machine where `page web` runs. For your laptop, see the next part.
+
+## Laptop
+
+If P.A.G.E runs on a server, a small program lets it start programs on your laptop and look at its screen.
+The laptop needs an address of P.A.G.E with HTTPS, through your private network. It opens no port itself.
+
+1. Where P.A.G.E runs: `page laptop-key` shows the key.
+2. On the laptop, install [uv](https://docs.astral.sh/uv/), copy this repository there, and in its folder:
+
+   ```sh
+   uv sync --locked --no-dev --extra laptop
+   uv run --no-dev page-laptop connect https://your-page-address    # asks for the key
+   uv run --no-dev page-laptop example    # writes actions.json into .page-laptop in your home folder
+   uv run --no-dev page-laptop check
+   uv run --no-dev page-laptop            # works until stopped
+   ```
+
+3. Edit `actions.json` there. It has the same form as above. To open an app or a web page on Windows, start
+   it with `cmd.exe`, `/c`, `start`, `""`, as in the examples. A program that stays open is otherwise ended
+   after 20 seconds.
+4. For questions about the screen, install Ollama on the laptop, download a model that can see, such as
+   `qwen3-vl:4b`, and run `connect` again with `--model qwen3-vl:4b`.
+5. To start it with Windows, press Windows+R, open `shell:startup`, and put a shortcut to
+   `.venv\Scripts\page-laptop-hidden.exe` there.
+
+Then say "laptop status", "open the browser" or "what's on my screen". `page laptop-key --new` locks the
+laptop out at once.
 
 ## Use a local model
 
@@ -158,14 +213,44 @@ Agents share the models with the chat, and take at most half of the free cloud q
 local model, the chat is slower while one works. A private conversation cannot hand anything over.
 Cancel a task on the card or in the chat.
 
+For something larger, give a goal to a team: "let the team work in tea shop on a plan for the opening". It
+plans, works and reviews, and one message at the end lists the drafts. That can take hours with a local model,
+and days with only the free cloud quota. "What are my agents doing" shows how far it is.
+
 `tests/fake_ollama.py` also plays this through: write "business plan" in the chat.
+
+## Review a fix that P.A.G.E drafted
+
+P.A.G.E notes its own failures and what it cannot do yet, and drafts one fix a day while `page web` runs.
+Drafting needs a cloud model in practice, because a small local one cannot read enough code. Nothing changes
+until you apply a draft yourself. See them on the Repair card, or say "show your issues" and "fix issue 3".
+
+1. Read the summary and the patch. Look closely at the files that are named as sensitive.
+2. Write it into a file and apply it on a new branch, in a copy of the repository:
+
+   ```sh
+   page repair export 3 fix.patch
+   git switch -c fix-issue-3
+   git apply --3way fix.patch
+   uv run ruff check && uv run pyright && uv run pytest
+   ```
+
+   These tests run code that a model wrote, so read it before.
+3. Check that it contains nothing personal, push it and open a pull request.
+4. After the update, press "Mark as fixed". If the problem comes back, the issue opens again.
+
+A wish from a private conversation is never drafted. Press "Reword" and take out what is private. Do the same
+with requests that P.A.G.E noted in your own words, if they contain anything personal.
+
+To switch all of this off, run `page module off repair`.
 
 ## Connect an iPhone calendar
 
-P.A.G.E reads the calendars that the iPhone keeps in iCloud. It never changes them.
+P.A.G.E reads the calendars that the iPhone keeps in iCloud, and changes them only after you approved
+the exact change.
 
 1. On the iPhone, open the Calendar app and tap Calendars. Those listed under iCloud are the ones that
-   P.A.G.E can read. Calendars under Google, Outlook or Subscribed are not in iCloud, so it cannot.
+   P.A.G.E can use. Calendars under Google, Outlook or Subscribed are not in iCloud, so it cannot.
 2. Sign in at [account.apple.com](https://account.apple.com). Under Sign-In and Security, open
    App-Specific Passwords and create one named P.A.G.E. This needs two-factor authentication.
 3. Where P.A.G.E runs, set `PAGE_TIMEZONE` and run `page migrate`, then:
@@ -181,6 +266,13 @@ P.A.G.E reads the calendars that the iPhone keeps in iCloud. It never changes th
 The calendar is then read every 15 minutes while `page web` runs. `page calendar sync` reads it at
 once.
 
+To change something, ask in the chat, which needs a local model: "find two hours for the gym this
+week", "move the dentist to Friday at 10", "cancel lunch tomorrow". Without a model, use "Add an event"
+in the calendar panel of the web page. P.A.G.E shows what it would do and waits for Approve. Try it
+with an event of your own first, and look at the iPhone afterwards.
+
+After an update from a version that could only read, run `page migrate` and `page calendar sync` once.
+
 Such a password gives access to iCloud mail, contacts and calendars, and Apple cannot limit it further.
 It is in `icloud-login.json` in the data folder, which only the user running P.A.G.E can read, and not
 in backups. The copy of the events is in the database, so it is in backups.
@@ -190,6 +282,23 @@ password of the Apple Account revokes it too, and then `connect` needs a new one
 
 To try the calendar without an account, run `uv run python tests/fake_icloud.py <empty folder>`. It
 fills a database with invented events and prints how to open it.
+
+## Connect your mail
+
+P.A.G.E needs an app password, which works without your main password. For Gmail, switch on 2-step
+verification and create one at [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords).
+For iCloud, create one at [account.apple.com](https://account.apple.com). Mailboxes of Outlook and Hotmail
+do not work, because Microsoft accepts no passwords from programs.
+
+```sh
+page mail connect                                # asks for the address and the app password
+page mail connect --server imap.mail.example     # for a service that P.A.G.E does not know
+page mail disconnect                             # forgets the login and the copy
+```
+
+Then ask "do I have new mail", "read mail 3" or "tell me when Ada writes". Summaries and answers need a local
+model, because mail never goes to a cloud model. An answer waits in the drafts of your mail app, and only
+you can send it. The app password itself could do more than P.A.G.E does, so revoke it if the computer is lost.
 
 ## Use Discord
 
@@ -231,6 +340,21 @@ EnvironmentFile=/path/to/page.env
 Restart=always
 RestartSec=30
 ```
+
+### Private calls with P.A.G.E
+
+Discord lets no bot into a direct call, so you call each other in a voice channel of your own:
+
+1. Create a server just for the two of you: "+" in the server list, then "Create My Own". Invite the bot
+   to it as in step 3 above, and nobody else. Set `PAGE_DISCORD_SERVER_ID` to this server.
+2. Right-click its voice channel and choose "Copy Channel ID". Set `PAGE_DISCORD_CALL_ROOM_ID` to it, for
+   `page discord` and for `page web`. Restart both.
+3. On your phone, allow notifications for Discord. While you are active on a computer, Discord holds them
+   back, so set "Push Notification Inactive Timeout" to 1 minute in Discord's notification settings there.
+
+To call P.A.G.E, enter the voice channel. It joins and says "I'm listening". To try the other direction,
+write "call me": it sends you a link to the channel, up to three times. It does the same shortly before
+an event in your calendar. For no calls at all, remove `PAGE_DISCORD_CALL_ROOM_ID`.
 
 `page module off discord` disconnects the bot without stopping the program. Reminders come from
 `page web`, so keep that running too.
@@ -289,15 +413,23 @@ To rehearse, set `PAGE_DATA_DIR` to an empty folder and restore there.
 | The browser gave me no microphone | Allow it in the browser, and open the page at `127.0.0.1` |
 | ... has a mistake at ... Nothing can run | Correct `actions.json`, then run `page actions check` |
 | The search service refused the key | Run `page search-key` again, then restart `page web` |
+| Your laptop is not connected right now | Start `page-laptop` there. `page-laptop check` says what is wrong |
+| This is not the key from `page laptop-key` | Run `page-laptop connect` again with the current key |
 | Port ... is taken | `page web` is already running, or set another `PAGE_WEB_PORT` |
 | Ollama cannot be reached | Ollama is not running, or `PAGE_OLLAMA_URL` is wrong |
 | Ollama does not have the model | Download it with `ollama pull`, or correct `PAGE_OLLAMA_MODEL` |
+| That is too long for the local model | Start a new chat, or shorten `instructions.md` |
+| (Nothing was saved or changed just now: no tool ran.) | The model claimed something that it did not do. Ask again, more directly |
 | The model took too long | The first answer after a pause is the slowest. Try again, or use a smaller model |
 | Gemini did not accept the key | Run `page cloud-key` again, then restart `page web` |
 | The free cloud quota is used up | It starts again at midnight in California. Local answers still work |
 | This is private, so only a local model may answer | Set up a local model, or start a new chat without "Private" |
+| ... refused the login. Create a new app password | The app password for your mail was revoked, or the service wants another one |
 | Apple refused the calendar login | The app-specific password was revoked, for example by a new main password. Create one and run `page calendar connect` |
 | ... could not be read, after an answer about the calendar | iCloud refused one calendar, or an event is damaged. Everything else is shown |
+| The calendar has changed since you saw this | An event was added or moved between the preview and Approve. Ask again to see the new preview |
+| iCloud did not confirm the change | The connection broke. Look at the iPhone, then ask again if the change is missing |
+| P.A.G.E cannot change this event without a risk of damage | The event has something unusual in it, such as a change "from now on". Use the Calendar app |
 | The page says "Invalid host header" | Add the name in the address bar to `PAGE_WEB_HOSTS` |
 | The database has a newer version | The code is older than the data. Update the code |
 

@@ -1,4 +1,5 @@
-// The calendar panel: the next 7 days. It only shows them; P.A.G.E never changes a calendar.
+// The calendar panel: the next 7 days, and a form for a new event. The server says what would be
+// added, and `page.run` asks the owner before it happens.
 
 export function mount(root, page) {
   root.innerHTML = `
@@ -10,6 +11,19 @@ export function mount(root, page) {
         <small class="muted grow" data-part="note"></small>
         <button type="button" data-part="sync">Refresh</button>
       </div>
+      <details>
+        <summary>Add an event</summary>
+        <form data-part="add">
+          <label>Title <input name="title" maxlength="200" autocomplete="off" required></label>
+          <div class="row">
+            <label>Day <input name="day" type="date"></label>
+            <label>Time <input name="time" type="time"></label>
+            <label>Minutes <input name="minutes" type="number" min="5" max="1440" value="60" required></label>
+          </div>
+          <p class="muted small">Leave out the day or the time, and P.A.G.E suggests a free one.</p>
+          <button class="primary">Add</button>
+        </form>
+      </details>
     </div>`;
   const part = (name) => root.querySelector(`[data-part="${name}"]`);
 
@@ -45,6 +59,29 @@ export function mount(root, page) {
     line.append(text, when);
     return line;
   }
+
+  part("add").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const { title, day, time, minutes } = event.target.elements;
+    if (time.value && !day.value) {
+      page.say("Choose the day too, or leave out the time.");
+      return;
+    }
+    const input = { title: title.value, minutes: Number(minutes.value) };
+    try {
+      if (time.value) {
+        await page.run("calendar_add", { ...input, day: day.value, time: time.value });
+      } else {
+        const days = day.value ? { first_day: day.value, last_day: day.value } : {};
+        await page.run("calendar_fit", { ...input, ...days });
+      }
+      event.target.reset();
+    } catch (error) {
+      page.fail(error);
+    } finally {
+      await refresh().catch(page.fail);
+    }
+  });
 
   part("sync").addEventListener("click", async () => {
     part("sync").disabled = true;

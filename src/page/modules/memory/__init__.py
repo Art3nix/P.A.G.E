@@ -10,6 +10,10 @@ from page.modules.memory.tools import add_tools
 
 
 def register(registry: Registry) -> None:
+    registry.set_topic(
+        "facts about the owner, by topic",
+        "remember memory forget prefer preference favourite favorite mind know",
+    )
     service = MemoryService(SqliteFacts(registry.context.database), registry.context.clock)
     registry.add_migrations(files("page.modules.memory") / "migrations")
     add_tools(registry, service)

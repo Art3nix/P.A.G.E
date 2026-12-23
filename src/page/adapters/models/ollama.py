@@ -61,10 +61,27 @@ class OllamaProvider:
         stop: Stop,
         on_text: Callable[[str], None],
     ) -> Message:
+        return self._answer([_message(message) for message in messages], tools, stop, on_text)
+
+    def look(self, instructions: str, question: str, picture: str) -> str:
+        """Answer a question about a picture, given in Base64. Needs a model that can see."""
+        messages: list[Mapping[str, object]] = [
+            {"role": "system", "content": instructions},
+            {"role": "user", "content": question, "images": [picture]},
+        ]
+        return self._answer(messages, [], Stop(), lambda _: None).text
+
+    def _answer(
+        self,
+        messages: Sequence[Mapping[str, object]],
+        tools: Sequence[ToolSpec],
+        stop: Stop,
+        on_text: Callable[[str], None],
+    ) -> Message:
         self._require_local_model()
         request = {
             "model": self._model,
-            "messages": [_message(message) for message in messages],
+            "messages": messages,
             "tools": [_tool(tool) for tool in tools],
             "stream": True,
             # Thinking makes a small model on an ordinary processor far too slow.
@@ -113,7 +130,9 @@ class OllamaProvider:
             raise self._service.cut_off()
 
 
-def _refusal(status: int, _: bytes) -> PageError:
+def _refusal(status: int, body: bytes) -> PageError:
+    if status == 400 and b"context" in body:
+        return PageError("model_full", "That is too long for the local model. Start a new chat.")
     return PageError("model_failed", f"Ollama refused the request (status {status}).")
 
 

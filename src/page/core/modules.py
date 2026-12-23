@@ -20,10 +20,11 @@ from page.core.backup import back_up
 from page.core.config import Settings
 from page.core.db import Database, owns, restricted
 from page.core.errors import PageError
+from page.core.failures import FAILURES
 from page.core.logging import log_failure
 from page.core.migrations import Migration, load_migrations, migrate, pending_migrations
 from page.core.outbox import Outbox
-from page.core.ports import Clock
+from page.core.ports import Clock, LaptopDoor
 from page.core.provider import ModelProvider
 from page.core.registry import (
     Command,
@@ -51,6 +52,7 @@ BUILT_IN_COMMANDS = frozenset(
         "discord",
         "doctor",
         "key",
+        "laptop-key",
         "migrate",
         "module",
         "owner",
@@ -122,6 +124,7 @@ class Modules:
         self.model = model
         self.sentences: Sentences | None = None
         """The instant route, once there is one. It sets this itself."""
+        FAILURES.attach()
         self._sources = sources
         self._lock = RLock()
         self._version = self._read_version()
@@ -139,6 +142,11 @@ class Modules:
             for module in self._all
             if module.state is State.ON and module.registry is not None
         ]
+
+    @property
+    def laptop(self) -> LaptopDoor | None:
+        """Where the owner's laptop asks for orders, if a working module has any."""
+        return next((registry.laptop for registry in self.active if registry.laptop), None)
 
     def tool(self, name: str) -> Tool[BaseModel]:
         """Find a tool by name, or raise the reason why it cannot be used."""
@@ -167,7 +175,7 @@ class Modules:
                     log_failure("module.guidance", type(error).__name__)
                     continue
                 if guidance is not None:
-                    found.append(guidance)
+                    found.append(replace(guidance, module=registry.module))
         return found
 
     def sections(self) -> list[Section]:
@@ -198,6 +206,15 @@ class Modules:
                     found.append(text)
         return found
 
+    def refused(self, question: str, *, private: bool) -> None:
+        """Tell the working modules that a model could not do what the owner asked."""
+        for registry in self.active:
+            for function in registry.refusals:
+                try:
+                    function(question, private)
+                except Exception as error:
+                    log_failure("module.refused", type(error).__name__)
+
     def tiles(self) -> list[Tile]:
         """What the working modules show on the dashboard. One that fails says so."""
         found: list[Tile] = []
@@ -222,8 +239,24 @@ class Modules:
                 except Exception as error:
                     log_failure("module.signals", type(error).__name__)
                     continue
-                found += [replace(item, key=f"{registry.module}.{item.key}") for item in signals]
+                name = registry.module
+                found += [
+                    replace(
+                        item,
+                        key=f"{name}.{item.key}",
+                        event=f"{name}.{item.event}" if item.event else "",
+                    )
+                    for item in signals
+                ]
         return found
+
+    def events(self) -> dict[str, str]:
+        """The kinds of events that schedules can wait for, with what each means."""
+        return {
+            f"{registry.module}.{name}": text
+            for registry in self.active
+            for name, text in registry.events.items()
+        }
 
     def shortcuts(self) -> list[tuple[Shortcut, ShortcutSource]]:
         """The names that the owner can use now."""
@@ -349,8 +382,10 @@ class Modules:
                 self.sections,
                 self.model,
                 self.signals,
+                self.events,
                 lambda: self.sentences,
                 self.back_up,
+                FAILURES.take,
             )
             staged = Registry(name, context)
             source.load()(staged)
@@ -361,6 +396,7 @@ class Modules:
             return Module(name, State.FAILED, registry, error)
         except (Exception, SystemExit) as error:
             # The type only: exception text can contain private data.
+            log_failure(f"module.{name}", type(error).__name__)
             problem = PageError("module_broken", f"{name} cannot start ({type(error).__name__}).")
             return Module(name, State.FAILED, registry, problem)
         return Module(name, State.ON, registry)

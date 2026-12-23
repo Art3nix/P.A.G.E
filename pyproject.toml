@@ -9,6 +9,7 @@ dependencies = [
     "icalendar>=7.3.3",
     "psutil>=7.2.2",
     "pydantic>=2.12",
+    "pypdf>=7.4.2",
     "recurring-ical-events>=3.10.3",
     "starlette>=1.0",
     "uvicorn>=0.40",
@@ -21,13 +22,20 @@ discord = ["discord.py[voice]>=2.7.1,<2.8"]
 # file misses that sherpa-onnx needs exactly the same version of it.
 speech = ["numpy>=2", "sherpa-onnx==1.13.8", "sherpa-onnx-core==1.13.8"]
 face = ["numpy>=2", "opencv-python-headless>=5.1"]
+# For `page-laptop`: takes a picture of the screen.
+laptop = ["pillow>=12"]
 
 [project.scripts]
 page = "page.adapters.cli:main"
+page-laptop = "page.adapters.laptop.companion:main"
+
+[project.gui-scripts]
+# The same, but Windows opens no window for it.
+page-laptop-hidden = "page.adapters.laptop.companion:main"
 
 [dependency-groups]
 dev = [
-    "page-assistant[discord,face,speech]",
+    "page-assistant[discord,face,laptop,speech]",
     "httpx2>=2.18",
     "pyright>=1.1.414",
     "pytest>=9.0",
