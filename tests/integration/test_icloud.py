@@ -15,8 +15,10 @@ from page.adapters.calendars.icloud import LOGIN_NAME, ICloudCalendar
 from page.app import MODULES
 from page.core.config import Settings
 from page.core.errors import PageError
+from page.core.instant import InstantRoute
 from page.core.modules import Modules, State
 from page.core.ports import RemoteCalendar
+from page.core.runner import ToolRunner
 from page.modules.calendar import register
 
 START = datetime(2030, 1, 1, tzinfo=UTC)
@@ -183,6 +185,18 @@ def test_connecting_from_the_terminal_reads_the_calendar(
     assert command.run(argparse.Namespace(action="sync")).startswith("Events: 1.")
     assert "revoke" in command.run(argparse.Namespace(action="disconnect"))
     assert not provider.connected
+
+
+def test_its_sentences_do_not_clash_with_other_modules(tmp_path: Path, clock: FakeClock) -> None:
+    modules = Modules(Settings(data_dir=tmp_path / "data"), clock, MODULES)
+    modules.migrate()
+    instant = InstantRoute(modules, ToolRunner(modules))
+    assert instant.answer("what's on today").tool == "briefing_now"
+    for sentence in instant.examples():
+        if "calendar" in sentence and "refresh" not in sentence:
+            with pytest.raises(PageError) as caught:
+                instant.answer(sentence)
+            assert caught.value.code == "calendar_not_connected"
 
 
 def test_the_installed_calendar_starts_without_a_login(tmp_path: Path, clock: FakeClock) -> None:

@@ -26,8 +26,13 @@ def _load_calendar() -> Register:
 
 # One line per module: the name of its folder in page/modules.
 MODULES: tuple[ModuleSource, ...] = (
-    installed("focus"),
     ModuleSource("calendar", _load_calendar),
+    installed("briefing"),
+    installed("reminders"),
+    installed("ideas"),
+    installed("brainstorm"),
+    installed("advisor"),
+    installed("focus"),
 )
 
 

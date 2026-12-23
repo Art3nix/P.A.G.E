@@ -73,6 +73,15 @@ These replace Phase 1 of the build guide, which was an inbox.
 29. **Two cloud models:** a light one with more free requests by default, and a stronger one where a
     module asks for it. Both names are settings.
 
+30. **A tool with a `private` input learns whether the chat is private.** Ideas, reminders and
+    brainstorming sessions from a private chat are marked for good, and shown to a cloud model only as
+    "(private)" or as a number.
+31. **The advisor works only with a local model,** because it deals with the most personal things. It
+    remembers only what the owner approves, word for word.
+32. **The briefing is put together without a model,** so it cannot leave out or invent an appointment.
+33. **Sentences never drop a part they do not understand.** If a pattern would lose a date, there is no
+    pattern, and a model gets the sentence.
+
 ## Calendar
 
 These replace the Google calendar of the build guide's Phase 3.

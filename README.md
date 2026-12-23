@@ -3,9 +3,13 @@
 Personal Assistant Generally Essential: a single-user assistant with its own core and data, and
 replaceable interfaces.
 
-**Status:** Phase 1 in progress. There is a focus timer, a read-only view of an iPhone calendar, a web
-page, typed commands that need no model, and a chat with a local model through Ollama. Cloud models,
-a thinking partner and speech come next.
+**Status:** an assistant to chat with, on a web page. It catches ideas, reminds, briefs, brainstorms,
+gives advice and reads an iPhone calendar. Fixed sentences work without any model. For the rest, a
+local model through Ollama comes first, and Google's Gemini helps if you allow it. Private talk stays
+local. So far it was tested only with stand-ins for the models and for iCloud. Speech comes later.
+
+Try "idea: a tea club", "remind me in 20 minutes to call Ada", "what should I do today", "brainstorm
+about a tea club", "what's on this week" or "I need some advice".
 
 ## Try it
 

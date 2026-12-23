@@ -369,10 +369,12 @@ def test_no_tool_is_open_to_cloud_models(calendar: Calendar) -> None:
 @pytest.mark.parametrize(
     ("sentence", "tool"),
     [
-        ("What's on today?", "calendar_today"),
+        ("What's on my calendar today?", "calendar_today"),
+        ("what's on today", None),
+        ("what's on tomorrow", "calendar_tomorrow"),
         ("what do I have tomorrow", "calendar_tomorrow"),
         ("show me my calendar for this week", "calendar_week"),
-        ("what is on my calendar today", "calendar_today"),
+        ("what do I have today", "calendar_today"),
         ("when is my next meeting", "calendar_next"),
         ("Where do I have two free hours this week?", "calendar_free"),
         ("when am I free", "calendar_free"),
@@ -394,7 +396,7 @@ def test_typed_answers(calendar: Calendar) -> None:
         return calendar.instant.answer(sentence).text.split("\n")
 
     as_of = "As of Wed 9 Jan 09:00."
-    assert say("what's on today") == ["Wed 9 Jan:", "11:00 to 22:00: Workshop", as_of]
+    assert say("what do I have today") == ["Wed 9 Jan:", "11:00 to 22:00: Workshop", as_of]
     assert say("what's on tomorrow") == ["Thu 10 Jan:", "No events.", as_of]
     assert say("what's my next event") == ["Next: Wed 9 Jan 11:00 to 22:00: Workshop", as_of]
     assert say("when do I have 2 free hours")[:2] == [

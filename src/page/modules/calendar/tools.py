@@ -57,19 +57,16 @@ def _add_phrases(registry: Registry) -> None:
         ("calendar_tomorrow", "tomorrow"),
         ("calendar_week", "this week"),
     ):
-        registry.add_phrase(
-            Phrase(
-                name,
-                (
-                    f"{_WHAT_IS} (on|happening|planned) [for] {day}",
-                    f"{_WHAT_IS} on {_CALENDAR} [for] {day}",
-                    f"what do I have [on|planned] [for] {day}",
-                    f"show [me] {_CALENDAR} [for] {day}",
-                ),
-                _events,
-                f"what's on {day}",
-            )
+        sentences = (
+            f"{_WHAT_IS} on {_CALENDAR} [for] {day}",
+            f"what do I have [on|planned] [for] {day}",
+            f"show [me] {_CALENDAR} [for] {day}",
         )
+        if day != "today":
+            # For today, the briefing answers this. It has the events and more.
+            sentences += (f"{_WHAT_IS} (on|happening|planned) [for] {day}",)
+        example = f"what's on my calendar {day}"
+        registry.add_phrase(Phrase(name, sentences, _events, example))
     registry.add_phrase(
         Phrase(
             "calendar_next",
