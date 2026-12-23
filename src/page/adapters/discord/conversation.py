@@ -4,11 +4,17 @@
 this waits for the work to finish and returns only what was added.
 """
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
 from page.core.chat import Approval, Chat, Line, Who
 from page.core.modules import Modules
+
+_PRIVATE = re.compile(
+    r"(?:turn |switch )?"
+    r"(?:private(?: mode)? (?P<after>on|off)|(?P<before>on|off) private(?: mode)?)"
+)
 
 
 @dataclass(frozen=True)
@@ -47,6 +53,9 @@ class Conversation:
         self._shown = 0
 
     def ask(self, text: str, key: str) -> Answer:
+        switch = _PRIVATE.fullmatch(text.strip().rstrip(".!").lower())
+        if switch is not None:
+            return self._set_private(on=(switch["after"] or switch["before"]) == "on")
         self._modules.refresh()
         self._shown = 0
         self._chat.send(text, key)
@@ -59,6 +68,17 @@ class Conversation:
 
     def stop(self) -> None:
         self._chat.stop()
+
+    def _set_private(self, *, on: bool) -> Answer:
+        """What the "Private" box does on the web page. No model is involved."""
+        self._chat.set_private(on)
+        text = (
+            "Private is on. No cloud model sees what follows, but Discord still does. "
+            'Say "private off" to end it.'
+            if on
+            else "Private is off."
+        )
+        return Answer([Line(Who.PAGE, text, "instant")], None)
 
     def _news(self) -> Answer:
         """The lines after the owner's last message that were not returned before."""

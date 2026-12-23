@@ -73,19 +73,27 @@ These replace Phase 1 of the build guide, which was an inbox.
 29. **Two cloud models:** a light one with more free requests by default, and a stronger one where a
     module asks for it. Both names are settings.
 
-30. **The Discord bot is P.A.G.E's own,** not the plugin of the build guide. The guide was written for
+30. **A tool with a `private` input learns whether the chat is private.** Ideas, reminders and
+    brainstorming sessions from a private chat are marked for good, and shown to a cloud model only as
+    "(private)" or as a number.
+31. **The advisor works only with a local model,** because it deals with the most personal things. It
+    remembers only what the owner approves, word for word.
+32. **The briefing is put together without a model,** so it cannot leave out or invent an appointment.
+33. **Sentences never drop a part they do not understand.** If a pattern would lose a date, there is no
+    pattern, and a model gets the sentence.
+34. **The Discord bot is P.A.G.E's own,** not the plugin of the build guide. The guide was written for
     a brain that is a separate program. It is an adapter that the discord module switches on and off.
-31. **The bot also works on the owner's server,** when mentioned and in voice calls, not only in direct
+35. **The bot also works on the owner's server,** when mentioned and in voice calls, not only in direct
     messages. It still obeys one user ID only.
-32. **It speaks only when alone with the owner,** because answers can be personal. With others in the
+36. **It speaks only when alone with the owner,** because answers can be personal. With others in the
     call it needs to be called by name, and answers in writing.
-33. **Speech runs on P.A.G.E's own machine:** Moonshine listens and a Piper voice speaks, both through
+37. **Speech runs on P.A.G.E's own machine:** Moonshine listens and a Piper voice speaks, both through
     `sherpa-onnx`. That costs nothing, and no recording leaves the machine or is stored. In a test on
     generated speech, a listening model four times as large was not clearly better.
-34. **P.A.G.E reads voice packets itself.** discord.py cannot, the usual extension does not support the
+38. **P.A.G.E reads voice packets itself.** discord.py cannot, the usual extension does not support the
     end-to-end encryption that Discord requires since March 2026, and Pycord's support for it is not
     released. It relies on inner parts of discord.py, so that library stays on version 2.7.
-35. **New optional dependencies:** `discord.py[voice]`, and `sherpa-onnx` with `numpy`. Everything else
+39. **New optional dependencies:** `discord.py[voice]`, and `sherpa-onnx` with `numpy`. Everything else
     works without them.
 
 ## Findings for later phases (checked December 2026)

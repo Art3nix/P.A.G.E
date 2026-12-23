@@ -3,9 +3,13 @@
 Personal Assistant Generally Essential: a single-user assistant with its own core and data, and
 replaceable interfaces.
 
-**Status:** Phase 1 in progress. There is a focus timer with a web page, typed commands that need no
-model, and a chat with a local model through Ollama or a cloud model through Gemini. A Discord bot
-reads messages and talks in voice calls. More modules come next.
+**Status:** an assistant to chat with, on a web page or on Discord, also in voice calls. It catches
+ideas, reminds, briefs, brainstorms and gives advice. Fixed sentences work without any model. For the
+rest, a local model through Ollama comes first, and Google's Gemini helps if you allow it. Private
+talk stays local. So far it was tested only with stand-ins for the models and for Discord.
+
+Try "idea: a tea club", "remind me in 20 minutes to call Ada", "what should I do today", "brainstorm
+about a tea club" or "I need some advice".
 
 ## Try it
 

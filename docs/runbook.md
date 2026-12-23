@@ -89,6 +89,9 @@ page discord                      # runs until stopped
 Now write "how much time is left" to the bot in a direct message. For a call, join a voice channel on
 your server, then write "join me". "Leave the call" ends it, and so does leaving the channel yourself.
 
+Write or say "private on" to keep cloud models out of the conversation, and "private off" to end that.
+It is off again after a restart. Discord itself can always read what is written there.
+
 Hearing and speaking needs about 400 MB of free memory. Without the `speech` extra or its download, the
 bot only reads and writes. To keep it running, use a systemd service next to the one for `page web`:
 

@@ -15,7 +15,15 @@ from page.core.registry import Register, Registry
 from page.core.router import Router
 
 # One line per module: the name of its folder in page/modules.
-MODULES: tuple[ModuleSource, ...] = (installed("focus"), installed("discord"))
+MODULES: tuple[ModuleSource, ...] = (
+    installed("briefing"),
+    installed("reminders"),
+    installed("ideas"),
+    installed("brainstorm"),
+    installed("advisor"),
+    installed("focus"),
+    installed("discord"),
+)
 
 
 def build_router(settings: Settings, clock: Clock) -> Router:

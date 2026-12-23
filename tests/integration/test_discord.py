@@ -111,7 +111,10 @@ class Talk:
 
 @asynccontextmanager
 async def connected(
-    folder: Path, clock: FakeClock, local: ModelProvider | None = None
+    folder: Path,
+    clock: FakeClock,
+    local: ModelProvider | None = None,
+    cloud: ModelProvider | None = None,
 ) -> AsyncGenerator[Talk]:
     speech = FakeSpeech()
     settings = Settings(data_dir=folder, discord_owner_id=OWNER, discord_server_id=SERVER)
@@ -119,7 +122,7 @@ async def connected(
     modules = Modules(settings, clock, with_call(link))
     modules.migrate()
     runner = ToolRunner(modules)
-    router = Router(modules.database, clock, local)
+    router = Router(modules.database, clock, local, cloud)
     chat = Chat(modules, runner, InstantRoute(modules, runner), router, start=run_now)
     async with running() as server:
         talk = Talk(server, modules, speech)
@@ -220,6 +223,30 @@ def test_a_delete_waits_for_the_owners_button(tmp_path: Path, clock: FakeClock) 
                 talk.server.sent.clear()
             await talk.server.write("how much did I focus today")
             assert await talk.answers() == ["No focus sessions today yet."]
+
+    with running_model(FakeOllama(brain)) as fake:
+        run(work(fake))
+
+
+def test_private_keeps_the_cloud_out(tmp_path: Path, clock: FakeClock) -> None:
+    def brain(request: Request) -> Reply:
+        del request
+        return text("Hello.")
+
+    async def work(fake: FakeOllama) -> None:
+        # The stand-in plays the cloud model here, and there is no local one.
+        cloud = OllamaProvider(fake.url, MODEL)
+        async with connected(tmp_path, clock, cloud=cloud) as talk:
+            await talk.server.write("Private on.")
+            assert (await talk.answers())[0].startswith("Private is on.")
+            await talk.server.write("how are you")
+            await talk.answers()
+            assert fake.requests == []
+            await talk.server.write("turn off private mode")
+            assert await talk.answers() == ["Private is off."]
+            await talk.server.write("hello there")
+            assert (await talk.answers())[0].startswith("Hello.")
+            assert "how are you" not in str(fake.requests)
 
     with running_model(FakeOllama(brain)) as fake:
         run(work(fake))
