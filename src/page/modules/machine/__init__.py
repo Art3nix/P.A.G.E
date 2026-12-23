@@ -29,5 +29,8 @@ def register(registry: Registry, machine: Machine) -> None:
     add_tools(registry, service)
     add_command(registry, service)
     registry.add_job(Job("machine_look", service.look, every=timedelta(minutes=1)))
-    registry.add_signals(service.signals)
+    registry.add_signals(
+        service.signals,
+        {"done": "a long job has finished", "stuck": "a long job may be stuck"},
+    )
     registry.add_tile(service.tile)

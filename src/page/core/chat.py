@@ -249,6 +249,9 @@ class Chat:
             self._turn = turn
             self._say(Who.OWNER, text)
             self._history.append(Message(Role.OWNER, text, private=turn.private))
+        if self._is_slow(text):
+            self._start(lambda: self._work_without_model(text, turn))
+            return
         try:
             answered = self._answer_instantly(text, turn)
         except BaseException:
@@ -336,6 +339,20 @@ class Chat:
             self._changes += 1
         self._end(turn, Who.PAGE, reply.text, "instant")
         return True
+
+    def _is_slow(self, text: str) -> bool:
+        """Whether this needs no model, but still too long to wait for."""
+        name = self._instant.tool_for(text)
+        return name is not None and self._modules.tool(name).slow
+
+    def _work_without_model(self, text: str, turn: _Turn) -> None:
+        try:
+            if self._answer_instantly(text, turn):
+                return
+        except Exception as error:
+            log_failure("chat.instant", type(error).__name__)
+        # Its module was switched off a moment ago.
+        self._work(turn)
 
     def _work(self, turn: _Turn) -> None:
         """Go back and forth between the model and the tools until there is an answer."""

@@ -1,9 +1,9 @@
 """The actions module: things that P.A.G.E may do on this computer, from a list by the owner."""
 
 from page.core.ports import Starter
+from page.core.programs import ActionsInFile
 from page.core.registry import Registry
 from page.modules.actions.cli import add_command
-from page.modules.actions.repository import ActionsInFile
 from page.modules.actions.service import ActionService
 from page.modules.actions.tools import add_tools
 

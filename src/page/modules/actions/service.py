@@ -8,9 +8,9 @@ from typing import Protocol
 
 from page.core.errors import PageError
 from page.core.ports import Starter
+from page.core.programs import Action
 from page.core.registry import Shortcut
 from page.modules.actions.models import (
-    Action,
     ActionDone,
     ActionInfo,
     ActionList,

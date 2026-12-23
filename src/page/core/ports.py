@@ -3,7 +3,10 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from enum import StrEnum
 from typing import Protocol
+
+from pydantic import BaseModel, Field
 
 
 class Clock(Protocol):
@@ -232,3 +235,64 @@ class FolderReader(Protocol):
         means that this file will not work until it changes.
         """
         ...
+
+
+class OrderKind(StrEnum):
+    """All that the owner's laptop can be asked to do."""
+
+    RUN = "run"
+    """Start an action from the list on the laptop. The text is its name."""
+    RUN_APPROVED = "run_approved"
+    """The same, and the owner approved it. The laptop insists on this if the action asks first."""
+    LOOK = "look"
+    """Answer a question about what is on the screen. The text is the question."""
+
+
+class Order(BaseModel):
+    """One thing that the laptop should do now."""
+
+    id: int
+    kind: OrderKind
+    text: str
+
+
+class OrderResult(BaseModel):
+    """What came of an order."""
+
+    id: int
+    worked: bool
+    text: str = Field(max_length=8000)
+
+
+class LaptopAction(BaseModel):
+    """An action that the owner wrote down on the laptop."""
+
+    name: str = Field(min_length=2, max_length=60)
+    asks: bool = False
+    does: str = Field(default="", max_length=1000)
+    """The program that would start, for the approval question."""
+
+
+class LaptopReport(BaseModel):
+    """What the laptop says about itself."""
+
+    actions: list[LaptopAction] = Field(default_factory=list[LaptopAction], max_length=100)
+    can_look: bool = False
+    status: list[str] = Field(default_factory=list[str], max_length=20)
+    """How it is doing, one fact per line."""
+    problem: str = Field(default="", max_length=500)
+    """What is wrong with the setup there, if anything."""
+
+
+class LaptopDoor(Protocol):
+    """Where the owner's laptop asks for orders. P.A.G.E itself never connects to the laptop."""
+
+    def report(self, report: LaptopReport) -> None:
+        """Note that the laptop is there, and what it can do."""
+        ...
+
+    def take(self) -> Order | None:
+        """The next order, or None. The same order is given out only once."""
+        ...
+
+    def finish(self, result: OrderResult) -> None: ...

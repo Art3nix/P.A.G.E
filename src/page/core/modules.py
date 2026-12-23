@@ -23,7 +23,7 @@ from page.core.errors import PageError
 from page.core.logging import log_failure
 from page.core.migrations import Migration, load_migrations, migrate, pending_migrations
 from page.core.outbox import Outbox
-from page.core.ports import Clock
+from page.core.ports import Clock, LaptopDoor
 from page.core.provider import ModelProvider
 from page.core.registry import (
     Command,
@@ -51,6 +51,7 @@ BUILT_IN_COMMANDS = frozenset(
         "discord",
         "doctor",
         "key",
+        "laptop-key",
         "migrate",
         "module",
         "restore",
@@ -139,6 +140,11 @@ class Modules:
             if module.state is State.ON and module.registry is not None
         ]
 
+    @property
+    def laptop(self) -> LaptopDoor | None:
+        """Where the owner's laptop asks for orders, if a working module has any."""
+        return next((registry.laptop for registry in self.active if registry.laptop), None)
+
     def tool(self, name: str) -> Tool[BaseModel]:
         """Find a tool by name, or raise the reason why it cannot be used."""
         registry = self._owner(lambda registry: name in registry.tools)
@@ -221,8 +227,24 @@ class Modules:
                 except Exception as error:
                     log_failure("module.signals", type(error).__name__)
                     continue
-                found += [replace(item, key=f"{registry.module}.{item.key}") for item in signals]
+                name = registry.module
+                found += [
+                    replace(
+                        item,
+                        key=f"{name}.{item.key}",
+                        event=f"{name}.{item.event}" if item.event else "",
+                    )
+                    for item in signals
+                ]
         return found
+
+    def events(self) -> dict[str, str]:
+        """The kinds of events that schedules can wait for, with what each means."""
+        return {
+            f"{registry.module}.{name}": text
+            for registry in self.active
+            for name, text in registry.events.items()
+        }
 
     def shortcuts(self) -> list[tuple[Shortcut, ShortcutSource]]:
         """The names that the owner can use now."""
@@ -348,6 +370,7 @@ class Modules:
                 self.sections,
                 self.model,
                 self.signals,
+                self.events,
                 lambda: self.sentences,
                 self.back_up,
             )

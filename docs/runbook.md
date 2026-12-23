@@ -59,6 +59,15 @@ P.A.G.E speaks up when something matters, but not between 22:00 and 7:30. Change
 23:00 to 8:00". "Leave me alone for 2 hours" and "you can talk again" work at any time. To end it for
 good, run `page module off initiative`.
 
+## Schedules
+
+"Run good morning every weekday at 7:30" lets P.A.G.E do that by itself, while `page web` runs. Any sentence
+that works without a model is fine, such as "run system status every monday at 9:00". For an agent, write
+"run let the researcher work in tea shop on new competitors every monday at 8:00".
+
+To wait for an event, ask a model: "whenever a long job finishes, make a backup". "Show my schedules" lists
+them, and "pause schedule 2" and "resume schedule 2" do what they say.
+
 ## Memory
 
 It remembers everyday things by itself and shows them on the dashboard for a day, with an Undo button.
@@ -106,7 +115,34 @@ page actions check      # shows what is in it
 
 Edit the file. Each action has a `name`, the program with its arguments in `run`, and optionally `says` and
 `"ask": true` to be asked each time. The examples are for P.A.G.E in WSL on a Windows laptop. P.A.G.E
-runs programs on the machine where `page web` runs, and on no other.
+runs these programs on the machine where `page web` runs. For your laptop, see the next part.
+
+## Laptop
+
+If P.A.G.E runs on a server, a small program lets it start programs on your laptop and look at its screen.
+The laptop needs an address of P.A.G.E with HTTPS, through your private network. It opens no port itself.
+
+1. Where P.A.G.E runs: `page laptop-key` shows the key.
+2. On the laptop, install [uv](https://docs.astral.sh/uv/), copy this repository there, and in its folder:
+
+   ```sh
+   uv sync --locked --no-dev --extra laptop
+   uv run --no-dev page-laptop connect https://your-page-address    # asks for the key
+   uv run --no-dev page-laptop example    # writes actions.json into .page-laptop in your home folder
+   uv run --no-dev page-laptop check
+   uv run --no-dev page-laptop            # works until stopped
+   ```
+
+3. Edit `actions.json` there. It has the same form as above. To open an app or a web page on Windows, start
+   it with `cmd.exe`, `/c`, `start`, `""`, as in the examples. A program that stays open is otherwise ended
+   after 20 seconds.
+4. For questions about the screen, install Ollama on the laptop, download a model that can see, such as
+   `qwen3-vl:4b`, and run `connect` again with `--model qwen3-vl:4b`.
+5. To start it with Windows, press Windows+R, open `shell:startup`, and put a shortcut to
+   `.venv\Scripts\page-laptop-hidden.exe` there.
+
+Then say "laptop status", "open the browser" or "what's on my screen". `page laptop-key --new` locks the
+laptop out at once.
 
 ## Use a local model
 
@@ -288,6 +324,8 @@ To rehearse, set `PAGE_DATA_DIR` to an empty folder and restore there.
 | The browser gave me no microphone | Allow it in the browser, and open the page at `127.0.0.1` |
 | ... has a mistake at ... Nothing can run | Correct `actions.json`, then run `page actions check` |
 | The search service refused the key | Run `page search-key` again, then restart `page web` |
+| Your laptop is not connected right now | Start `page-laptop` there. `page-laptop check` says what is wrong |
+| This is not the key from `page laptop-key` | Run `page-laptop connect` again with the current key |
 | Port ... is taken | `page web` is already running, or set another `PAGE_WEB_PORT` |
 | Ollama cannot be reached | Ollama is not running, or `PAGE_OLLAMA_URL` is wrong |
 | Ollama does not have the model | Download it with `ollama pull`, or correct `PAGE_OLLAMA_MODEL` |

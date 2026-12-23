@@ -24,6 +24,8 @@ flowchart TD
     folders[files: reads folders and PDFs]
   end
   webpage --> web
+  companion[page-laptop, a program on the laptop] -- asks for orders --> web
+  companion --> screen[(Ollama on the laptop, for the screen)]
   discordapp --> discord
   discord --> chat & speech
   app[app: lists the modules]
@@ -45,6 +47,8 @@ flowchart TD
     documents[files: answers from your files]
     memory[memory] & world[world: weather, news] & computer[machine: status, long jobs]
     actions[actions] & protocols[protocols] & initiative[initiative: speaks first]
+    schedules[schedules: does things by itself]
+    laptop[laptop: programs and the screen there]
     calls[discord: join or leave a call]
   end
   file[(page.sqlite3)]
@@ -65,9 +69,10 @@ flowchart TD
   cli --> app
   cli --> web & discord
   web --> chat & runner & speech
+  web -. passes on reports and results .-> laptop
   chat --> transcript
   transcript --> db
-  protocols -. sentences .-> instant
+  protocols & schedules -. sentences .-> instant
   chat --> instant
   chat --> runner
   chat --> router
@@ -376,7 +381,10 @@ flowchart LR
   jobs --> initiative[initiative: every minute]
   signals[signals of all modules: ice, a finished job, a meeting soon] --> initiative
   initiative -- new, and not a quiet hour --> notifier
+  jobs --> schedules[schedules: every 30 seconds]
+  signals --> schedules
   job --> notifier[notifier of that module]
+  schedules --> notifier
   notifier --> outbox[(outbox: core_notices)]
   outbox --> page[web page]
   outbox --> discord[Discord]
@@ -399,10 +407,51 @@ Modules never import each other. They meet in the core, which copes with any of 
 | notice something worth saying | `add_signals` | Any module that asks `context.signals()`, which is `initiative` |
 | let names chosen by the owner run its tools | `add_shortcuts` | `InstantRoute` and the dashboard |
 | run sentences as if they were typed | `context.sentences()` | The module, which is `protocols` |
+| give orders to the owner's laptop | `set_laptop` | The web server, which the laptop asks. The module is `laptop` |
 | make a backup | `context.back_up` | The module, which is `machine` |
 | send a message by itself | `context.notifier` | `Outbox` |
 | work regularly | `add_job` | `JobRunner` |
 | use a language model itself | `context.model` | The module |
+
+## How P.A.G.E reaches your laptop
+
+P.A.G.E may run on a server. It never connects to the laptop. A small program there, `page-laptop`, asks
+for work again and again, so the laptop opens no port.
+
+```mermaid
+sequenceDiagram
+  actor you as You
+  participant page as chat
+  participant module as module laptop
+  participant web as web server
+  participant laptop as page-laptop
+  participant ollama as Ollama on the laptop
+  laptop->>web: how I am, and which actions I have
+  Note over web,laptop: the question stays open for up to 25 seconds
+  you->>page: what's on my screen?
+  page->>module: laptop_look
+  module->>module: write the order into the database
+  web->>module: is there an order?
+  web-->>laptop: look, with your question
+  laptop->>ollama: a picture of the screen
+  ollama-->>laptop: a description
+  laptop->>web: the description
+  web->>module: result
+  module-->>page: the description
+  page-->>you: You are reading a recipe for scones.
+```
+
+What keeps this safe:
+
+- **There are only two kinds of orders:** start an action from the list on the laptop, and look at the
+  screen. There is no order that carries a command or a file, so a stolen server cannot send one.
+- **The list belongs to the laptop.** `page-laptop` reads `actions.json` for each order. If an action has
+  `"ask": true`, it starts only with an order that says that the owner approved it.
+- **The picture never leaves the laptop.** Only the description does, and that is private, so no cloud
+  model sees it.
+- **The laptop has its own key.** It opens only the two addresses for the laptop. The connection must use
+  HTTPS, unless both are on the same computer.
+- **Orders are short-lived.** One that the laptop does not take within 10 seconds is withdrawn.
 
 ## The database
 
@@ -421,7 +470,7 @@ flowchart LR
     p[projects_items, projects_files, projects_tasks, projects_roles]
     m[memory_topics, memory_facts]
     d[files_folders, files_documents, files_passages]
-    more[one or more tables each: world, machine, protocols, initiative, ...]
+    more[one or more tables each: world, machine, protocols, initiative, laptop, ...]
     c[calendar_events, calendar_status]
     t[thinking_...]:::later
   end
@@ -452,6 +501,7 @@ moment.
 | --- | --- | --- |
 | `page web` | Runs the web page, for this machine only | `serve` |
 | `page key` | Shows the sign-in key of the web page. `--new` replaces it | `sign_in_key` |
+| `page laptop-key` | Shows the key that connects the laptop, and creates it. `--new` replaces it at once | `laptop_key` |
 | `page discord` | Answers on Discord until stopped. `--set-token` stores the bot token, `--download-speech` fetches the speech models | `serve` |
 | `page cloud-key` | Stores the key for Gemini | `save_key` |
 | `page search-key` | Stores the key for web search by agents | `save_search_key` |
@@ -469,6 +519,14 @@ moment.
 | `page doctor` | Checks health and changes nothing | `examine` |
 | `page backup <folder>` | Copies the live database into a new file | `back_up` |
 | `page restore <file>` | Restores a backup, never overwriting a database | `restore` |
+
+These run on the laptop, not where P.A.G.E runs:
+
+| Command | What it does | Main function |
+| --- | --- | --- |
+| `page-laptop connect <address>` | Stores the address of P.A.G.E and the laptop's key. `--model` names the model that looks at the screen | `run` in `adapters/laptop/companion.py` |
+| `page-laptop example`, `check` | Creates the list of actions, or shows it and tries the connection | `ActionsInFile`, `Companion` |
+| `page-laptop` | Does orders until stopped. `page-laptop-hidden` is the same without a window | `serve` |
 
 The [runbook](runbook.md) shows when to use them.
 
@@ -502,6 +560,7 @@ It listens on this machine only. Reaching it from another device needs a private
 | `HOST` | The only address it listens on, `127.0.0.1` | `serve`, `cli` |
 | `TIME_LIMIT_SECONDS`, `VOICE_LIMIT_SECONDS` | How long the page waits for one answer, and for hearing or speaking | This file |
 | `LARGEST_BODY` | The largest request it accepts | This file |
+| `LAPTOP_WAITS_SECONDS` | How long the laptop's question for work stays open | This file |
 
 | Address | What it does | Passes to |
 | --- | --- | --- |
@@ -523,6 +582,8 @@ It listens on this machine only. Reaching it from another device needs a private
 | `POST /api/tools/<name>` | Runs one tool. Answers 409 with the exact effect if it needs approval | `ToolRunner` |
 | `POST /api/modules/<name>` | Switches a module on or off | `Modules` |
 | `GET /modules/<name>/panel.js` | The panel of a module that is on | `Registry.panel` |
+| `POST /api/laptop/orders` | With the laptop's key: takes its report and answers with the next order, or with none after a while | `Modules.laptop` |
+| `POST /api/laptop/results` | With the laptop's key: takes what came of an order | `Modules.laptop` |
 
 The files in `adapters/web/static/` are the page: `index.html` is the structure, `page.css` the look,
 and `page.js` the behaviour. `page.js` loads the panel of each module and gives it four functions:
@@ -619,7 +680,8 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `save_secret`, `read_secret` | Store a key in a file that only this user can read, and refuse one that others can read | `gemini`, `internet/web` |
+| `save_secret`, `read_secret` | Store a key in a file that only this user can read, and refuse one that others can read | `gemini`, `internet/web`, `companion` |
+| `is_open_to_others` | Whether other users could read a file. On Windows the folder of the user is closed anyway, so nothing is checked there | This file, `discord/access` |
 
 ### `adapters/models/stream.py`: reading an answer as it is written
 
@@ -641,7 +703,7 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `OllamaProvider` | Sends the conversation to Ollama and passes the answer on as it arrives. Refuses models that Ollama would run in its own cloud | `build_router` |
+| `OllamaProvider` | Sends the conversation to Ollama and passes the answer on as it arrives. Refuses models that Ollama would run in its own cloud. `look` asks about a picture | `build_router`, `Screen` |
 | `SILENCE_SECONDS` | How long the model may say nothing | This file |
 | `CONTEXT_TOKENS` | How much text the model can take in at once. `LOCAL_ROOM` in `core/chat.py` must fit into it | This file, tests |
 
@@ -682,8 +744,8 @@ for private use.
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `LocalMachine` | A `Machine` that only looks: `vitals` for load, memory, disk, graphics cards and battery, `file_end` for the end of a log | `app` |
-| `LocalStarter` | A `Starter`. Runs one program with fixed arguments and without a shell, so nothing in them is interpreted | `app` |
+| `LocalMachine` | A `Machine` that only looks: `vitals` for load, memory, disk, graphics cards and battery, `file_end` for the end of a log | `app`, `companion` |
+| `LocalStarter` | A `Starter`. Runs one program with fixed arguments and without a shell, so nothing in them is interpreted | `app`, `companion` |
 | `LONGEST_END`, `START_LIMIT_SECONDS` | How much of a log it reads, and how long a program may take | This file |
 
 ### `adapters/files/local.py`: folders on this computer
@@ -704,6 +766,37 @@ files whose name sounds like a password list, everything too large, and P.A.G.E'
 | --- | --- | --- |
 | `read_pages` | Returns the pages that hold text, with their numbers | `LocalFolders`, through a process |
 | `MOST_PAGES` | It stops after 2,000 pages | This file |
+
+### `adapters/laptop/companion.py`: the program on the laptop
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `main`, `run` | The command `page-laptop`: `connect`, `example`, `check`, or nothing to start working | The installed command |
+| `serve` | Asks for orders until stopped. After a lost connection it waits longer each time, up to a minute | `run` |
+| `Companion` | `report` says which actions there are and how the laptop is. `do` carries out one order, and turns every failure into an answer | `serve` |
+| `CompanionSettings` | The address of P.A.G.E and the model for the screen, as stored | This file |
+| `Sight` | The interface of anything that answers questions about the screen | `Companion`; implemented by `Screen` |
+| `WINDOWS_EXAMPLE` | The examples that `page-laptop example` writes | `run` |
+| `FOLDER`, `SETTINGS_NAME`, `KEY_NAME` | `.page-laptop` in the home folder, and the files in it next to `actions.json` | This file |
+| `LONGEST_RESULT`, `LONGEST_PAUSE` | The longest answer, and the longest wait between two tries | This file |
+
+### `adapters/laptop/link.py`: the laptop's side of the connection
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `PageLink` | `ask` sends a report and waits for an order, `answer` sends a result. It follows no redirect, so the key goes nowhere else | `companion` |
+| `checked_address` | Refuses an address without HTTPS, unless it is this computer | `PageLink`, `companion` |
+| `ANSWER_SECONDS` | How long it waits for P.A.G.E | This file |
+
+### `adapters/laptop/screen.py`: looking at the screen
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `Screen` | Takes a picture, asks the model about it and keeps nothing | `companion` |
+| `take_picture` | The main screen as a small JPEG picture | `Screen` |
+| `can_take_pictures` | Whether Pillow is installed | `companion` |
+| `OLLAMA_HERE` | Ollama on the same computer. Not a setting, so that the picture cannot go elsewhere | `Screen` |
+| `LONGEST_SIDE` | How far the picture is shrunk | This file |
 
 ### `adapters/calendars/icloud.py`: the iCloud calendar
 
@@ -726,14 +819,16 @@ It sends only requests that read, and sends the password only to addresses of iC
 | `cookie_value` | What a signed-in browser holds instead of the key | `create_app` |
 | `is_signed_in` | Whether a request has that cookie | `create_app` |
 | `is_from_the_page` | Whether a change came from our page and not from another website | `create_app` |
-| `COOKIE`, `KEY_NAME` | The names of the cookie and of the key file | `create_app`, this file |
+| `laptop_key`, `replace_laptop_key` | The same two for the laptop's own key. A new one counts at once | `cli` |
+| `is_the_laptop` | Whether a request has the laptop's key. Always no until there is one | `create_app` |
+| `COOKIE`, `KEY_NAME`, `LAPTOP_KEY_NAME` | The names of the cookie and of the key files | `create_app`, this file |
 | `RECORDING` | The type of content of a recording, which a foreign website cannot send unnoticed | `create_app` |
 
 ### `core/modules.py`: loads the modules
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `Modules` | Loads every module on its own and gives access to those that work. `all` lists them, `tool` and `command` find something by name, `migrate`, `switch` and `purge` change things, `leftovers` finds data of removed modules, `refresh` notices changes by another process, and `guidance`, `recall`, `sections`, `tiles`, `signals` and `shortcuts` collect what modules add. `back_up` makes a backup for them | Everything outside modules |
+| `Modules` | Loads every module on its own and gives access to those that work. `all` lists them, `tool` and `command` find something by name, `migrate`, `switch` and `purge` change things, `leftovers` finds data of removed modules, `refresh` notices changes by another process, and `guidance`, `recall`, `sections`, `tiles`, `signals`, `events` and `shortcuts` collect what modules add. `back_up` makes a backup for them. `laptop` is where the laptop asks for orders, if a module offers that | Everything outside modules |
 | `ModuleSource` | A module's name and how to import it | `app`, tests |
 | `installed` | The source of a module in `src/page/modules/` | `app` |
 | `Module` | One module with its state, its registry and the reason if it failed | `cli`, `web`, `doctor` |
@@ -746,16 +841,16 @@ It sends only requests that read, and sends the password only to addresses of iC
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `Registry` | Collects what one module adds: `add_migrations`, `add_tool`, `add_phrase`, `add_command`, `add_job`, `add_guidance`, `add_recall`, `add_section`, `add_tile`, `add_signals`, `add_shortcuts`, `set_topic` and `set_panel` | Modules, `Modules` |
-| `Context` | What a module builds its service from: settings, clock, a database locked to its tables, its notifier, all briefing sections and signals, the typed sentences, a way to make a backup, and a model if there is one | Modules |
+| `Registry` | Collects what one module adds: `add_migrations`, `add_tool`, `add_phrase`, `add_command`, `add_job`, `add_guidance`, `add_recall`, `add_section`, `add_tile`, `add_signals`, `add_shortcuts`, `set_topic`, `set_laptop` and `set_panel` | Modules, `Modules` |
+| `Context` | What a module builds its service from: settings, clock, a database locked to its tables, its notifier, all briefing sections and signals, the kinds of events, the typed sentences, a way to make a backup, and a model if there is one | Modules |
 | `Guidance` | Instructions for the chat model, and whether the conversation needs a strong model or must stay private. `Modules` adds which module says so | Modules, `chat` |
 | `Section` | One module's part of the briefing | Modules |
 | `Tile`, `Row`, `Button`, `Place` | One module's part of the dashboard: rows of facts, perhaps with a button, on the side about the owner or about the world | Modules, `server` |
-| `Signal` | Something the owner may want to hear about unasked. The same key is told once. An urgent one also comes in quiet hours | Modules, `initiative` |
+| `Signal` | Something the owner may want to hear about unasked. The same key is told once. An urgent one also comes in quiet hours. With an `event` name, schedules can wait for it, and a `silent` one is only for them | Modules, `initiative`, `schedules` |
 | `Shortcut`, `ShortcutSource` | A name that runs a tool, such as "good night", and how the result is worded | `protocols`, `actions`, `InstantRoute` |
 | `Reply` | The answer to a typed sentence, and which tool ran | `InstantRoute`, `chat` |
 | `Sentences` | The interface for running typed sentences | `protocols`; implemented by `InstantRoute` |
-| `Tool` | An action: input model, handler, access level, what it would do if it needs approval, whether it is private, and whether a model always gets it | Modules, `runner`, `toolbox` |
+| `Tool` | An action: input model, handler, access level, what it would do if it needs approval, whether it is private or slow, and whether a model always gets it | Modules, `runner`, `toolbox` |
 | `Sourced` | A result that can name where it comes from. The chat shows that, even if the model forgets to | `files`, `chat` |
 | `Topic` | What a module is for, in one line, and the owner's words that point to it. Set with `set_topic` | Modules, `toolbox` |
 | `Access` | `READ`, `ADD` or `NEEDS_APPROVAL`: whether the owner must approve a call | `Tool`, `runner` |
@@ -787,11 +882,21 @@ It sends only requests that read, and sends the password only to addresses of iC
 | `ToolRunner` | `run` finds a tool, checks the input and the approval, logs, and turns a crash into a short error. Every caller goes through it | `web`, `chat`, `instant` |
 | `ApprovalRequiredError` | Says that the owner must approve a call, and exactly what it would do | `ToolRunner`, `chat`, `web` |
 
+### `core/programs.py`: the list of programs that may start
+
+There is one on the machine that P.A.G.E runs on, and one on the laptop.
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `ActionsInFile` | Reads the file each time, so changes count at once. `write_example` creates it, and never replaces one | The actions module, `companion` |
+| `Action`, `ActionFile`, `ActionName` | One action as the owner wrote it, the whole file, and what a name may look like | This file, the actions module, `companion` |
+| `EXAMPLE`, `FILE_NAME` | The examples for P.A.G.E inside Linux on a Windows laptop, and `actions.json` | This file |
+
 ### `core/chat.py`: the conversation
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `Chat` | `send` takes a message and tries the instant route, then the models that the router lists. `view` shows where things stand, `decide` answers an approval, `set_private` keeps what follows local, `ask_cloud` puts the last question to a cloud model too, `stop` and `clear` do what they say | `web`, `cli` |
+| `Chat` | `send` takes a message and tries the instant route, then the models that the router lists. A slow tool runs in the background even without a model. `view` shows where things stand, `decide` answers an approval, `set_private` keeps what follows local, `ask_cloud` puts the last question to a cloud model too, `stop` and `clear` do what they say | `web`, `cli` |
 | `Transcript` | The interface of what keeps the conversation | `Chat`; implemented by `StoredTranscript` |
 | `ChatView`, `Line`, `Who` | What the page shows: lines by the owner, the assistant, a tool or a problem | `web`, `cli` |
 | `Approval` | A call that waits for the owner, with its exact effect | `ChatView` |
@@ -947,6 +1052,7 @@ rules, so there is nothing to train.
 | `Machine`, `Vitals`, `GraphicsCard`, `FileEnd` | The interface of the computer that P.A.G.E runs on, and what it tells | `MachineService`; the real one is `LocalMachine` |
 | `FolderReader`, `FoundFile`, `FilePage` | The interface of anything that lists and reads folders, and what it returns. Another computer can become a second one | `FileService`; the real one is `LocalFolders` |
 | `Starter` | The interface of anything that starts a program | `ActionService`; the real one is `LocalStarter` |
+| `LaptopDoor`, `LaptopReport`, `LaptopAction`, `Order`, `OrderKind`, `OrderResult` | The interface that the web server passes the laptop's words to, and what the two sides tell each other | `server`, `companion`; implemented by `LaptopService` |
 | `PageError` | An expected failure: a code for the log and a message for people | Everything |
 
 ## Inside a module
@@ -1421,7 +1527,7 @@ cancel its task first.
 | `projects_rename_file` | Renames a file. A `/` in the name puts it in a folder | None | add |
 | `projects_keep_file` | Accepts a draft as a normal file | None | add |
 | `projects_delete_file` | Deletes a file | None | needs approval |
-| `projects_delegate` | Hands a task to an agent | None | add |
+| `projects_delegate` | Hands a task to an agent | "let the researcher work in tea shop on new competitors" | add |
 | `projects_agents` | Shows the latest tasks of all projects | "what are my agents doing" | read |
 | `projects_cancel` | Stops a task | None | add |
 | `projects_roles` | Lists the roles | "which roles are there" | read |
@@ -1787,7 +1893,7 @@ It does not touch the job itself, so any program that writes a log can be follow
 
 ## Module: actions
 
-Starts programs on the computer, such as locking it. Only what the owner wrote into `actions.json` in
+Starts programs on the computer that P.A.G.E runs on. For another computer, see the laptop module. Only what the owner wrote into `actions.json` in
 the data folder can run, exactly as it is written there.
 
 ```mermaid
@@ -1818,7 +1924,6 @@ file is refused if other users of the computer could change it.
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `NoInput`, `RunAction` | The inputs of the tools | `tools`, `service` |
-| `Action`, `ActionFile` | One action as the owner wrote it, and the whole file | `repository`, `service` |
 | `ActionInfo`, `ActionList`, `ActionDone` | The results | `service`, `tools` |
 
 ### `modules/actions/service.py`: the logic
@@ -1827,13 +1932,6 @@ file is refused if other users of the computer could change it.
 | --- | --- | --- |
 | `ActionService` | `overview`, `run` and `run_approved` for the tools, and `shortcuts` for the names | `tools`, `register` |
 | `Actions` | The interface of where the list is kept | `ActionService` |
-
-### `modules/actions/repository.py`: the file
-
-| Name | What it does | Used by |
-| --- | --- | --- |
-| `ActionsInFile` | Reads the file each time, so changes count at once. `write_example` creates it, and never replaces one | `register`, `cli` |
-| `EXAMPLE`, `FILE_NAME` | The examples for a Windows laptop, and `actions.json` | This file |
 
 ### `modules/actions/tools.py`: tools and sentences
 
@@ -1846,6 +1944,62 @@ file is refused if other users of the computer could change it.
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `add_command` | Adds `page actions` to the registry | `register` |
+
+## Module: laptop
+
+Starts programs on the owner's laptop and looks at its screen, also when P.A.G.E runs on a server.
+"How P.A.G.E reaches your laptop" above shows the whole way.
+
+```mermaid
+flowchart LR
+  ask["open the browser"] --> names[names from the laptop's last report]
+  names --> order[order in the database]
+  look["what's on my screen"] --> order
+  order --> wait{taken within 10 seconds?}
+  wait -- no --> gone[withdrawn: nothing was done]
+  wait -- yes --> result[wait for the result] --> answer[answer]
+```
+
+| Tool | What it does | Example sentence | Access |
+| --- | --- | --- | --- |
+| `laptop_status` | Says whether the laptop is connected, how it is and which actions it has | "laptop status" | read |
+| `laptop_run` | Runs an action there | Its name, such as "open the browser" | add |
+| `laptop_run_with_approval` | Runs one that has `"ask": true` | None, on purpose | needs approval |
+| `laptop_look` | Answers a question about the screen | "what's on my screen", "look at my screen and QUESTION" | read, private |
+
+- **Tables:** `laptop_report` with the last report, and `laptop_orders`, whose rows are deleted once they
+  are done.
+- **Dashboard:** how the laptop is, or that it is not connected.
+- **Other modules it uses:** none. A name can be a step of a protocol, if the action does not ask first.
+
+### `modules/laptop/models.py`: shapes
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `NoInput`, `RunOnLaptop`, `LookAtScreen` | The inputs of the tools | `tools`, `service` |
+| `LastReport`, `OrderState` | What the laptop said last, and how far an order is, as stored | `repository`, `service` |
+| `LaptopActionInfo`, `LaptopStatus`, `LaptopDone`, `ScreenSeen` | The results | `service`, `tools` |
+
+### `modules/laptop/service.py`: the logic
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `LaptopService` | A `LaptopDoor` for the web server: `report`, `take` and `finish`. For the tools: `status`, `run`, `run_approved` and `look`, which write an order and wait for its result. `shortcuts` and `tile` for the names and the dashboard | `tools`, `register` |
+| `Orders` | The interface of where orders are kept | `LaptopService` |
+| `AWAY_AFTER`, `TAKEN_WITHIN` | After how much silence the laptop counts as away, and how long an order waits for it | `LaptopService`, tests |
+| `RUN_SECONDS`, `LOOK_SECONDS` | How long a program and a look may take | `LaptopService` |
+
+### `modules/laptop/repository.py`: the tables
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `SqliteOrders` | Stores the report and the orders. Each order is given out once | `register` |
+
+### `modules/laptop/tools.py`: tools and sentences
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_tools` | Adds the tools and sentences above to the registry | `register` |
 
 ## Module: protocols
 
@@ -1981,6 +2135,82 @@ flowchart TD
 | `SqliteTold` | Reads and writes both tables | `register` |
 
 ### `modules/initiative/tools.py`: tools and sentences
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_tools` | Adds the tools and sentences above to the registry | `register` |
+
+## Module: schedules
+
+P.A.G.E does things by itself: a protocol every weekday at 7:30, a researcher every Monday, or a backup
+whenever a long calculation is done.
+
+```mermaid
+flowchart LR
+  job[job: every 30 seconds] --> due{a time has come?}
+  job --> event{an event happened?}
+  signals[signals of all modules] --> event
+  due -- yes --> sentence[run the sentence through core/instant]
+  event -- "new, and the words fit" --> sentence
+  sentence --> tools[tools of other modules]
+  tools --> message[the answer, as a message]
+```
+
+What runs is one sentence that works without a model, the same kind as a step of a protocol. So a schedule
+uses no quota, can do nothing that needs approval, and works with every module without knowing it. For an
+agent, there is the sentence "let the researcher work in PROJECT on TASK".
+
+| Tool | What it does | Example sentence | Access |
+| --- | --- | --- | --- |
+| `schedules_add` | Runs a sentence at a time, every day, on some days or once | "run good morning every weekday at 7:30" | add |
+| `schedules_add_trigger` | Runs a sentence whenever an event happens, perhaps only if its message contains some words | None: ask in your own words | add |
+| `schedules_events` | Lists the events to wait for | None | read |
+| `schedules_list` | Lists all schedules | "show my schedules" | read |
+| `schedules_switch` | Pauses one, or lets it go on | "pause schedule 2", "resume schedule 2" | add |
+| `schedules_delete` | Deletes one | None, on purpose | needs approval |
+
+| Event | When | From |
+| --- | --- | --- |
+| `calendar.soon` | An event starts soon | calendar |
+| `machine.done`, `machine.stuck` | A long job has finished, or may be stuck | machine |
+| `projects.draft` | An agent has finished a draft | projects |
+| `world.weather` | Ice, storm or thunder is coming | world |
+
+- **Times** are the owner's local ones, also after the clocks change. If P.A.G.E was off, a schedule still
+  runs up to 4 hours late, and is skipped after that.
+- **Quiet hours do not hold it back,** because the owner chose the time.
+- **Events** that were there before the schedule, or during a pause, do not count.
+- **Tables:** `schedules_items`, and `schedules_seen` for the events it has reacted to.
+- **Dashboard:** what runs within a day.
+- **Other modules it uses:** none by name. It gets sentences, signals and events from the core.
+
+### `modules/schedules/models.py`: shapes
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `AddSchedule`, `AddTrigger`, `ChosenSchedule`, `SwitchSchedule`, `ListSchedules`, `NoInput` | The inputs of the tools | `tools`, `service` |
+| `Every` | On which days: `ONCE`, `DAY`, `WEEKDAY`, `WEEKEND` or one day of the week | All files here |
+| `Switch` | `PAUSE` or `RESUME` | `SwitchSchedule` |
+| `Schedule` | A schedule as stored, with either a time or an event | `service`, `repository` |
+| `ScheduleView`, `ScheduleList`, `EventView`, `EventList`, `Deleted` | The results | `service`, `tools` |
+| `HIDDEN`, `A_CLOCK_TIME` | What stands for a private sentence, and how a time of day looks | `service`, `tools` |
+
+### `modules/schedules/service.py`: the logic
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `ScheduleService` | One method per tool: `add`, `add_trigger`, `events`, `overview`, `switch` and `delete`, plus `describe_delete` for the approval question. `run_due` is the job, and `tile` is for the dashboard | `tools`, `register` |
+| `Schedules` | The interface of where schedules are kept | `ScheduleService` |
+| `STILL_USEFUL`, `REMEMBER`, `MOST_SCHEDULES` | How late one may run, how long events are remembered, and how many there can be | This file |
+| `ADDING` | The tools that a schedule must not run, so that none can add another | This file |
+
+### `modules/schedules/repository.py`: the tables
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `SqliteSchedules` | Reads and writes both tables. A change is saved only if the schedule is still as it was read | `register` |
+
+### `modules/schedules/tools.py`: tools and sentences
 
 | Name | What it does | Used by |
 | --- | --- | --- |

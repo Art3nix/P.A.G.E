@@ -183,6 +183,28 @@ These replace the remaining phases of the build guide.
 - **New dependency:** `pypdf`, to read PDFs. It is plain Python, and runs as a separate program with a time
   limit. Scanned pages have no text, and reading them would need another model.
 
+### Schedules
+
+- **A schedule runs one sentence that works without a model,** like a step of a protocol. A stored question
+  for a model was rejected: it would use up the free quota unseen, and could come out differently each time.
+- **Events are the signals that modules send already,** given a name. So a schedule waits for something that
+  the owner is told about anyway, and no module needs new code to be waited for.
+- **A schedule runs in quiet hours too,** because the owner chose the time.
+
+### Laptop
+
+- **The laptop asks, and P.A.G.E never connects to it.** Remote control the usual way needs an open port on
+  the laptop, and whoever takes over the server could then do anything there.
+- **There are only two kinds of orders,** an action by its name and a look at the screen. Free shell access,
+  moving the mouse and typing were rejected: a web page or a document could talk a model into misuse.
+- **The laptop keeps its own list and checks it itself.** This extends the rule about `actions.json` to a
+  second file, which P.A.G.E cannot change either.
+- **A model on the laptop looks at the picture.** Screens show passwords and private messages, so a cloud
+  model never sees one, and P.A.G.E's server does not either.
+- **The laptop has a key of its own,** so a lost laptop can be locked out without signing out everywhere,
+  and its key does not open the chat.
+- **New optional dependency:** `pillow`, only for pictures of the screen.
+
 ## Findings for later phases (checked December 2026)
 
 - **MCP Python SDK:** version 2 is current. `FastMCP` is now `MCPServer`, and older examples fail.
