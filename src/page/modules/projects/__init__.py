@@ -13,13 +13,13 @@ from page.modules.projects.worker import AgentWorker
 
 
 def register(registry: Registry, web: WebReader | None = None) -> None:
+    """Put the module together. Without `web`, agents know only the project's files."""
     registry.set_topic(
         "projects with files, and agents that research, plan and write",
         "project projects agent agents research investigate analyse analyze "
         "report document draft plan business file files write review role "
         "compare find",
     )
-    """Put the module together. Without `web`, agents know only the project's files."""
     context = registry.context
     store = SqliteProjects(context.database)
     service = ProjectService(store, context.clock, can_delegate=context.model is not None)
