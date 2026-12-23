@@ -55,6 +55,7 @@ BUILT_IN_COMMANDS = frozenset(
         "module",
         "restore",
         "say",
+        "search-key",
         "web",
     }
 )

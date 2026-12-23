@@ -4,16 +4,19 @@ Files are text in the database, not on the disk. So a backup holds them, and no 
 anywhere else. What the agents do with a task is in `worker.py` and `agents.py`.
 """
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Protocol
 
 from page.core.errors import PageError
 from page.core.ports import Clock
+from page.core.registry import Row, Signal, Tile
+from page.modules.projects.agents import BUILT_IN_ROLES
 from page.modules.projects.models import (
-    AgentName,
+    AddRole,
     ArchiveProject,
     ChosenFile,
     ChosenProject,
+    ChosenRole,
     ChosenTask,
     CreateProject,
     Delegate,
@@ -30,6 +33,8 @@ from page.modules.projects.models import (
     ReadFile,
     RenameFile,
     ReplaceFile,
+    Role,
+    RoleList,
     SaveFile,
     TaskList,
     TaskView,
@@ -37,6 +42,9 @@ from page.modules.projects.models import (
 
 MOST_OPEN_TASKS = 10
 """How many tasks may wait, so that a confused model cannot keep the agents busy for days."""
+MOST_ROLES = 50
+FORGOTTEN_AFTER = timedelta(days=2)
+"""From here on, a draft that nobody has read is worth a word."""
 _SHOWN_TASKS = 10
 _LONGEST_READ = 50_000
 
@@ -84,10 +92,20 @@ class Store(Protocol):
 
     def delete_file(self, file_id: int) -> None: ...
 
+    def roles(self) -> list[Role]:
+        """Those that the owner added."""
+        ...
+
+    def add_role(self, name: str, description: str, now: datetime) -> bool:
+        """False if the name is taken."""
+        ...
+
+    def delete_role(self, name: str) -> None: ...
+
     def add_task(
         self,
         project_id: int,
-        agent: AgentName,
+        agent: str,
         instructions: str,
         now: datetime,
         key: str | None,
@@ -244,6 +262,7 @@ class ProjectService:
         project = self._open_project(request.project)
         if not self._can_delegate:
             raise PageError("projects_no_model", "Agents need a model, and none is set up.")
+        self._learn(request)
         task_id = self._store.add_task(
             project.id,
             request.agent,
@@ -258,6 +277,42 @@ class ProjectService:
                 f"{MOST_OPEN_TASKS} tasks are waiting already. Cancel one or wait.",
             )
         return self._task(task_id)
+
+    def roles(self, request: NoInput) -> RoleList:
+        """Every role that an agent can take. Any other can be described."""
+        del request
+        return RoleList(roles=[*BUILT_IN_ROLES, *self._store.roles()])
+
+    def add_role(self, request: AddRole) -> Role:
+        """Describe a new role. Doing it again with the same words is fine."""
+        _refuse_private(request.private)
+        role = Role(name=request.role, description=request.description)
+        known = self.roles(NoInput()).roles
+        same = next((item for item in known if item.name == role.name), None)
+        if same is not None:
+            if same.description == role.description:
+                return same
+            raise PageError(
+                "projects_role_exists",
+                f"There is already a role {role.name}. Use another name, or delete it first.",
+            )
+        if len(known) >= MOST_ROLES:
+            raise PageError("projects_too_many_roles", f"There are {MOST_ROLES} roles already.")
+        self._store.add_role(role.name, role.description, self._clock.now())
+        return role
+
+    def delete_role(self, request: ChosenRole) -> Deleted:
+        """Delete a role. Deleting it again is fine."""
+        if any(role.name == request.role for role in BUILT_IN_ROLES):
+            raise PageError("projects_role_built_in", f"The {request.role} comes with P.A.G.E.")
+        self._store.delete_role(request.role)
+        return Deleted(deleted=request.role)
+
+    def describe_delete_role(self, request: ChosenRole) -> str:
+        role = next((item for item in self._store.roles() if item.name == request.role), None)
+        if role is None:
+            raise PageError("projects_role_unknown", f"You have added no role {request.role}.")
+        return f"Delete the role “{role.name}”: {role.description}"
 
     def agents(self, request: NoInput) -> TaskList:
         """The latest tasks of all projects, newest first."""
@@ -278,7 +333,58 @@ class ProjectService:
             if item.drafts and not item.archived
         ]
 
+    def signals(self) -> list[Signal]:
+        """Drafts that have been waiting for a while."""
+        now = self._clock.now()
+        return [
+            Signal(
+                f"unread-{task.id}",
+                f"The draft {task.file} in {task.project} is still waiting for you.",
+            )
+            for task in self._store.tasks(_SHOWN_TASKS)
+            if task.finished_at is not None
+            and task.file is not None
+            and now - task.finished_at > FORGOTTEN_AFTER
+            and self._is_draft(task)
+        ]
+
+    def tile(self) -> Tile:
+        """What the agents do now, and which drafts are ready."""
+        rows = [
+            Row(
+                f"{task.agent.capitalize()} in {task.project}",
+                task.instructions[:120],
+                task.step or task.status.value,
+            )
+            for task in self._store.tasks(_SHOWN_TASKS)
+            if task.finished_at is None
+        ]
+        rows += [Row(line) for line in self.briefing()]
+        return Tile("Agents", rows or [Row("All agents are free")])
+
     # Helpers
+
+    def _learn(self, request: Delegate) -> None:
+        """Make sure that the role exists, and keep a new one for the next time."""
+        roles = self.roles(NoInput()).roles
+        if any(role.name == request.agent for role in roles):
+            return
+        if request.role_description is None:
+            names = ", ".join(role.name for role in roles)
+            raise PageError(
+                "projects_role_unknown",
+                f"There is no {request.agent} yet. Say in role_description what this role is good"
+                f" at, or use one of these: {names}.",
+            )
+        self.add_role(AddRole(role=request.agent, description=request.role_description))
+
+    def _is_draft(self, task: TaskView) -> bool:
+        project = next((item for item in self._store.projects() if item.name == task.project), None)
+        if project is None or project.archived:
+            return False
+        return any(
+            file.draft and file.name == task.file for file in self._store.file_list(project.id)
+        )
 
     def _details(self, project: Project) -> ProjectDetails:
         return ProjectDetails(

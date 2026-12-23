@@ -3,14 +3,16 @@
 import json
 from collections.abc import Iterator
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 from fake_site import Page, Site, running_site
 
 from page.adapters.internet.fetch import LARGEST_ANSWER, Fetcher
+from page.adapters.internet.web import MOST_SEARCHES_A_DAY, OnlineWeb, page_text, save_search_key
 from page.adapters.internet.world import OnlineWorld
 from page.core.errors import PageError
-from page.core.ports import FoundPlace, WeatherHour
+from page.core.ports import FoundPlace, SearchResult, WeatherHour
 
 
 @pytest.fixture
@@ -136,3 +138,68 @@ def test_weather_and_places(site: Site, local: Fetcher) -> None:
         world.weather(1.5, 2)
     site.pages["/search"] = Page("{}")
     assert world.find_place("Nowhere") == []
+
+
+HTML = """<!doctype html><html><head><title>Tea &amp; more</title><style>p {}</style>
+<script>if (1 < 2) alert("<p>no</p>")</script></head><body><nav><a href="/">Home</a></nav>
+<h1>Green   tea</h1><p>It is <b>nice</b>.<br>Always.</p><table><tr><td>Price</td><td>5</td></tr>
+</table><form>Search <input></form><footer>Imprint</footer></body></html>"""
+
+
+def test_a_page_as_a_reader_sees_it() -> None:
+    assert page_text(HTML) == "Tea & more\nGreen tea\nIt is nice.\nAlways.\n| Price | 5"
+    assert page_text("<p>open <nav>menu <p>menu") == "open"
+
+
+def test_reading_pages(site: Site, local: Fetcher, tmp_path: Path) -> None:
+    web = OnlineWeb(tmp_path, local)
+    site.pages |= {
+        "/old": Page("<p>Caf\xe9".encode("latin-1"), kind="text/html; charset=ISO-8859-1"),
+        "/named": Page('<meta charset="iso-8859-1"><p>Caf\xe9'.encode("latin-1"), kind="text/html"),
+        "/odd": Page("<p>x", kind="text/html; charset=invented"),
+        "/plain": Page("a < b", kind="text/plain"),
+        "/picture": Page("x", kind="image/png"),
+        "/empty": Page("<script>x</script>"),
+    }
+    read = [web.read(f"{site.url}{path}") for path in ("/old", "/named", "/odd", "/plain")]
+    assert read == ["Café", "Café", "x", "a < b"]
+    with pytest.raises(PageError, match="not a page with text"):
+        web.read(f"{site.url}/picture")
+    with pytest.raises(PageError, match="shows no text"):
+        web.read(f"{site.url}/empty")
+
+
+def test_searching(site: Site, local: Fetcher, tmp_path: Path) -> None:
+    web = OnlineWeb(tmp_path, local, f"{site.url}/search")
+    assert not web.can_search
+    with pytest.raises(PageError, match="search-key"):
+        web.search("tea")
+    with pytest.raises(PageError, match="Tavily"):
+        save_search_key(tmp_path, "short")
+    save_search_key(tmp_path, "invented-key-0123456789")
+    assert web.can_search
+    found = {"title": "Tea", "url": "https://a.example/", "content": "x" * 1000, "score": 0.5}
+    site.pages["/search"] = Page(json.dumps({"query": "tea", "results": [found]}))
+    assert web.search("tea") == [SearchResult("Tea", "https://a.example/", "x" * 600)]
+    [(headers, content)] = site.sent
+    assert headers["Authorization"] == "Bearer invented-key-0123456789"
+    assert content == {"query": "tea", "search_depth": "basic", "max_results": 6}
+    for status, reason in ((401, "refused the key"), (432, "no room"), (500, "did not work")):
+        site.pages["/search"] = Page("{}", status)
+        with pytest.raises(PageError, match=reason):
+            web.search("tea")
+    # The key goes nowhere else.
+    site.pages["/search"] = Page(status=307, location="/elsewhere")
+    with pytest.raises(PageError, match="did not work"):
+        web.search("tea")
+    assert len(site.sent) == 5
+
+
+def test_a_day_has_only_so_many_searches(site: Site, local: Fetcher, tmp_path: Path) -> None:
+    save_search_key(tmp_path, "invented-key-0123456789")
+    web = OnlineWeb(tmp_path, local, f"{site.url}/search")
+    site.pages["/search"] = Page('{"results": []}')
+    for _ in range(MOST_SEARCHES_A_DAY):
+        web.search("tea")
+    with pytest.raises(PageError, match="one day"):
+        web.search("tea")

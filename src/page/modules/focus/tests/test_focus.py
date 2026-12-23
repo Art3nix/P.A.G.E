@@ -198,3 +198,15 @@ def test_an_impossible_length_is_explained(focus: Focus) -> None:
     with pytest.raises(PageError) as caught:
         focus.instant.answer("focus on tea for 500 minutes")
     assert "180" in caught.value.message
+
+
+def test_the_dashboard_shows_the_open_timer(focus: Focus) -> None:
+    assert focus.modules.tiles() == []
+    focus.do("start", task="report", minutes=20)
+    focus.wait(5)
+    [tile] = focus.modules.tiles()
+    [row] = tile.rows
+    assert (row.text, row.value, row.progress) == ("report", "15 min", 0.25)
+    assert row.button is not None
+    focus.runner.run(row.button.tool, row.button.input)
+    assert focus.modules.tiles() == []

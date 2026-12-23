@@ -59,6 +59,17 @@ def _load_actions() -> Register:
     return register_with_starter
 
 
+def _load_projects() -> Register:
+    """The projects module, with agents that can read the web."""
+    from page.adapters.internet.web import OnlineWeb
+    from page.modules.projects import register
+
+    def register_with_web(registry: Registry) -> None:
+        register(registry, OnlineWeb(registry.context.settings.data_dir))
+
+    return register_with_web
+
+
 # One line per module: the name of its folder in page/modules.
 MODULES: tuple[ModuleSource, ...] = (
     ModuleSource("calendar", _load_calendar),
@@ -71,7 +82,9 @@ MODULES: tuple[ModuleSource, ...] = (
     installed("ideas"),
     installed("brainstorm"),
     installed("advisor"),
-    installed("projects"),
+    installed("protocols"),
+    installed("initiative"),
+    ModuleSource("projects", _load_projects),
     installed("focus"),
     installed("discord"),
 )

@@ -1,9 +1,7 @@
 """Talks to Google's Gemini API. Whatever is sent here leaves the owner's hardware."""
 
 import json
-import os
 import re
-import stat
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import closing
 from datetime import timedelta
@@ -12,6 +10,7 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pydantic.alias_generators import to_camel
 
+from page.adapters.keys import read_secret, save_secret
 from page.adapters.models.stream import Service
 from page.core.errors import PageError
 from page.core.provider import Message, QuotaError, Role, Stop, ToolCall, ToolSpec
@@ -146,34 +145,12 @@ class GeminiProvider:
 
 def save_key(data_dir: Path, key: str) -> None:
     """Keep the key in a file that only this user can read."""
-    key = key.strip()
-    if not re.fullmatch(r"[\x21-\x7e]{20,300}", key):
-        raise PageError("key_invalid", "That does not look like a Gemini key. Nothing was saved.")
-    path = data_dir / KEY_NAME
-    fresh = data_dir / f"{KEY_NAME}.new"
-    try:
-        data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        fresh.unlink(missing_ok=True)
-        with os.fdopen(os.open(fresh, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as file:
-            file.write(f"{key}\n")
-        fresh.replace(path)
-    except OSError:
-        raise PageError("key_unavailable", f"Cannot write {path}.") from None
+    save_secret(data_dir, KEY_NAME, key, "Gemini")
 
 
 def read_key(data_dir: Path) -> str | None:
     """Return the key, or None if there is none. Refuses one that other users can read."""
-    path = data_dir / KEY_NAME
-    try:
-        if stat.S_IMODE(path.stat().st_mode) & 0o077:
-            raise PageError(
-                "not_private", f"Other users can read {path}. Run `chmod 600` on it, then retry."
-            )
-        return path.read_text(encoding="ascii").strip() or None
-    except FileNotFoundError:
-        return None
-    except (OSError, UnicodeDecodeError):
-        raise PageError("key_unavailable", f"Cannot read {path}.") from None
+    return read_secret(data_dir, KEY_NAME)
 
 
 def _contents(messages: Sequence[Message], label: str) -> list[dict[str, object]]:

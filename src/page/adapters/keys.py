@@ -1,0 +1,42 @@
+"""Keeps the keys of outside services, each in a file of its own that only this user can read."""
+
+import os
+import re
+import stat
+from pathlib import Path
+
+from page.core.errors import PageError
+
+
+def save_secret(data_dir: Path, name: str, secret: str, service: str) -> None:
+    """Store a key, in place of an older one."""
+    secret = secret.strip()
+    if not re.fullmatch(r"[\x21-\x7e]{20,300}", secret):
+        raise PageError(
+            "key_invalid", f"That does not look like a {service} key. Nothing was saved."
+        )
+    path = data_dir / name
+    fresh = data_dir / f"{name}.new"
+    try:
+        data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fresh.unlink(missing_ok=True)
+        with os.fdopen(os.open(fresh, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as file:
+            file.write(f"{secret}\n")
+        fresh.replace(path)
+    except OSError:
+        raise PageError("key_unavailable", f"Cannot write {path}.") from None
+
+
+def read_secret(data_dir: Path, name: str) -> str | None:
+    """Return a key, or None if there is none. Refuses one that other users can read."""
+    path = data_dir / name
+    try:
+        if stat.S_IMODE(path.stat().st_mode) & 0o077:
+            raise PageError(
+                "not_private", f"Other users can read {path}. Run `chmod 600` on it, then retry."
+            )
+        return path.read_text(encoding="ascii").strip() or None
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeDecodeError):
+        raise PageError("key_unavailable", f"Cannot read {path}.") from None

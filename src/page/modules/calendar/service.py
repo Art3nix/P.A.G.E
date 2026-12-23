@@ -7,6 +7,7 @@ Each answer says how old the copy is.
 
 from collections.abc import Sequence
 from datetime import UTC, date, datetime, time, timedelta
+from itertools import pairwise
 from threading import Lock
 from typing import Protocol
 from zoneinfo import ZoneInfo
@@ -14,6 +15,7 @@ from zoneinfo import ZoneInfo
 from page.core.clock import to_local
 from page.core.errors import PageError
 from page.core.ports import CalendarProvider, Clock, Notifier
+from page.core.registry import Place, Row, Signal, Tile
 from page.modules.calendar.ical import read_events
 from page.modules.calendar.models import (
     ChosenDay,
@@ -38,6 +40,8 @@ DEFAULT_FREE_MINUTES = 30
 REFUSED = "calendar_login_refused"
 RETRY_REFUSED = timedelta(hours=6)
 """How long the regular sync waits after the login was refused, to not look like an attack."""
+SOON = timedelta(minutes=15)
+"""An event is announced this long before it starts."""
 _DAY = timedelta(days=1)
 
 
@@ -202,6 +206,41 @@ class CalendarService:
         if status.problem or status.gaps or self._is_old(status.synced_at):
             lines.append(today.note)
         return lines
+
+    def signals(self) -> list[Signal]:
+        """An event that starts soon, and events of the next day that overlap."""
+        if self._events.status().synced_at is None:
+            return []
+        now = self._clock.now()
+        events = [
+            event
+            for event in self._events.timed_between(now, now + _DAY)
+            if event.busy and _start(event) > now
+        ]
+        found: list[Signal] = []
+        for event in events:
+            if _start(event) - now <= SOON:
+                view = self._view(event, self._local_day(event))
+                key = f"soon-{_start(event).isoformat()}-{event.title}"
+                found.append(Signal(key, f"Coming up: {describe(view)}", urgent=True))
+        for first, second in pairwise(events):
+            if first.ends_at is not None and _start(second) < first.ends_at:
+                times = f"{self._when(first, None)} and {self._when(second, None)}"
+                found.append(
+                    Signal(
+                        f"overlap-{_start(first).isoformat()}-{_start(second).isoformat()}",
+                        f"“{first.title}” and “{second.title}” overlap: {times}.",
+                    )
+                )
+        return found
+
+    def tile(self) -> Tile:
+        """Today's events, or nothing until a calendar is connected."""
+        if self._events.status().synced_at is None:
+            return Tile("Today", [], Place.YOU)
+        today = self._list(self._today(), 1)
+        rows = [Row(event.title, event.place, event.when) for event in today.events]
+        return Tile("Today", rows or [Row("No events today")], Place.YOU)
 
     def _list(self, first: date, days: int) -> EventList:
         status = self._require_copy()

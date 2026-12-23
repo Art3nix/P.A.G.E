@@ -3,9 +3,11 @@
 from page.core.phrases import Phrase, Text
 from page.core.registry import Access, Registry, Tool
 from page.modules.projects.models import (
+    AddRole,
     ArchiveProject,
     ChosenFile,
     ChosenProject,
+    ChosenRole,
     ChosenTask,
     CreateProject,
     Delegate,
@@ -16,6 +18,7 @@ from page.modules.projects.models import (
     ReadFile,
     RenameFile,
     ReplaceFile,
+    RoleList,
     SaveFile,
     TaskList,
     TaskStatus,
@@ -147,7 +150,8 @@ def _add_agent_tools(registry: Registry, service: ProjectService) -> None:
             "projects_delegate",
             "Hand longer work, such as a business plan, to an agent in a project. If there is no"
             " fitting project, create it first. The agent works in the background and writes a"
-            " draft; the owner gets a message when it is ready.",
+            " draft; the owner gets a message when it is ready. The agent can take any role: if no"
+            " existing one fits, invent a better one and describe it.",
             Access.ADD,
             Delegate,
             service.delegate,
@@ -160,6 +164,34 @@ def _add_agent_tools(registry: Registry, service: ProjectService) -> None:
             Access.READ,
             NoInput,
             service.agents,
+        )
+    )
+    registry.add_tool(
+        Tool(
+            "projects_roles",
+            "List the roles that agents can take, with their descriptions.",
+            Access.READ,
+            NoInput,
+            service.roles,
+        )
+    )
+    registry.add_tool(
+        Tool(
+            "projects_add_role",
+            "Describe a new role for agents, such as 'tax adviser'.",
+            Access.ADD,
+            AddRole,
+            service.add_role,
+        )
+    )
+    registry.add_tool(
+        Tool(
+            "projects_delete_role",
+            "Delete a role that was added.",
+            Access.NEEDS_APPROVAL,
+            ChosenRole,
+            service.delete_role,
+            service.describe_delete_role,
         )
     )
     registry.add_tool(
@@ -194,6 +226,19 @@ def _add_phrases(registry: Registry) -> None:
             "what are my agents doing",
         )
     )
+    registry.add_phrase(
+        Phrase(
+            "projects_roles",
+            ("(what|which) (roles|agents) (are there|do I have)", "(show|list) [my|the] roles"),
+            _roles,
+            "which roles are there",
+        )
+    )
+
+
+def _roles(result: RoleList) -> str:
+    names = ", ".join(role.name for role in result.roles)
+    return f"{names}. Any other role works too: just describe it."
 
 
 def _list(result: ProjectList) -> str:

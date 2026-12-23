@@ -10,14 +10,8 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstra
 LONGEST_FILE = 40_000
 LONGEST_INSTRUCTIONS = 4000
 LONGEST_FILE_NAME = 120
+DEFAULT_ROLE = "analyst"
 _SEGMENT = re.compile(r"\w([\w .,()&+'-]*[\w)])?")
-
-
-class AgentName(StrEnum):
-    ANALYST = "analyst"
-    PLANNER = "planner"
-    WRITER = "writer"
-    REVIEWER = "reviewer"
 
 
 class TaskStatus(StrEnum):
@@ -45,6 +39,19 @@ type _FileName = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=LONGEST_FILE_NAME),
     AfterValidator(_file_name),
+]
+type _Role = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        to_lower=True,
+        min_length=2,
+        max_length=40,
+        pattern=r"^[^\W\d_][\w &'/-]*$",
+    ),
+]
+type _RoleText = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=10, max_length=1500)
 ]
 type _Goal = Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)]
 type _Text = Annotated[str, StringConstraints(max_length=LONGEST_FILE)]
@@ -118,15 +125,47 @@ class Delegate(ChosenProject):
             " project's goal and files, not this conversation."
         )
     )
-    agent: AgentName = Field(
-        default=AgentName.ANALYST,
+    agent: _Role = Field(
+        default=DEFAULT_ROLE,
         description=(
-            "analyst: business plans, comparisons, feasibility. planner: steps and milestones."
-            " writer: texts for readers. reviewer: criticism of what is in the project."
+            "Any role, such as 'tax adviser' or 'game designer'. These exist from the start:"
+            " analyst (business plans, comparisons, feasibility), planner (steps, milestones),"
+            " researcher (facts with sources), writer (texts for readers), reviewer (criticism)."
+        ),
+    )
+    role_description: _RoleText | None = Field(
+        default=None,
+        description=(
+            "Needed for a role that does not exist yet: what it is good at and how it works, as"
+            " an instruction starting with 'You are'. It is kept for the next time."
         ),
     )
     request_key: _Key = None
     private: _Private = False
+
+
+class AddRole(_Request):
+    role: _Role
+    description: _RoleText = Field(
+        description="What it is good at and how it works, starting with 'You are'."
+    )
+    private: _Private = False
+
+
+class ChosenRole(_Request):
+    role: _Role
+
+
+class Role(BaseModel):
+    """What kind of agent there is, and what it is told about itself."""
+
+    name: str
+    description: str
+    built_in: bool = False
+
+
+class RoleList(BaseModel):
+    roles: list[Role]
 
 
 class ChosenTask(_Request):
@@ -157,7 +196,7 @@ class Task(BaseModel):
 
     id: int
     project_id: int
-    agent: AgentName
+    agent: str
     instructions: str
     attempts: int
 
@@ -185,7 +224,7 @@ class FileInfo(BaseModel):
 class TaskView(BaseModel):
     id: int
     project: str
-    agent: AgentName
+    agent: str
     instructions: str
     """Shortened."""
     status: TaskStatus
