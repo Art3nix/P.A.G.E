@@ -57,6 +57,13 @@ These replace Phase 1 of the build guide, which was an inbox.
 22. **No client library for Ollama.** Its interface is a few lines of JSON over HTTP, which Python
     can do itself.
 
+23. **P.A.G.E is an assistant to talk to.** The owner prefers modules that work through the chat over
+    modules with their own screen. This replaces phases 4 and later of the build guide.
+24. **Messages go through a stored outbox,** and each channel keeps its own place in it. A reminder is
+    not lost when no page is open, and a new channel needs no change to any module.
+25. **Modules contribute instead of calling each other.** Guidance for the chat, briefing sections and
+    tools all meet in the core, so any module can be missing.
+
 ## Findings for later phases (checked December 2026)
 
 - **MCP Python SDK:** version 2 is current. `FastMCP` is now `MCPServer`, and older examples fail.

@@ -73,7 +73,12 @@ function showLogin() {
 async function load() {
   await show(await call("/api/state"));
   await loadChat();
+  await loadNotices();
 }
+
+setInterval(() => {
+  if (!document.hidden && !$("app").hidden) loadNotices().catch(() => {});
+}, 15000);
 
 async function show(state) {
   $("login").hidden = true;
@@ -87,6 +92,26 @@ async function show(state) {
   for (const name of panels.keys()) if (!wanted.has(name)) removePanel(name);
   for (const name of wanted) if (!panels.has(name)) await addPanel(name);
   await refreshPanels();
+}
+
+// Messages that P.A.G.E sent by itself, such as reminders. Reading one settles those before it.
+async function loadNotices() {
+  const notices = await call("/api/notices");
+  $("notices").hidden = notices.length === 0;
+  $("notices").replaceChildren(...notices.map((notice) => {
+    const line = document.createElement("li");
+    const text = document.createElement("span");
+    text.className = "grow line";
+    text.textContent = `${time(notice.created_at)}  ${notice.text}`;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "OK";
+    button.addEventListener("click", () => {
+      call("/api/notices", { id: notice.id }).then(loadNotices).catch(fail);
+    });
+    line.append(text, button);
+    return line;
+  }));
 }
 
 function exampleButton(text) {

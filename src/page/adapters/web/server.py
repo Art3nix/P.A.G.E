@@ -28,12 +28,14 @@ from page.adapters.web.access import (
 from page.core.chat import MAX_MESSAGE, Chat
 from page.core.errors import PageError
 from page.core.instant import InstantRoute
+from page.core.jobs import JobRunner
 from page.core.logging import log_failure, logged_action
 from page.core.modules import Modules, State
 from page.core.provider import ModelProvider
 from page.core.runner import ToolRunner
 
 HOST = "127.0.0.1"
+CHANNEL = "web"
 LARGEST_BODY = 64 * 1024
 TIME_LIMIT_SECONDS = 10
 _SIGNED_IN_SECONDS = 90 * 24 * 3600
@@ -83,6 +85,10 @@ class _Switch(_Body):
 class _Say(_Body):
     text: str = Field(max_length=MAX_MESSAGE)
     key: str = Field(min_length=1, max_length=100)
+
+
+class _Dismiss(_Body):
+    id: int
 
 
 class _Decision(_Body):
@@ -181,6 +187,20 @@ def create_app(modules: Modules, key: str, provider: ModelProvider | None = None
         chat.decide(body.id, approved=body.approved)
         return JSONResponse(asdict(chat.view()))
 
+    async def notices(_: Request) -> Response:
+        def work() -> object:
+            return [
+                {"id": item.id, "text": item.text, "created_at": item.created_at.isoformat()}
+                for item in modules.outbox.undelivered(CHANNEL)
+            ]
+
+        return await _answer(work)
+
+    async def dismiss(request: Request) -> Response:
+        body = await _read(request, _Dismiss)
+        await _answer(lambda: modules.outbox.mark_delivered(CHANNEL, body.id))
+        return JSONResponse({})
+
     async def stop(_: Request) -> Response:
         chat.stop()
         return JSONResponse(asdict(chat.view()))
@@ -228,6 +248,8 @@ def create_app(modules: Modules, key: str, provider: ModelProvider | None = None
             route("/api/chat/approval", decide, "POST"),
             route("/api/chat/stop", stop, "POST"),
             route("/api/chat/clear", clear, "POST"),
+            route("/api/notices", notices, "GET"),
+            route("/api/notices", dismiss, "POST"),
             route("/api/tools/{name}", run_tool, "POST"),
             route("/api/modules/{name}", switch, "POST"),
             route("/modules/{name}/panel.js", panel, "GET"),
@@ -255,8 +277,11 @@ def serve(modules: Modules, provider: ModelProvider | None) -> None:
     # Uvicorn's own logs would include addresses, so it logs through ours, which drops them.
     config = uvicorn.Config(app, log_config=None, access_log=False, server_header=False)
     # Ctrl+C is the normal way to stop, not an error.
+    jobs = JobRunner(modules)
+    jobs.start()
     with closing(listener), suppress(KeyboardInterrupt):
         uvicorn.Server(config).run(sockets=[listener])
+    jobs.stop()
 
 
 def _check_access(request: Request, key: str | None) -> None:

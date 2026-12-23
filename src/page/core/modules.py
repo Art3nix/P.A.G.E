@@ -21,8 +21,10 @@ from page.core.db import Database, owns, restricted
 from page.core.errors import PageError
 from page.core.logging import log_failure
 from page.core.migrations import Migration, load_migrations, migrate, pending_migrations
+from page.core.outbox import Outbox
 from page.core.ports import Clock
-from page.core.registry import Command, Context, Register, Registry, Tool
+from page.core.provider import ModelProvider
+from page.core.registry import Command, Context, Guidance, Register, Registry, Section, Tool
 
 # No underscore, so that the tables of one module can never look like those of another.
 _MODULE_NAME = re.compile(r"[a-z][a-z0-9]*")
@@ -78,10 +80,18 @@ def core_migrations() -> list[Migration]:
 class Modules:
     """The modules as they are now. Adapters get everything a module offers from here."""
 
-    def __init__(self, settings: Settings, clock: Clock, sources: Sequence[ModuleSource]) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        clock: Clock,
+        sources: Sequence[ModuleSource],
+        model: ModelProvider | None = None,
+    ) -> None:
         self.settings = settings
         self.clock = clock
         self.database = Database(settings.database_path)
+        self.outbox = Outbox(self.database, clock)
+        self.model = model
         self._sources = sources
         self._lock = RLock()
         self._version = self._read_version()
@@ -115,6 +125,34 @@ class Modules:
         if registry is None:
             raise PageError("command_unknown", f"There is no command called {name}.")
         return registry.commands[name]
+
+    def guidance(self) -> list[Guidance]:
+        """What the working modules want the chat model to know right now."""
+        found: list[Guidance] = []
+        for registry in self.active:
+            for function in registry.guidance:
+                try:
+                    guidance = function()
+                except Exception as error:
+                    log_failure("module.guidance", type(error).__name__)
+                    continue
+                if guidance is not None:
+                    found.append(guidance)
+        return found
+
+    def sections(self) -> list[Section]:
+        """What the working modules have for the briefing. One that fails says so."""
+        found: list[Section] = []
+        for registry in self.active:
+            for title, function in registry.sections:
+                try:
+                    lines = function()
+                except Exception as error:
+                    log_failure("module.section", type(error).__name__)
+                    lines = [f"{registry.module} could not be read."]
+                if lines:
+                    found.append(Section(title, lines))
+        return found
 
     def refresh(self) -> None:
         """Load again if another process switched a module or applied migrations."""
@@ -217,7 +255,14 @@ class Modules:
         registry: Registry | None = None
         try:
             _refuse_bad_name(name)
-            context = Context(self.settings, self.clock, self.database.for_module(name))
+            context = Context(
+                self.settings,
+                self.clock,
+                self.database.for_module(name),
+                self.outbox.for_module(name),
+                self.sections,
+                self.model,
+            )
             staged = Registry(name, context)
             source.load()(staged)
             _refuse_conflicts(staged, others)

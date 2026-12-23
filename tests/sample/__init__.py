@@ -9,18 +9,13 @@ from sample.repository import SqliteGreetings
 from sample.service import GreetingService
 
 
-class _SilentNotifier:
-    def send(self, text: str) -> None:
-        del text
-
-
 def _configure_greet(parser: ArgumentParser) -> None:
     parser.add_argument("name")
 
 
 def register(registry: Registry) -> None:
     context = registry.context
-    service = GreetingService(SqliteGreetings(context.database), context.clock, _SilentNotifier())
+    service = GreetingService(SqliteGreetings(context.database), context.clock, context.notifier)
     registry.add_migrations(files("sample") / "migrations")
     registry.add_tool(
         Tool("greeting_add", "Save a greeting.", Access.ADD, AddGreeting, service.add)

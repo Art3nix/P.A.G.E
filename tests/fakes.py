@@ -23,9 +23,12 @@ class FakeClock:
 class FakeNotifier:
     def __init__(self) -> None:
         self.sent: list[str] = []
+        self.keys: set[str] = set()
 
-    def send(self, text: str) -> None:
-        self.sent.append(text)
+    def send(self, text: str, key: str) -> None:
+        if key not in self.keys:
+            self.keys.add(key)
+            self.sent.append(text)
 
 
 def sample_source() -> ModuleSource:

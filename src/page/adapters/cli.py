@@ -37,7 +37,7 @@ def run(
     try:
         settings = load_settings(environ)
         configure_logging(settings.log_level)
-        modules = Modules(settings, clock or SystemClock(), sources)
+        modules = Modules(settings, clock or SystemClock(), sources, build_provider(settings))
         options = _build_parser(modules).parse_args(arguments)
         with logged_action(f"cli.{options.command}"):
             return _dispatch(options, modules)
@@ -91,7 +91,7 @@ def _dispatch(options: argparse.Namespace, modules: Modules) -> int:
         case "web":
             sign_in_key(modules.settings.data_dir)
             _print(f"Open http://{HOST}:{modules.settings.web_port} and sign in with `page key`.")
-            serve(modules, build_provider(modules.settings))
+            serve(modules, modules.model)
         case "key":
             data_dir = modules.settings.data_dir
             _print(replace_key(data_dir) if options.new else sign_in_key(data_dir))
@@ -123,7 +123,7 @@ def _say(text: str, modules: Modules) -> int:
         modules,
         runner,
         InstantRoute(modules, runner),
-        build_provider(modules.settings),
+        modules.model,
         start=lambda work: work(),
     )
     chat.send(text, uuid.uuid4().hex)

@@ -10,6 +10,7 @@ import argparse
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import timedelta
 from enum import StrEnum
 from importlib.resources.abc import Traversable
 
@@ -20,7 +21,8 @@ from page.core.db import Database
 from page.core.errors import PageError
 from page.core.migrations import Migration, load_migrations
 from page.core.phrases import CompiledPhrase, Phrase, compile_phrase
-from page.core.ports import Clock
+from page.core.ports import Clock, Notifier
+from page.core.provider import ModelProvider
 
 _NAME = re.compile(r"[a-z][a-z0-9_]*")
 
@@ -43,6 +45,8 @@ class Tool[Input: BaseModel]:
     handler: Callable[[Input], BaseModel]
     describe: Callable[[Input], str] | None = None
     """Says exactly what the call would do. Required when the owner must approve it."""
+    private: bool = False
+    """Whether cloud models must never see this tool or its results."""
 
 
 @dataclass(frozen=True)
@@ -56,22 +60,47 @@ class Command:
 
 @dataclass(frozen=True)
 class Job:
-    """Work for the scheduler. Timing rules are added with the scheduler in Phase 5."""
+    """Regular work. It must look up itself what is left to do, and return if there is nothing."""
 
     name: str
     run: Callable[[], None]
+    every: timedelta = timedelta(minutes=1)
+
+
+@dataclass(frozen=True)
+class Guidance:
+    """What a module tells the chat model right now, on top of its tools."""
+
+    text: str
+    strong: bool = False
+    """This conversation needs the strongest model there is."""
+    private: bool = False
+    """This conversation must stay on hardware that the owner controls."""
+
+
+@dataclass(frozen=True)
+class Section:
+    """One module's part of the daily briefing."""
+
+    title: str
+    lines: list[str]
 
 
 @dataclass(frozen=True)
 class Context:
     """The shared parts that a module builds its service from.
 
-    `database` is locked to the tables of that module.
+    `database` is locked to the tables of that module, and `notifier` sends in its name.
     """
 
     settings: Settings
     clock: Clock
     database: Database
+    notifier: Notifier
+    sections: Callable[[], list[Section]]
+    """Collects what all modules have for the briefing."""
+    model: ModelProvider | None = None
+    """A language model for the module's own work, if there is one."""
 
 
 @dataclass
@@ -85,6 +114,12 @@ class Registry:
     commands: dict[str, Command] = field(default_factory=dict[str, Command])
     jobs: dict[str, Job] = field(default_factory=dict[str, Job])
     phrases: list[CompiledPhrase] = field(default_factory=list[CompiledPhrase])
+    guidance: list[Callable[[], Guidance | None]] = field(
+        default_factory=list[Callable[[], Guidance | None]]
+    )
+    sections: list[tuple[str, Callable[[], list[str]]]] = field(
+        default_factory=list[tuple[str, Callable[[], list[str]]]]
+    )
     panel: Traversable | None = None
 
     def add_migrations(self, folder: Traversable) -> None:
@@ -118,6 +153,14 @@ class Registry:
                 "registry_invalid", f"{phrase.tool} needs approval, so a phrase cannot run it."
             )
         self.phrases.append(compile_phrase(phrase))  # pyright: ignore[reportArgumentType]
+
+    def add_guidance(self, function: Callable[[], Guidance | None]) -> None:
+        """Tell the chat model how to use this module. Asked before every question to a model."""
+        self.guidance.append(function)
+
+    def add_section(self, title: str, lines: Callable[[], list[str]]) -> None:
+        """Add to the daily briefing. `lines` must be quick, and returns [] if there is nothing."""
+        self.sections.append((title, lines))
 
     def set_panel(self, script: Traversable) -> None:
         """Give the module a panel on the web page: a JavaScript module that exports `mount`."""

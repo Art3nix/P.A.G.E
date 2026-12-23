@@ -366,7 +366,8 @@ class Chat:
             log_failure("chat.instructions", type(error).__name__)
             own = ""
         facts = f"Today is {today:%A} {today.isoformat()}. Time zone: {settings.timezone}."
-        return "\n\n".join(part for part in (_INSTRUCTIONS, own, facts) if part)
+        guidance = [item.text for item in self._modules.guidance()]
+        return "\n\n".join(part for part in (_INSTRUCTIONS, own, *guidance, facts) if part)
 
     def _tools(self) -> list[ToolSpec]:
         return [

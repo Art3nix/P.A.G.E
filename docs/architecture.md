@@ -165,6 +165,34 @@ flowchart LR
 
 This protects against mistakes, not against hostile code: all modules run in one process.
 
+## What P.A.G.E does without being asked
+
+```mermaid
+flowchart LR
+  jobs[jobs: every few seconds] --> job[a job of a module, such as due reminders]
+  job --> notifier[notifier of that module]
+  notifier --> outbox[(outbox: core_notices)]
+  outbox --> page[web page]
+  outbox -.-> discord[Discord]:::later
+  classDef later stroke-dasharray: 5 5
+```
+
+A message is stored first and delivered later, so none is lost when no page is open. Each channel
+keeps its own place in the list. Jobs run only while `page web` runs.
+
+## How modules work together
+
+Modules never import each other. They meet in the core, which copes with any of them missing:
+
+| A module can | With | Who uses it |
+| --- | --- | --- |
+| offer actions | `add_tool` | The chat model, sentences and the page. A model can use tools of several modules in one answer |
+| tell the chat model how to behave now | `add_guidance` | `Chat`, before every question to a model |
+| add to the briefing | `add_section` | Any module that asks `context.sections()` |
+| send a message by itself | `context.notifier` | `Outbox` |
+| work regularly | `add_job` | `JobRunner` |
+| use a language model itself | `context.model` | The module |
+
 ## The database
 
 There is one file. Each module has its own tables in it, whose names start with the module's name,
@@ -175,12 +203,13 @@ flowchart LR
   subgraph file [page.sqlite3]
     history[schema_migrations: what was applied, per module]
     switches[core_modules: what is switched off]
+    notices[core_notices, core_cursors: messages and who got them]
     f[focus_sessions]
     t[thinking_...]:::later
   end
   focus[focus] --> f
   thinking[thinking partner]:::later -.-> t
-  core[core] --> history & switches
+  core[core] --> history & switches & notices
   classDef later stroke-dasharray: 5 5
 ```
 
@@ -236,6 +265,7 @@ It listens on this machine only. Reaching it from another device needs a private
 | --- | --- | --- |
 | `serve` | Opens the port and runs until stopped | `cli` |
 | `create_app` | Builds the web application from the modules, the sign-in key and the model | `serve`, tests |
+| `CHANNEL` | The name of the web page in the outbox | This file |
 | `HOST` | The only address it listens on, `127.0.0.1` | `serve`, `cli` |
 | `TIME_LIMIT_SECONDS` | How long the page waits for one answer | This file |
 | `LARGEST_BODY` | The largest request it accepts | This file |
@@ -249,6 +279,7 @@ It listens on this machine only. Reaching it from another device needs a private
 | `POST /api/chat` | Takes a message from the owner | `Chat.send` |
 | `POST /api/chat/approval` | Approves or refuses the call that is waiting | `Chat.decide` |
 | `POST /api/chat/stop`, `/api/chat/clear` | Ends the current answer, or forgets the conversation | `Chat` |
+| `GET /api/notices`, `POST /api/notices` | Messages that were not read yet, and marking them as read | `Outbox` |
 | `POST /api/tools/<name>` | Runs one tool. Answers 409 with the exact effect if it needs approval | `ToolRunner` |
 | `POST /api/modules/<name>` | Switches a module on or off | `Modules` |
 | `GET /modules/<name>/panel.js` | The panel of a module that is on | `Registry.panel` |
@@ -282,7 +313,7 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `Modules` | Loads every module on its own and gives access to those that work. `all` lists them, `tool` and `command` find something by name, `migrate`, `switch` and `purge` change things, `leftovers` finds data of removed modules, and `refresh` notices changes by another process | Everything outside modules |
+| `Modules` | Loads every module on its own and gives access to those that work. `all` lists them, `tool` and `command` find something by name, `migrate`, `switch` and `purge` change things, `leftovers` finds data of removed modules, `refresh` notices changes by another process, and `guidance` and `sections` collect what modules add to the chat and the briefing | Everything outside modules |
 | `ModuleSource` | A module's name and how to import it | `app`, tests |
 | `installed` | The source of a module in `src/page/modules/` | `app` |
 | `Module` | One module with its state, its registry and the reason if it failed | `cli`, `web`, `doctor` |
@@ -295,13 +326,32 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `Registry` | Collects what one module adds: `add_migrations`, `add_tool`, `add_phrase`, `add_command`, `add_job` and `set_panel` | Modules, `Modules` |
-| `Context` | Settings, clock and a database locked to the module, to build its service from | Modules |
-| `Tool` | An action: input model, handler, access level, and what it would do if it needs approval | Modules, `runner` |
+| `Registry` | Collects what one module adds: `add_migrations`, `add_tool`, `add_phrase`, `add_command`, `add_job`, `add_guidance`, `add_section` and `set_panel` | Modules, `Modules` |
+| `Context` | What a module builds its service from: settings, clock, a database locked to its tables, its notifier, all briefing sections, and a model if there is one | Modules |
+| `Guidance` | Instructions for the chat model, and whether the conversation needs a strong model or must stay private | Modules, `chat` |
+| `Section` | One module's part of the briefing | Modules |
+| `Tool` | An action: input model, handler, access level, what it would do if it needs approval, and whether it is private | Modules, `runner` |
 | `Access` | `READ`, `ADD` or `NEEDS_APPROVAL`: whether the owner must approve a call | `Tool`, `runner` |
 | `Command` | A subcommand of `page` | Modules, `cli` |
-| `Job` | Work for the scheduler, which comes later | Modules |
+| `Job` | Regular work, and how often to look for it | Modules, `jobs` |
 | `Register` | The type of a module's `register` function | `core/modules.py` |
+
+### `core/jobs.py`: regular work
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `JobRunner` | Starts every job that is due, each in its own thread, and never twice at once | `serve` |
+| `TICK_SECONDS` | How often it looks | This file |
+| `Launch`, `in_thread` | How a job is started. Tests run it at once instead | `JobRunner` |
+
+### `core/outbox.py`: messages that P.A.G.E sends by itself
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `Outbox` | `add` stores a message once per key, `undelivered` lists what a channel has not delivered, and `mark_delivered` remembers its place | `web`, later Discord |
+| `Notice` | One such message | `Outbox`, channels |
+| `ModuleNotifier` | The `Notifier` that a module gets, which sends in its name | `core/modules.py` |
+| `FIRST_LOOK`, `LONGEST_NOTICE` | How far back a new channel looks, and the longest message | This file |
 
 ### `core/runner.py`: runs a tool
 
@@ -416,7 +466,7 @@ rules, so there is nothing to train.
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `Clock` | The interface of anything that tells the time | Services, `migrations`, `backup` |
-| `Notifier` | The interface of anything that sends the owner a message | Services; a real one comes later |
+| `Notifier` | The interface of anything that sends the owner a message | Modules; the real one is `ModuleNotifier` |
 | `PageError` | An expected failure: a code for the log and a message for people | Everything |
 
 ## Inside a module

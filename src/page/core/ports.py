@@ -11,6 +11,6 @@ class Clock(Protocol):
 
 
 class Notifier(Protocol):
-    def send(self, text: str) -> None:
-        """Deliver a message to the owner, or raise PageError."""
+    def send(self, text: str, key: str) -> None:
+        """Deliver a message to the owner. Sending the same key again does nothing."""
         ...
