@@ -33,7 +33,9 @@ class ReadMail(_Request):
 
 
 class DraftMail(_Request):
-    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20_000)]
+    text: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20_000)
+    ] = Field(description="Complete. No placeholders such as [Your Name].")
     answers: int | None = Field(
         default=None, ge=1, description="Number of the mail that this answers."
     )
