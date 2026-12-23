@@ -6,9 +6,10 @@ from collections.abc import Awaitable, Callable
 from contextlib import closing, suppress
 from dataclasses import asdict
 from importlib.resources import files
+from pathlib import Path
 
 import uvicorn
-from anyio import fail_after, to_thread
+from anyio import fail_after, sleep, to_thread
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
@@ -24,6 +25,7 @@ from page.adapters.web.access import (
     is_from_the_page,
     is_key,
     is_signed_in,
+    is_the_laptop,
     sign_in_key,
 )
 from page.adapters.web.voice import LARGEST_RECORDING, LoadSpeech, WebVoice, latest_answer
@@ -33,6 +35,7 @@ from page.core.instant import InstantRoute
 from page.core.jobs import JobRunner
 from page.core.logging import log_failure, logged_action
 from page.core.modules import Modules, State
+from page.core.ports import LaptopDoor, LaptopReport, Order, OrderResult
 from page.core.router import Mode, Router
 from page.core.runner import ToolRunner
 from page.core.transcript import StoredTranscript
@@ -43,6 +46,9 @@ LARGEST_BODY = 64 * 1024
 TIME_LIMIT_SECONDS = 10
 VOICE_LIMIT_SECONDS = 60
 """Loading the speech models and recognising a long sentence take a while on a small machine."""
+LAPTOP_WAITS_SECONDS = 25
+"""How long the laptop's question for an order stays open, so that an order arrives at once."""
+_LOOK_FOR_ORDERS_EVERY = 0.5
 _SIGNED_IN_SECONDS = 90 * 24 * 3600
 _HEADERS = {
     "Content-Security-Policy": (
@@ -339,10 +345,57 @@ def create_app(
                 return Response(registry.panel.read_bytes(), media_type="text/javascript")
         raise PageError("not_found", f"{name} has no panel.")
 
-    def route(path: str, endpoint: _Endpoint, method: str, *, public: bool = False) -> Route:
+    def laptop_door() -> LaptopDoor:
+        modules.refresh()
+        door = modules.laptop
+        if door is None:
+            raise PageError("not_found", "The laptop module is off.")
+        return door
+
+    async def give_order(request: Request) -> Response:
+        """Hear how the laptop is, and answer as soon as there is something to do."""
+        report = await _read(request, LaptopReport)
+
+        def arrive() -> LaptopDoor:
+            door = laptop_door()
+            door.report(report)
+            return door
+
+        door = await _wait(arrive, TIME_LIMIT_SECONDS)
+        order: Order | None = None
+        for _ in range(int(LAPTOP_WAITS_SECONDS / _LOOK_FOR_ORDERS_EVERY)):
+            # An order that was taken for a laptop that has gone would be lost.
+            if await request.is_disconnected():
+                break
+            order = await _wait(door.take, TIME_LIMIT_SECONDS)
+            if order is not None:
+                break
+            await sleep(_LOOK_FOR_ORDERS_EVERY)
+        return JSONResponse({"order": order and order.model_dump(mode="json")})
+
+    async def take_result(request: Request) -> Response:
+        result = await _read(request, OrderResult)
+
+        def work() -> object:
+            laptop_door().finish(result)
+            return {}
+
+        return await _answer(work)
+
+    def route(
+        path: str,
+        endpoint: _Endpoint,
+        method: str,
+        *,
+        public: bool = False,
+        laptop: bool = False,
+    ) -> Route:
         async def guarded(request: Request) -> Response:
             try:
-                _check_access(request, None if public else key)
+                if laptop:
+                    _check_laptop(request, modules.settings.data_dir)
+                else:
+                    _check_access(request, None if public else key)
                 response = await endpoint(request)
             except PageError as error:
                 status = _STATUS.get(error.code, 400)
@@ -384,6 +437,8 @@ def create_app(
             route("/api/tools/{name}", run_tool, "POST"),
             route("/api/modules/{name}", switch, "POST"),
             route("/modules/{name}/panel.js", panel, "GET"),
+            route("/api/laptop/orders", give_order, "POST", laptop=True),
+            route("/api/laptop/results", take_result, "POST", laptop=True),
         ],
         middleware=[
             Middleware(
@@ -405,8 +460,11 @@ def serve(modules: Modules, router: Router, load_speech: LoadSpeech | None = Non
             "port_in_use",
             f"Port {modules.settings.web_port} is taken. Is the page already running?",
         ) from None
+    # The laptop's question stays open, so do not wait for its end when stopping.
     # Uvicorn's own logs would include addresses, so it logs through ours, which drops them.
-    config = uvicorn.Config(app, log_config=None, access_log=False, server_header=False)
+    config = uvicorn.Config(
+        app, log_config=None, access_log=False, server_header=False, timeout_graceful_shutdown=2
+    )
     # Ctrl+C is the normal way to stop, not an error.
     jobs = JobRunner(modules)
     jobs.start()
@@ -421,6 +479,12 @@ def _check_access(request: Request, key: str | None) -> None:
         raise PageError("not_signed_in", "Sign in first.")
     if request.method == "POST" and not is_from_the_page(request):
         raise PageError("not_from_page", "This request did not come from the page.")
+
+
+def _check_laptop(request: Request, data_dir: Path) -> None:
+    """The laptop has a key of its own. It opens nothing else, and the page's key not this."""
+    if not is_the_laptop(request, data_dir):
+        raise PageError("not_signed_in", "This is not the key from `page laptop-key`.")
 
 
 async def _read[Model: BaseModel](request: Request, model: type[Model]) -> Model:

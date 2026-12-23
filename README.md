@@ -5,7 +5,8 @@ replaceable interfaces.
 
 **Status:** an assistant to chat with, on a web page or on Discord, and to talk to, in a voice call or on
 its dashboard. It remembers, speaks up when something matters, runs protocols such as "good night",
-watches the weather, the news, the computer and long jobs, and starts programs from your list. It catches
+watches the weather, the news, the computer and long jobs, and starts programs from your list, also on
+your laptop, whose screen it can look at. It catches
 ideas, reminds, briefs, brainstorms, gives advice, reads an iPhone calendar, and hands work in your
 projects to agents that can read the web. Fixed sentences work without any model. For the rest, a local model through Ollama
 comes first, and Google's Gemini helps if you allow it. Private talk stays local. So far it was tested

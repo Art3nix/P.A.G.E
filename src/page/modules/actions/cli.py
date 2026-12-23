@@ -2,8 +2,8 @@
 
 import argparse
 
+from page.core.programs import ActionsInFile
 from page.core.registry import Command, Registry
-from page.modules.actions.repository import ActionsInFile
 
 
 def add_command(registry: Registry, actions: ActionsInFile) -> None:

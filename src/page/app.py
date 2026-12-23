@@ -78,6 +78,7 @@ MODULES: tuple[ModuleSource, ...] = (
     ModuleSource("world", _load_world),
     ModuleSource("machine", _load_machine),
     ModuleSource("actions", _load_actions),
+    installed("laptop"),
     installed("reminders"),
     installed("ideas"),
     installed("brainstorm"),

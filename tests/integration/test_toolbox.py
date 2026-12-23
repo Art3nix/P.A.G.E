@@ -78,6 +78,7 @@ def page(tmp_path: Path, clock: FakeClock) -> Generator[Everything]:
         ("stop interrupting me for an hour", "initiative_quiet"),
         ("open the music app", "actions_run"),
         ("is the laptop getting too hot?", "machine_status"),
+        ("what does the error on my screen mean", "laptop_look"),
         ("make me a routine for the evening", "protocols_save"),
         ("half an hour of concentrated work, go", "focus_start"),
         ("could you hop into the voice call", "discord_join"),

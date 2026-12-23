@@ -2,7 +2,8 @@
 
 import json
 import time
-from collections.abc import Generator
+from collections.abc import Callable, Generator
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -71,6 +72,20 @@ def test_a_listed_sentence_never_reaches_the_model(talk: Talk) -> None:
     view = talk.say("focus on tea for 5 minutes")
     assert view.lines[-1].text == "Focusing on tea for 5 minutes."
     assert view.lines[-1].route == "instant"
+    assert talk.fake.requests == []
+
+
+def test_a_slow_tool_does_not_hold_up_the_chat(talk: Talk) -> None:
+    tools = talk.modules.active[0].tools
+    tools["focus_start"] = replace(tools["focus_start"], slow=True)
+    waiting: list[Callable[[], None]] = []
+    chat = talk.new(waiting.append)
+    chat.send("focus on tea for 5 minutes", "1")
+    assert chat.view().busy
+    assert talk.sessions() == []
+    waiting.pop()()
+    assert chat.view().lines[-1].text == "Focusing on tea for 5 minutes."
+    assert not chat.view().busy
     assert talk.fake.requests == []
 
 

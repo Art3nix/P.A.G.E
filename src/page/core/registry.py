@@ -22,7 +22,7 @@ from page.core.db import Database
 from page.core.errors import PageError
 from page.core.migrations import Migration, load_migrations
 from page.core.phrases import CompiledPhrase, Phrase, compile_phrase
-from page.core.ports import Clock, Notifier
+from page.core.ports import Clock, LaptopDoor, Notifier
 from page.core.provider import ModelProvider
 
 _NAME = re.compile(r"[a-z][a-z0-9_]*")
@@ -50,6 +50,8 @@ class Tool[Input: BaseModel]:
     """Whether cloud models must never see this tool or its results."""
     always: bool = False
     """Whether a model gets it with every question. This costs room, so only for a few."""
+    slow: bool = False
+    """Whether it can take longer than a few seconds, so that the chat must not wait for it."""
 
 
 @dataclass(frozen=True)
@@ -253,6 +255,7 @@ class Registry:
     shortcuts: list[ShortcutSource] = field(default_factory=lambda: list[ShortcutSource]())
     panel: Traversable | None = None
     topic: Topic | None = None
+    laptop: LaptopDoor | None = None
 
     def add_migrations(self, folder: Traversable) -> None:
         if self.migrations:
@@ -328,6 +331,10 @@ class Registry:
     def set_panel(self, script: Traversable) -> None:
         """Give the module a panel on the web page: a JavaScript module that exports `mount`."""
         self.panel = script
+
+    def set_laptop(self, door: LaptopDoor) -> None:
+        """Hand orders to the owner's laptop. The web server passes on what the laptop says."""
+        self.laptop = door
 
 
 type Register = Callable[[Registry], None]
