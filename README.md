@@ -3,11 +3,11 @@
 Personal Assistant Generally Essential: a single-user assistant with its own core and data, and
 replaceable interfaces.
 
-**Status:** an assistant to chat with, on a web page. It catches ideas, reminds, briefs, brainstorms,
-gives advice, reads an iPhone calendar, and hands work in your projects to agents. Fixed sentences work
-without any model. For the rest, a local model through Ollama comes first, and Google's Gemini helps if
-you allow it. Private talk stays local. So far it was tested only with stand-ins for the models and for
-iCloud. Speech comes later.
+**Status:** an assistant to chat with, on a web page or on Discord, also in voice calls. It catches
+ideas, reminds, briefs, brainstorms, gives advice, reads an iPhone calendar, and hands work in your
+projects to agents. Fixed sentences work without any model. For the rest, a local model through Ollama
+comes first, and Google's Gemini helps if you allow it. Private talk stays local. So far it was tested
+only with stand-ins for the models, iCloud and Discord.
 
 Try "idea: a tea club", "remind me in 20 minutes to call Ada", "what should I do today", "brainstorm
 about a tea club", "what's on this week", "create a business plan for this idea" or "I need some

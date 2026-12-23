@@ -11,7 +11,7 @@ from pathlib import Path
 from page.adapters.models.gemini import save_key
 from page.adapters.web.access import replace_key, sign_in_key
 from page.adapters.web.server import HOST, serve
-from page.app import MODULES, build_router, check_models
+from page.app import MODULES, build_router, check_models, with_call
 from page.core.backup import back_up, restore
 from page.core.chat import Chat, Who
 from page.core.clock import SystemClock
@@ -21,7 +21,7 @@ from page.core.errors import PageError
 from page.core.instant import InstantRoute
 from page.core.logging import configure_logging, log_failure, logged_action
 from page.core.modules import Modules, ModuleSource
-from page.core.ports import Clock
+from page.core.ports import Clock, Speech
 from page.core.router import Router
 from page.core.runner import ToolRunner
 
@@ -45,7 +45,7 @@ def run(
         modules = Modules(settings, clock, sources, router.background)
         options = _build_parser(modules).parse_args(arguments)
         with logged_action(f"cli.{options.command}"):
-            return _dispatch(options, modules, router)
+            return _dispatch(options, modules, router, sources)
     except PageError as error:
         _print_error(error.message)
     except Exception as error:
@@ -58,6 +58,12 @@ def _build_parser(modules: Modules) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="page", description="P.A.G.E, a personal assistant.")
     commands = parser.add_subparsers(dest="command", required=True, metavar="command")
     commands.add_parser("web", help="open the web page to this machine; runs until stopped")
+    discord = commands.add_parser("discord", help="answer on Discord; runs until stopped")
+    setup = discord.add_mutually_exclusive_group()
+    setup.add_argument("--set-token", action="store_true", help="store the bot token, typed hidden")
+    setup.add_argument(
+        "--download-speech", action="store_true", help="download the speech models, about 130 MB"
+    )
     key = commands.add_parser("key", help="show the key for signing in to the web page")
     key.add_argument("--new", action="store_true", help="replace it, which signs everyone out")
     commands.add_parser("cloud-key", help="save the key for the cloud model; asks for it")
@@ -92,12 +98,19 @@ def _add_module_parser(parser: argparse.ArgumentParser) -> None:
     purge.add_argument("--backup", type=Path, required=True, help="folder for the backup it makes")
 
 
-def _dispatch(options: argparse.Namespace, modules: Modules, router: Router) -> int:
+def _dispatch(
+    options: argparse.Namespace,
+    modules: Modules,
+    router: Router,
+    sources: Sequence[ModuleSource],
+) -> int:
     match options.command:
         case "web":
             sign_in_key(modules.settings.data_dir)
             _print(f"Open http://{HOST}:{modules.settings.web_port} and sign in with `page key`.")
             serve(modules, router)
+        case "discord":
+            _discord(options, modules, router, sources)
         case "key":
             data_dir = modules.settings.data_dir
             _print(replace_key(data_dir) if options.new else sign_in_key(data_dir))
@@ -123,6 +136,52 @@ def _dispatch(options: argparse.Namespace, modules: Modules, router: Router) -> 
         case name:
             _print(modules.command(name).run(options))
     return 0
+
+
+def _discord(
+    options: argparse.Namespace,
+    modules: Modules,
+    router: Router,
+    sources: Sequence[ModuleSource],
+) -> None:
+    data_dir = modules.settings.data_dir
+    if options.download_speech:
+        # Optional parts are imported here, so that everything else works without them.
+        from page.adapters.speech.models import download_models
+
+        _print("Downloading. This can take a few minutes.")
+        download_models(data_dir)
+        _print("P.A.G.E can hear and speak now.")
+        return
+    from page.adapters.discord.access import read_token, save_token
+
+    if options.set_token:
+        save_token(data_dir, _ask_secret("Bot token (not shown): "))
+        _print("Stored. Run `page discord` to connect.")
+        return
+    token = read_token(data_dir)
+    try:
+        from page.adapters.discord.bot import CallLink, serve
+    except ImportError:
+        raise PageError("not_installed", "Run `uv sync --extra discord --extra speech`.") from None
+    speech = _load_speech(modules)
+    link = CallLink()
+    connected = Modules(modules.settings, modules.clock, with_call(link, sources), modules.model)
+    _print("Connecting to Discord. Stop with Ctrl+C.")
+    serve(connected, router, speech, token, link)
+
+
+def _load_speech(modules: Modules) -> Speech | None:
+    """Speech is optional. Without it, the bot reads and writes."""
+    try:
+        from page.adapters.speech.local import LocalSpeech
+
+        return LocalSpeech(modules.settings.data_dir)
+    except ImportError:
+        _print("No voice: run `uv sync --extra discord --extra speech` to add it.")
+    except PageError as error:
+        _print(f"No voice: {error.message}")
+    return None
 
 
 def _say(text: str, modules: Modules, router: Router) -> int:

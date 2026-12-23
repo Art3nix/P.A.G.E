@@ -1,0 +1,355 @@
+"""The bot with the real discord.py library, connected to a stand-in for Discord."""
+
+import asyncio
+import audioop
+import math
+import os
+import signal
+import struct
+import time
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
+from contextlib import asynccontextmanager, contextmanager
+from pathlib import Path
+from threading import Thread
+from typing import Any
+
+import discord
+import pytest
+from discord.gateway import DiscordWebSocket
+from discord.http import HTTPClient, Route
+from discord.opus import Encoder
+from fake_discord import (
+    BOT,
+    LOUNGE,
+    OWNER,
+    OWNER_SOUND,
+    SERVER,
+    STRANGER,
+    STRANGER_SOUND,
+    TEXT,
+    TOKEN,
+    FakeDiscord,
+    running,
+)
+from fake_ollama import MODEL, FakeOllama, Reply, Request, call, text
+from fake_ollama import running as running_model
+from fakes import FakeClock
+from yarl import URL
+
+from page.adapters import cli
+from page.adapters.discord import bot as bot_module
+from page.adapters.discord.access import save_token
+from page.adapters.discord.bot import Bot, CallLink
+from page.adapters.discord.conversation import Conversation, run_now
+from page.adapters.models.ollama import OllamaProvider
+from page.app import with_call
+from page.core.chat import Chat
+from page.core.config import Settings
+from page.core.instant import InstantRoute
+from page.core.modules import Modules
+from page.core.ports import Audio
+from page.core.provider import ModelProvider
+from page.core.router import Router
+from page.core.runner import ToolRunner
+
+
+class FakeSpeech:
+    def __init__(self) -> None:
+        self.next = "how much time is left"
+        self.heard: list[Audio] = []
+        self.spoken: list[str] = []
+
+    def transcribe(self, audio: Audio) -> str:
+        self.heard.append(audio)
+        return self.next
+
+    def speak(self, text: str) -> Audio:
+        self.spoken.append(text)
+        return tone(0.2, 24_000)
+
+
+def tone(seconds: float, rate: int) -> Audio:
+    count = int(seconds * rate)
+    wave = (int(9000 * math.sin(2 * math.pi * 440 * index / rate)) for index in range(count))
+    return Audio(struct.pack(f"<{count}h", *wave), rate)
+
+
+class Talk:
+    def __init__(self, server: FakeDiscord, modules: Modules, speech: FakeSpeech) -> None:
+        self.server = server
+        self.modules = modules
+        self.speech = speech
+        self.link = CallLink()
+
+    def texts(self) -> list[str]:
+        return [item["content"] for item in self.server.sent]
+
+    async def until(self, ready: Callable[[], object]) -> None:
+        async with asyncio.timeout(5):
+            while not ready():
+                await asyncio.sleep(0.01)
+
+    async def answers(self, count: int = 1) -> list[str]:
+        """Wait for this many messages from the bot, and take them."""
+        await self.until(lambda: len(self.server.sent) >= count)
+        taken = self.texts()
+        self.server.sent.clear()
+        return taken
+
+    async def talk(self, person: int, source: int, seconds: float = 0.5) -> None:
+        """Somebody speaks for a moment in the call."""
+        await self.server.announce(person, source)
+        await asyncio.sleep(0.05)
+        encoder = Encoder()
+        sound = audioop.tostereo(tone(seconds, 48_000).samples, 2, 1, 1)
+        size = Encoder.FRAME_SIZE
+        for start in range(0, len(sound), size):
+            frame = encoder.encode(sound[start : start + size], Encoder.SAMPLES_PER_FRAME)
+            self.server.sound(frame, source)
+            await asyncio.sleep(0.005)
+
+
+@asynccontextmanager
+async def connected(
+    folder: Path,
+    clock: FakeClock,
+    local: ModelProvider | None = None,
+    cloud: ModelProvider | None = None,
+) -> AsyncGenerator[Talk]:
+    speech = FakeSpeech()
+    settings = Settings(data_dir=folder, discord_owner_id=OWNER, discord_server_id=SERVER)
+    link = CallLink()
+    modules = Modules(settings, clock, with_call(link))
+    modules.migrate()
+    runner = ToolRunner(modules)
+    router = Router(modules.database, clock, local, cloud)
+    chat = Chat(modules, runner, InstantRoute(modules, runner), router, start=run_now)
+    async with running() as server:
+        talk = Talk(server, modules, speech)
+        talk.link = link
+        Route.BASE = server.url
+        DiscordWebSocket.DEFAULT_GATEWAY = URL(f"{server.url.replace('http', 'ws')}/events")
+        async with Bot(modules, Conversation(modules, chat), speech) as bot:
+            link.bot = bot
+            task = asyncio.create_task(bot.start(TOKEN))
+            await talk.until(lambda: bot.is_ready() or task.done())
+            yield talk
+        await task
+
+
+@pytest.fixture(autouse=True)
+def quick_and_local(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No waiting, and voice without TLS, which the stand-in does not have."""
+    connect = HTTPClient.ws_connect
+
+    async def plain(self: HTTPClient, url: object, **options: Any) -> object:
+        return await connect(self, str(url).replace("wss://127.0.0.1", "ws://127.0.0.1"), **options)
+
+    monkeypatch.setattr(HTTPClient, "ws_connect", plain)
+    monkeypatch.setattr(Route, "BASE", Route.BASE)
+    monkeypatch.setattr(DiscordWebSocket, "DEFAULT_GATEWAY", DiscordWebSocket.DEFAULT_GATEWAY)
+    monkeypatch.setattr(bot_module, "LOOK_SECONDS", 0.05)
+
+
+@contextmanager
+def server_in_background() -> Generator[FakeDiscord]:
+    """For the command itself, which needs the main thread."""
+    loop = asyncio.new_event_loop()
+    thread = Thread(target=loop.run_forever, daemon=True)
+    thread.start()
+    context = running()
+    server = asyncio.run_coroutine_threadsafe(context.__aenter__(), loop).result(5)
+    Route.BASE = server.url
+    DiscordWebSocket.DEFAULT_GATEWAY = URL(f"{server.url.replace('http', 'ws')}/events")
+    try:
+        yield server
+    finally:
+        asyncio.run_coroutine_threadsafe(context.__aexit__(None, None, None), loop).result(5)
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join(5)
+        loop.close()
+
+
+def run(work: Awaitable[None]) -> None:
+    async def main() -> None:
+        async with asyncio.timeout(20):
+            await work
+
+    asyncio.run(main())
+
+
+def test_only_the_owner_gets_answers(tmp_path: Path, clock: FakeClock) -> None:
+    async def work() -> None:
+        async with connected(tmp_path, clock) as talk:
+            await talk.server.write("focus on tea for 5 minutes", author=STRANGER)
+            await talk.server.write(f"<@{BOT}> focus on tea", author=STRANGER, channel=TEXT)
+            await talk.server.write("focus on tea", channel=TEXT)  # Not addressed to the bot.
+            await talk.server.write("focus on tea for 5 minutes", number=77)
+            await talk.server.write("focus on tea for 5 minutes", number=77)  # Sent again.
+            assert await talk.answers() == ["Focusing on tea for 5 minutes."]
+            await talk.server.write(f"<@{BOT}> how much time is left", channel=TEXT)
+            await talk.until(lambda: talk.server.sent)
+            assert [item["channel"] for item in talk.server.sent] == [TEXT]
+            assert await talk.answers() == ["5 minutes left on tea."]
+            assert len(talk.modules.outbox.undelivered("discord")) == 0
+
+    run(work())
+
+
+def test_a_delete_waits_for_the_owners_button(tmp_path: Path, clock: FakeClock) -> None:
+    replies: list[Reply] = []
+
+    def brain(request: Request) -> Reply:
+        del request
+        return replies.pop(0)
+
+    async def work(fake: FakeOllama) -> None:
+        async with connected(tmp_path, clock, OllamaProvider(fake.url, MODEL)) as talk:
+            await talk.server.write("focus on *tea* for 5 minutes")
+            await talk.answers()
+            for label, said in (("Cancel", "Kept."), ("Approve", "Deleted.")):
+                replies[:] = [call(("focus_delete", {"session_id": 1})), text(said)]
+                await talk.server.write("please get rid of that one")
+                await talk.until(lambda: any(i.get("components") for i in talk.server.sent))
+                assert "needs your approval" in talk.texts()[-1]
+                assert "\\*tea\\*" in talk.texts()[-1]
+                await talk.server.write("yes", author=STRANGER)
+                await talk.server.press(label, presser=STRANGER)
+                await asyncio.sleep(0.1)
+                assert talk.server.presses == []
+                await talk.server.press(label)
+                await talk.until(lambda said=said: f"{said}\n-# local, stand-in" in talk.texts())
+                assert talk.server.presses.pop()["data"]["components"] == []
+                talk.server.sent.clear()
+            await talk.server.write("how much did I focus today")
+            assert await talk.answers() == ["No focus sessions today yet."]
+
+    with running_model(FakeOllama(brain)) as fake:
+        run(work(fake))
+
+
+def test_private_keeps_the_cloud_out(tmp_path: Path, clock: FakeClock) -> None:
+    def brain(request: Request) -> Reply:
+        del request
+        return text("Hello.")
+
+    async def work(fake: FakeOllama) -> None:
+        # The stand-in plays the cloud model here, and there is no local one.
+        cloud = OllamaProvider(fake.url, MODEL)
+        async with connected(tmp_path, clock, cloud=cloud) as talk:
+            await talk.server.write("Private on.")
+            assert (await talk.answers())[0].startswith("Private is on.")
+            await talk.server.write("how are you")
+            await talk.answers()
+            assert fake.requests == []
+            await talk.server.write("turn off private mode")
+            assert await talk.answers() == ["Private is off."]
+            await talk.server.write("hello there")
+            assert (await talk.answers())[0].startswith("Hello.")
+            assert "how are you" not in str(fake.requests)
+
+    with running_model(FakeOllama(brain)) as fake:
+        run(work(fake))
+
+
+def test_notices_arrive_once_and_survive_a_failure(tmp_path: Path, clock: FakeClock) -> None:
+    async def work() -> None:
+        async with connected(tmp_path, clock) as talk:
+            talk.server.failing = True
+            talk.modules.outbox.add("focus", "Drink some water", "a")
+            await asyncio.sleep(0.2)
+            talk.server.failing = False
+            assert await talk.answers() == ["Drink some water"]
+            await asyncio.sleep(0.2)
+            assert talk.server.sent == []
+
+    run(work())
+
+
+def test_a_call_with_the_owner(tmp_path: Path, clock: FakeClock) -> None:
+    async def work() -> None:
+        async with connected(tmp_path, clock) as talk:
+            server, speech = talk.server, talk.speech
+            await server.write("join me")
+            assert await talk.answers() == ["Join a voice channel first, then ask me again."]
+
+            await server.move(OWNER, LOUNGE)
+            await server.write("join me")
+            assert await talk.answers() == ["I'm in Lounge. Go ahead, I'm listening."]
+            assert talk.link.channel() == "Lounge"
+
+            # Alone with the owner: every sentence counts, and the answer is spoken as well.
+            await talk.talk(OWNER, OWNER_SOUND)
+            assert await talk.answers(2) == [
+                "> You said: how much time is left",
+                "No focus session is open.",
+            ]
+            await talk.until(lambda: len(server.said) > 1000)
+            assert speech.spoken == ["No focus session is open."]
+            assert 0.4 < len(speech.heard[0].samples) / 2 / speech.heard[0].rate < 0.6
+            assert audioop.rms(speech.heard[0].samples, 2) > 3000
+
+            # With somebody else: they are not heard, the name is needed, and nothing is spoken.
+            await server.move(STRANGER, LOUNGE)
+            await talk.talk(STRANGER, STRANGER_SOUND)
+            await asyncio.sleep(1)
+            assert len(speech.heard) == 1
+            await talk.talk(OWNER, OWNER_SOUND)
+            await talk.until(lambda: len(speech.heard) == 2)
+            speech.next = "Hey Page, how much time is left?"
+            await talk.talk(OWNER, OWNER_SOUND)
+            assert await talk.answers(2) == [
+                "> You said: how much time is left?",
+                "No focus session is open.",
+            ]
+            assert len(speech.spoken) == 1
+
+            await server.move(OWNER, None)
+            await talk.until(lambda: BOT not in server.in_call)
+            await talk.until(lambda: talk.link.channel() is None)
+
+    run(work())
+
+
+def test_switching_the_module_off_disconnects(tmp_path: Path, clock: FakeClock) -> None:
+    async def work() -> None:
+        async with connected(tmp_path, clock) as talk:
+            bot = talk.link.bot
+            assert isinstance(bot, discord.Client)
+            talk.modules.switch("discord", on=False)
+            await talk.until(bot.is_closed)
+
+    run(work())
+
+
+def test_the_command_connects_and_stops_cleanly(
+    tmp_path: Path, clock: FakeClock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    environ = {"PAGE_DATA_DIR": str(tmp_path / "data")}
+    owner = {"PAGE_DISCORD_OWNER_ID": str(OWNER), "PAGE_DISCORD_SERVER_ID": str(SERVER)}
+
+    assert cli.run(["migrate"], environ, clock) == 0
+    assert cli.run(["discord"], environ, clock) == 1
+    assert "--set-token" in capsys.readouterr().err
+    save_token(tmp_path / "data", TOKEN)
+    assert cli.run(["discord"], environ, clock) == 1
+    assert "PAGE_DISCORD_OWNER_ID" in capsys.readouterr().err
+
+    with server_in_background() as server:
+
+        def stop_when_connected() -> None:
+            deadline = time.monotonic() + 10
+            while not server.connected and time.monotonic() < deadline:
+                time.sleep(0.05)
+            os.kill(os.getpid(), signal.SIGTERM)
+
+        stopper = Thread(target=stop_when_connected)
+        stopper.start()
+        assert cli.run(["discord"], environ | owner, clock) == 0
+        stopper.join()
+        assert server.connected
+        assert "No voice" in capsys.readouterr().out
+
+        save_token(tmp_path / "data", TOKEN.replace("x", "z"))
+        assert cli.run(["discord"], environ | owner, clock) == 1
+        assert "refused the bot token" in capsys.readouterr().err

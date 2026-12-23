@@ -1,5 +1,7 @@
 """Composition root: the only place that knows every module and every model."""
 
+from collections.abc import Sequence
+
 from page.adapters.models.gemini import GeminiProvider, read_key
 from page.adapters.models.ollama import OllamaProvider
 from page.core.config import Settings
@@ -8,7 +10,7 @@ from page.core.doctor import Check
 from page.core.errors import PageError
 from page.core.logging import log_failure
 from page.core.modules import ModuleSource, installed
-from page.core.ports import Clock
+from page.core.ports import Clock, VoiceCall
 from page.core.registry import Register, Registry
 from page.core.router import Router
 
@@ -34,6 +36,7 @@ MODULES: tuple[ModuleSource, ...] = (
     installed("advisor"),
     installed("projects"),
     installed("focus"),
+    installed("discord"),
 )
 
 
@@ -69,3 +72,20 @@ def check_models(settings: Settings) -> list[Check]:
         return [*checks, Check("cloud model", False, error.message)]
     models = f"{settings.gemini_fast_model} and {settings.gemini_strong_model}"
     return [*checks, Check("cloud model", True, models if key else "not set up")]
+
+
+def with_call(call: VoiceCall, sources: Sequence[ModuleSource] = MODULES) -> list[ModuleSource]:
+    """The same modules, but the discord module can really join calls. Only the bot can do that."""
+
+    def load() -> Register:
+        # Imported here, so that a module that is off stays unloaded.
+        from page.modules.discord import register
+
+        def register_with_call(registry: Registry) -> None:
+            register(registry, call)
+
+        return register_with_call
+
+    return [
+        ModuleSource("discord", load) if source.name == "discord" else source for source in sources
+    ]

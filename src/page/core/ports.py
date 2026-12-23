@@ -48,3 +48,35 @@ class CalendarProvider(Protocol):
     def fetch(self, start: datetime, end: datetime) -> Sequence[RemoteCalendar]:
         """Return every calendar with the events that touch this period, or raise PageError."""
         ...
+
+
+@dataclass(frozen=True)
+class Audio:
+    """Sound as signed 16-bit samples, one channel."""
+
+    samples: bytes
+    rate: int
+
+
+class Speech(Protocol):
+    """Turns speech into text and back."""
+
+    def transcribe(self, audio: Audio) -> str:
+        """Return what was said, or an empty string."""
+        ...
+
+    def speak(self, text: str) -> Audio: ...
+
+
+class VoiceCall(Protocol):
+    """A voice call in which the owner can talk to P.A.G.E."""
+
+    def join(self) -> str:
+        """Join the owner and return the name of the channel, or raise PageError."""
+        ...
+
+    def leave(self) -> None: ...
+
+    def channel(self) -> str | None:
+        """The name of the channel that P.A.G.E is in."""
+        ...

@@ -109,6 +109,50 @@ password of the Apple Account revokes it too, and then `connect` needs a new one
 To try the calendar without an account, run `uv run python tests/fake_icloud.py <empty folder>`. It
 fills a database with invented events and prints how to open it.
 
+## Use Discord
+
+Set it up once:
+
+1. Create an application in the [Developer Portal](https://discord.com/developers/applications). Under
+   "Installation", set the install link to "None". Under "Bot", switch "Public Bot" off. No privileged
+   intent is needed.
+2. Under "Bot", press "Reset Token" and copy it. Whoever has the token controls the bot, so never put it
+   in a chat, in Git or in a setting.
+3. Invite the bot to your server: open the address below with the "Application ID" from "General
+   Information". It asks only for viewing channels, sending messages, connecting and speaking.
+   `https://discord.com/oauth2/authorize?client_id=APPLICATION_ID&scope=bot&permissions=3149824`
+4. In the Discord app, switch on "Developer Mode" under "Advanced". Then right-click your own name and your
+   server and choose "Copy ID". Set `PAGE_DISCORD_OWNER_ID` and `PAGE_DISCORD_SERVER_ID`.
+5. Install and start:
+
+```sh
+sudo apt install libopus0
+uv sync --locked --no-dev --extra discord --extra speech
+page discord --set-token          # asks for the token
+page discord --download-speech    # about 130 MB
+page discord                      # runs until stopped
+```
+
+Now write "how much time is left" to the bot in a direct message. For a call, join a voice channel on
+your server, then write "join me". "Leave the call" ends it, and so does leaving the channel yourself.
+
+Write or say "private on" to keep cloud models out of the conversation, and "private off" to end that.
+It is off again after a restart. Discord itself can always read what is written there.
+
+Hearing and speaking needs about 400 MB of free memory. Without the `speech` extra or its download, the
+bot only reads and writes. To keep it running, use a systemd service next to the one for `page web`:
+
+```ini
+[Service]
+ExecStart=/path/to/page discord
+EnvironmentFile=/path/to/page.env
+Restart=always
+RestartSec=30
+```
+
+`page module off discord` disconnects the bot without stopping the program. Reminders come from
+`page web`, so keep that running too.
+
 ## Modules
 
 ```sh
@@ -149,6 +193,9 @@ To rehearse, set `PAGE_DATA_DIR` to an empty folder and restore there.
 | Migration ... was edited after it was applied | Restore the original file from Git and add a new one |
 | ... needs a database update | A module has new migrations. Back up, then run `page migrate` |
 | ... cannot start (SomeError) | That module's code is broken. The others work. Switch it off or fix it |
+| Discord refused the bot token | Reset the token in the Developer Portal, and store it with `--set-token` |
+| The bot is online but silent | Compare `PAGE_DISCORD_OWNER_ID` with your user ID. On the server, mention the bot |
+| It joins a call but hears nothing | Look for `discord.decrypt` in the log. Leave the call and ask it to join again |
 | Port ... is taken | `page web` is already running, or set another `PAGE_WEB_PORT` |
 | Ollama cannot be reached | Ollama is not running, or `PAGE_OLLAMA_URL` is wrong |
 | Ollama does not have the model | Download it with `ollama pull`, or correct `PAGE_OLLAMA_MODEL` |
