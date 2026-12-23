@@ -48,6 +48,9 @@ type _FileName = Annotated[
 ]
 type _Goal = Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)]
 type _Text = Annotated[str, StringConstraints(max_length=LONGEST_FILE)]
+type _Private = Annotated[
+    bool, Field(description="Whether this comes from a private conversation.")
+]
 type _Key = Annotated[str | None, Field(max_length=100)]
 
 
@@ -63,6 +66,7 @@ class CreateProject(_Request):
     name: _Name = Field(description="Short and unique, such as 'Tea shop'.")
     goal: _Goal = Field(default="", description="What it is about and what should come out of it.")
     request_key: _Key = None
+    private: _Private = False
 
 
 class ChosenProject(_Request):
@@ -72,6 +76,7 @@ class ChosenProject(_Request):
 class EditProject(ChosenProject):
     new_name: _Name | None = None
     new_goal: _Goal | None = None
+    private: _Private = False
 
 
 class ArchiveProject(ChosenProject):
@@ -82,6 +87,7 @@ class SaveFile(ChosenProject):
     file: _FileName = Field(description="Such as 'notes.md' or 'research/prices.md'.")
     text: _Text
     request_key: _Key = None
+    private: _Private = False
 
 
 class ChosenFile(ChosenProject):
@@ -90,6 +96,7 @@ class ChosenFile(ChosenProject):
 
 class ReplaceFile(ChosenFile):
     text: _Text = Field(description="The complete new text.")
+    private: _Private = False
 
 
 class ReadFile(ChosenFile):
@@ -98,6 +105,7 @@ class ReadFile(ChosenFile):
 
 class RenameFile(ChosenFile):
     new_name: _FileName = Field(description="A / puts it in a folder: 'research/prices.md'.")
+    private: _Private = False
 
 
 class Delegate(ChosenProject):
@@ -118,6 +126,7 @@ class Delegate(ChosenProject):
         ),
     )
     request_key: _Key = None
+    private: _Private = False
 
 
 class ChosenTask(_Request):

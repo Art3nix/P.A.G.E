@@ -64,8 +64,19 @@ These replace Phase 1 of the build guide, which was an inbox.
 25. **Modules contribute instead of calling each other.** Guidance for the chat, briefing sections and
     tools all meet in the core, so any module can be missing.
 
+26. **Private marks stick to messages.** Hiding private tools from a cloud model is not enough: a local
+    answer can repeat what a private tool said. So the whole exchange is marked and left out later.
+27. **The owner's own instructions stay local,** because the free cloud service may use what it gets.
+    A cloud model gets only the built-in instructions and those of the modules.
+28. **The limits of the free quota are learned, not written down.** Google does not publish them, and
+    they change. A refusal names the limit and how long it lasts.
+29. **Two cloud models:** a light one with more free requests by default, and a stronger one where a
+    module asks for it. Both names are settings.
+
 ### Projects and agents
 
+- **Private conversations cannot write to projects.** Agents and later chats may use a cloud model, and
+  a mark on each file would have to be checked in every place that reads one.
 - **An agent can only write a document.** Its answer is saved as a draft, and its one tool reads files
   of its own project. So instructions hidden in a file can at worst spoil a draft.
 - **Project files are text in the database,** not files on the disk. They are part of every backup, and

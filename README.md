@@ -4,8 +4,8 @@ Personal Assistant Generally Essential: a single-user assistant with its own cor
 replaceable interfaces.
 
 **Status:** Phase 1 in progress. There are a focus timer, projects with agents that write drafts, a web
-page, typed commands that need no model, and a chat with a local model through Ollama. Cloud models, a
-thinking partner and speech come next.
+page, typed commands that need no model, and a chat with a local model or Gemini. A thinking partner and
+speech come next.
 
 ## Try it
 

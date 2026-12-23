@@ -47,6 +47,21 @@ assistant, write them in `instructions.md` in the data folder. Never put them in
 To try the chat without any model, run `uv run python tests/fake_ollama.py` and start `page web` with
 the settings that it prints. It reacts to a few words, such as "quick", "sessions" and "delete".
 
+## Use a cloud model
+
+Gemini answers when the local model cannot, and where a stronger model is needed. It is free within
+limits, and Google may use what the free service gets to improve its products. So keep personal
+things private: tick "Private" on the page.
+
+1. Create a key in [Google AI Studio](https://aistudio.google.com/apikey), in a project **without
+   billing**. With billing on, requests would cost money.
+2. Run `page cloud-key` and paste the key. It is stored in `gemini-key` in the data folder. Never put it
+   in a chat, in Git or in a setting.
+3. Restart `page web`. The switch above the chat now offers Auto, Local only and Cloud.
+
+`PAGE_CLOUD=false` switches the cloud off completely. `page doctor` shows what is set up. The page shows
+the requests used today, and the limit once Google has refused one.
+
 ## Projects and agents
 
 Agents need a model and work only while `page web` runs. Ask for something longer in the chat, such as
@@ -57,7 +72,8 @@ page say "what are my agents doing"
 page projects export "tea shop" /path/to/new/folder    # copies the files out of the database
 ```
 
-An agent uses the same model as the chat, so with a local model the chat is slower while one works.
+Agents share the models with the chat, and take at most half of the free cloud quota of a day. With a
+local model, the chat is slower while one works. A private conversation cannot hand anything over.
 Cancel a task on the card or in the chat.
 
 `tests/fake_ollama.py` also plays this through: write "business plan" in the chat.
@@ -106,6 +122,9 @@ To rehearse, set `PAGE_DATA_DIR` to an empty folder and restore there.
 | Ollama cannot be reached | Ollama is not running, or `PAGE_OLLAMA_URL` is wrong |
 | Ollama does not have the model | Download it with `ollama pull`, or correct `PAGE_OLLAMA_MODEL` |
 | The model took too long | The first answer after a pause is the slowest. Try again, or use a smaller model |
+| Gemini did not accept the key | Run `page cloud-key` again, then restart `page web` |
+| The free cloud quota is used up | It starts again at midnight in California. Local answers still work |
+| This is private, so only a local model may answer | Set up a local model, or start a new chat without "Private" |
 | The page says "Invalid host header" | Add the name in the address bar to `PAGE_WEB_HOSTS` |
 | The database has a newer version | The code is older than the data. Update the code |
 

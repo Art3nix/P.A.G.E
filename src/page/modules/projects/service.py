@@ -112,6 +112,7 @@ class ProjectService:
     # Projects
 
     def create(self, request: CreateProject) -> ProjectDetails:
+        _refuse_private(request.private)
         if not self._store.add_project(
             request.name, request.goal, self._clock.now(), request.request_key
         ):
@@ -126,6 +127,7 @@ class ProjectService:
         return self._details(self._project(request.project))
 
     def edit(self, request: EditProject) -> ProjectDetails:
+        _refuse_private(request.private)
         project = self._project(request.project, exact=True)
         name, goal = _edited(project, request)
         if not self._store.change_project(project.id, name, goal):
@@ -133,6 +135,7 @@ class ProjectService:
         return self._details(self._project(name, exact=True))
 
     def describe_edit(self, request: EditProject) -> str:
+        _refuse_private(request.private)
         project = self._project(request.project, exact=True)
         name, goal = _edited(project, request)
         changes: list[str] = []
@@ -166,6 +169,7 @@ class ProjectService:
     # Files
 
     def save_file(self, request: SaveFile) -> FileText:
+        _refuse_private(request.private)
         project = self._open_project(request.project)
         if not self._store.add_file(
             project.id, request.file, request.text, self._clock.now(), request.request_key
@@ -188,11 +192,13 @@ class ProjectService:
         )
 
     def replace_file(self, request: ReplaceFile) -> FileText:
+        _refuse_private(request.private)
         project, file = self._file(request, exact=True)
         self._store.replace_text(file.id, request.text, self._clock.now())
         return self.read_file(ReadFile(project=project.name, file=file.name))
 
     def describe_replace(self, request: ReplaceFile) -> str:
+        _refuse_private(request.private)
         project, file = self._file(request, exact=True)
         return (
             f"Replace the text of “{file.name}” in “{project.name}” ({len(file.text)} characters)"
@@ -200,6 +206,7 @@ class ProjectService:
         )
 
     def rename_file(self, request: RenameFile) -> ProjectDetails:
+        _refuse_private(request.private)
         project, file = self._file(request)
         if not self._store.rename_file(file.id, request.new_name):
             raise PageError(
@@ -233,6 +240,7 @@ class ProjectService:
 
     def delegate(self, request: Delegate) -> TaskView:
         """Put a task in the queue. An agent takes it within seconds, if none is busy."""
+        _refuse_private(request.private)
         project = self._open_project(request.project)
         if not self._can_delegate:
             raise PageError("projects_no_model", "Agents need a model, and none is set up.")
@@ -317,6 +325,16 @@ class ProjectService:
         if task is None:
             raise PageError("projects_task_unknown", "There is no such task.")
         return task
+
+
+def _refuse_private(private: bool) -> None:
+    """Agents and the chat may use a cloud model, so nothing private may end up in a project."""
+    if private:
+        raise PageError(
+            "projects_private",
+            "This conversation is private, and cloud models can read projects. Nothing"
+            " was saved. Switch Private off to do this, or use the Projects card on the page.",
+        )
 
 
 def _edited(project: Project, request: EditProject) -> tuple[str, str]:

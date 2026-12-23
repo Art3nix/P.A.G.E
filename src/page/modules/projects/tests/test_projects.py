@@ -377,6 +377,32 @@ def test_without_a_model_the_files_still_work(tmp_path: Path, clock: FakeClock) 
     desk.work()
 
 
+@pytest.mark.parametrize(
+    ("action", "arguments"),
+    [
+        ("create", {"name": "Diary"}),
+        ("edit", {"project": "Tea shop", "new_goal": "secret"}),
+        ("save_file", {"project": "Tea shop", "file": "b.md", "text": "secret"}),
+        ("replace_file", {"project": "Tea shop", "file": "a.md", "text": "secret"}),
+        ("rename_file", {"project": "Tea shop", "file": "a.md", "new_name": "secret.md"}),
+        ("delegate", {"project": "Tea shop", "instructions": "secret"}),
+    ],
+)
+def test_nothing_private_ends_up_in_a_project(
+    desk: Desk, action: str, arguments: dict[str, Any]
+) -> None:
+    desk.create()
+    desk.save("a.md", "old")
+    before = desk.show()
+    for approved in (False, True):
+        refused = failure(
+            lambda approved=approved: desk.run(action, approved=approved, private=True, **arguments)
+        )
+        assert refused.code == "projects_private"
+    assert desk.show() == before
+    assert failure(lambda: desk.show("Diary")).code == "projects_unknown"
+
+
 # While an agent is working
 
 

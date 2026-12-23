@@ -36,8 +36,13 @@ class InstantRoute:
             for compiled in registry.phrases
         ]
 
-    def answer(self, sentence: str, request_key: str | None = None) -> Reply:
-        """Run the tool that a sentence asks for. The same `request_key` never runs it twice."""
+    def answer(
+        self, sentence: str, request_key: str | None = None, *, private: bool = False
+    ) -> Reply:
+        """Run the tool that a sentence asks for. The same `request_key` never runs it twice.
+
+        `private` is passed on to tools that keep private things apart.
+        """
         if len(sentence) > MAX_SENTENCE:
             return Reply("That is too long for a typed command.", None)
         found = self._find(sentence)
@@ -47,6 +52,8 @@ class InstantRoute:
         tool = self._modules.tool(phrase.tool)
         if request_key is not None and "request_key" in tool.input_model.model_fields:
             arguments["request_key"] = request_key
+        if private and "private" in tool.input_model.model_fields:
+            arguments["private"] = True
         result = self._runner.run(phrase.tool, arguments)
         try:
             text = phrase.reply(result)

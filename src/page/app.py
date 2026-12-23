@@ -1,16 +1,49 @@
 """Composition root: the only place that knows every module and every model."""
 
+from page.adapters.models.gemini import GeminiProvider, read_key
 from page.adapters.models.ollama import OllamaProvider
 from page.core.config import Settings
+from page.core.db import Database
+from page.core.doctor import Check
+from page.core.errors import PageError
+from page.core.logging import log_failure
 from page.core.modules import ModuleSource, installed
-from page.core.provider import ModelProvider
+from page.core.ports import Clock
+from page.core.router import Router
 
 # One line per module: the name of its folder in page/modules.
 MODULES: tuple[ModuleSource, ...] = (installed("focus"), installed("projects"))
 
 
-def build_provider(settings: Settings) -> ModelProvider | None:
-    """The model that answers what the instant route cannot, or None if none is set up."""
-    if settings.ollama_model:
-        return OllamaProvider(settings.ollama_url, settings.ollama_model)
-    return None
+def build_router(settings: Settings, clock: Clock) -> Router:
+    """Connect the models that are set up. To use another cloud service, change it here."""
+    local = (
+        OllamaProvider(settings.ollama_url, settings.ollama_model)
+        if settings.ollama_model
+        else None
+    )
+    key = None
+    if settings.cloud:
+        try:
+            key = read_key(settings.data_dir)
+        except PageError as error:
+            # Everything else works without the cloud. The doctor says what is wrong.
+            log_failure("cloud.key", error.code)
+    fast, strong = (
+        GeminiProvider(settings.gemini_url, model, key) if key else None
+        for model in (settings.gemini_fast_model, settings.gemini_strong_model)
+    )
+    return Router(Database(settings.database_path), clock, local, fast, strong)
+
+
+def check_models(settings: Settings) -> list[Check]:
+    """What the doctor says about the models. It does not contact them."""
+    checks = [Check("local model", True, settings.ollama_model or "not set up")]
+    if not settings.cloud:
+        return [*checks, Check("cloud model", True, "switched off")]
+    try:
+        key = read_key(settings.data_dir)
+    except PageError as error:
+        return [*checks, Check("cloud model", False, error.message)]
+    models = f"{settings.gemini_fast_model} and {settings.gemini_strong_model}"
+    return [*checks, Check("cloud model", True, models if key else "not set up")]

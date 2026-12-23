@@ -14,7 +14,7 @@ flowchart TD
   subgraph adapters [adapters: the outside world]
     cli[cli: the page command]
     web[web: server and page]
-    models[models: Ollama]
+    models[models: Ollama and Gemini]
     discord[messages and calls]:::later
   end
   webpage --> web
@@ -22,7 +22,7 @@ flowchart TD
   subgraph core [core: shared building blocks]
     instant[instant: typed sentences]
     chat[chat: the conversation and its tool loop]
-    router[router: picks a model]:::later
+    router[router: picks a model]
     runner[runner: runs a tool]
     loader[modules: loads each module on its own]
     registry[registry: what one module offers]
@@ -35,14 +35,15 @@ flowchart TD
   end
   file[(page.sqlite3)]
   ollama[(Ollama, a separate program)]
-  models --> ollama
+  gemini[(Gemini, on the internet)]
+  models --> ollama & gemini
   cli --> app
   cli --> web
   web --> chat & runner
   chat --> instant
   chat --> runner
-  chat --> models
-  chat -.-> router
+  chat --> router
+  router --> models
   instant --> runner
   runner --> loader
   app --> loader
@@ -50,7 +51,7 @@ flowchart TD
   loader --> projects
   loader -.-> thinking
   focus & projects --> registry
-  projects -- agents ask --> models
+  projects -- agents ask --> router
   registry --> db
   db --> file
   classDef later stroke-dasharray: 5 5
@@ -111,7 +112,7 @@ sequenceDiagram
   actor Owner
   participant web as adapters/web/server
   participant chat as core/chat
-  participant model as adapters/models/ollama
+  participant model as core/router and a model
   participant runner as core/runner
   Owner->>web: kick off a quick 25 on tea
   web->>chat: send
@@ -143,6 +144,44 @@ The model only asks. These limits are in the code, not in the instructions to th
 - The page lists every tool that ran, so a claim with no tool behind it stands out.
 
 The conversation is kept in memory only. It is gone after a restart, and it is never logged.
+
+## Which model answers
+
+The instant route comes first. For everything else, `core/router.py` makes a list of models to try:
+
+```mermaid
+flowchart TD
+  start[a question that no pattern matches] --> private{private?}
+  private -- yes --> local[local model only]
+  private -- no --> choice{the owner's switch}
+  choice -- Local only --> local
+  choice -- Cloud --> cloud[cloud model]
+  choice -- Auto --> strong{does a module need a strong model now?}
+  strong -- yes --> stronger[strong cloud model]
+  strong -- no --> first[local model]
+  first -- cannot answer --> cloud
+  stronger -- quota used up --> cloud
+  cloud -- quota used up --> local
+```
+
+"Cannot answer" means that Ollama is not reachable, took too long, failed, or twice asked for a tool
+in a wrong way. Every answer shows which model gave it and why, and the log records the same without
+any text. Under a local answer there is a button to ask the cloud model as well.
+
+**Private** means that text never goes to a cloud model, not even later. A question becomes private if
+
+- the owner ticked "Private",
+- a module says that the conversation is private (`Guidance.private`),
+- a tool marked `private` ran, also without a model, or
+- the model that answered had seen something private before.
+
+Then the question, the tool results and the answer are marked. Requests to a cloud model leave marked
+messages out, and leave out private tools. If no local model works, the owner gets an error instead of
+an answer. Two more things stay here: the owner's own `instructions.md` and the time zone. Passwords
+and keys are removed from everything that a cloud model gets, as far as `core/redact.py` knows them.
+
+A tool whose input has a field `private` is told when the conversation is private, so that a module can
+keep such an entry apart.
 
 ## How modules stay independent
 
@@ -206,6 +245,7 @@ flowchart LR
   subgraph file [page.sqlite3]
     history[schema_migrations: what was applied, per module]
     switches[core_modules: what is switched off]
+    quota[core_usage, core_limits, core_choices: cloud quota and the owner's switch]
     notices[core_notices, core_cursors: messages and who got them]
     f[focus_sessions]
     p[projects_items, projects_files, projects_tasks]
@@ -214,7 +254,7 @@ flowchart LR
   focus[focus] --> f
   projects[projects] --> p
   thinking[thinking partner]:::later -.-> t
-  core[core] --> history & switches & notices
+  core[core] --> history & switches & notices & quota
   classDef later stroke-dasharray: 5 5
 ```
 
@@ -254,7 +294,8 @@ The [runbook](runbook.md) shows when to use them.
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `MODULES` | The installed modules, one line each | `cli` |
-| `build_provider` | Builds the model that the settings name, or none | `cli` |
+| `build_router` | Connects the models that are set up. Another cloud service is a change here and one new file | `cli` |
+| `check_models` | What `page doctor` says about the models | `cli` |
 
 ### `adapters/cli.py`: the `page` command
 
@@ -270,7 +311,7 @@ It listens on this machine only. Reaching it from another device needs a private
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `serve` | Opens the port and runs until stopped | `cli` |
-| `create_app` | Builds the web application from the modules, the sign-in key and the model | `serve`, tests |
+| `create_app` | Builds the web application from the modules, the sign-in key and the router | `serve`, tests |
 | `CHANNEL` | The name of the web page in the outbox | This file |
 | `HOST` | The only address it listens on, `127.0.0.1` | `serve`, `cli` |
 | `TIME_LIMIT_SECONDS` | How long the page waits for one answer | This file |
@@ -280,11 +321,14 @@ It listens on this machine only. Reaching it from another device needs a private
 | --- | --- | --- |
 | `GET /`, `/page.js`, `/page.css` | The page itself. The only part that needs no sign-in, apart from signing in | |
 | `POST /api/login`, `/api/logout` | Signs a browser in or out | `access.py` |
-| `GET /api/state` | The modules with their states, example sentences and the model's name | `Modules`, `InstantRoute` |
+| `GET /api/state` | The modules with their states, example sentences and the models | `Modules`, `InstantRoute`, `Router` |
 | `GET /api/chat` | The conversation so far, and whether an answer is on its way | `Chat.view` |
 | `POST /api/chat` | Takes a message from the owner | `Chat.send` |
 | `POST /api/chat/approval` | Approves or refuses the call that is waiting | `Chat.decide` |
 | `POST /api/chat/stop`, `/api/chat/clear` | Ends the current answer, or forgets the conversation | `Chat` |
+| `POST /api/chat/private` | Makes the conversation private, or ends that | `Chat.set_private` |
+| `POST /api/chat/cloud` | Puts the last question to a cloud model too | `Chat.ask_cloud` |
+| `GET /api/models`, `POST /api/models` | Which models there are and the quota used today, and the switch Auto, Local or Cloud | `Router` |
 | `GET /api/notices`, `POST /api/notices` | Messages that were not read yet, and marking them as read | `Outbox` |
 | `POST /api/tools/<name>` | Runs one tool. Answers 409 with the exact effect if it needs approval | `ToolRunner` |
 | `POST /api/modules/<name>` | Switches a module on or off | `Modules` |
@@ -295,12 +339,28 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 `run` (run a tool, asking for approval if needed), `say` (show a notice), `fail` (show an error) and
 `time` (show a time in the configured zone).
 
+### `adapters/models/stream.py`: reading an answer as it is written
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `Service` | Where a model service is. `lines` sends a question and yields the answer line by line, `get` fetches something small. Both turn network problems into short errors | `ollama`, `gemini` |
+| `CONNECT_SECONDS`, `TIME_LIMIT_SECONDS`, `LONGEST_LINE` | How long connecting and one answer may take, and the longest line | This file |
+
+### `adapters/models/gemini.py`: the cloud model
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `GeminiProvider` | Sends the conversation to Google's Gemini and passes the answer on as it arrives. Says whether a refusal is about the quota of the day or of the minute | `build_router` |
+| `save_key`, `read_key` | Keep the key in a file that only this user can read, and refuse one that others can read | `cli`, `app` |
+| `KEY_NAME` | The name of that file, `gemini-key` in the data folder | This file |
+| `SILENCE_SECONDS` | How long Gemini may say nothing | This file |
+
 ### `adapters/models/ollama.py`: the local model
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `OllamaProvider` | Sends the conversation to Ollama and passes the answer on as it arrives. Refuses models that Ollama would run in its own cloud | `build_provider` |
-| `SILENCE_SECONDS`, `TIME_LIMIT_SECONDS` | How long the model may say nothing, and how long one answer may take | This file |
+| `OllamaProvider` | Sends the conversation to Ollama and passes the answer on as it arrives. Refuses models that Ollama would run in its own cloud | `build_router` |
+| `SILENCE_SECONDS` | How long the model may say nothing | This file |
 | `CONTEXT_TOKENS` | How much text the model can take in at once | This file |
 
 ### `adapters/web/access.py`: who may use the page
@@ -370,22 +430,42 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `Chat` | `send` takes a message and tries the instant route, then the model. `view` shows where things stand, `decide` answers an approval, `stop` and `clear` do what they say | `web`, `cli` |
+| `Chat` | `send` takes a message and tries the instant route, then the models that the router lists. `view` shows where things stand, `decide` answers an approval, `set_private` keeps what follows local, `ask_cloud` puts the last question to a cloud model too, `stop` and `clear` do what they say | `web`, `cli` |
 | `ChatView`, `Line`, `Who` | What the page shows: lines by the owner, the assistant, a tool or a problem | `web`, `cli` |
 | `Approval` | A call that waits for the owner, with its exact effect | `ChatView` |
 | `Start`, `in_background` | How the slow work is run: in a thread, or at once for `page say` and tests | `Chat` |
 | `INSTRUCTIONS_NAME` | `instructions.md` in the data folder: the owner's own instructions, added to the built-in ones | `Chat` |
-| `MAX_MESSAGE`, `MAX_HISTORY` | The longest message, and how much of the conversation the model sees | `Chat`, `web` |
+| `MAX_MESSAGE`, `MAX_HISTORY`, `MAX_CLOUD_HISTORY` | The longest message, and how much of the conversation a local and a cloud model see | `Chat`, `web` |
 | `MAX_ROUNDS`, `MAX_CALLS`, `MAX_INVALID_CALLS` | When a model that gets nowhere is stopped | `Chat` |
+
+### `core/router.py`: which model answers
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `Router` | `routes` lists the models to try, best first. `ask` asks one, counts the request and removes secrets. `mode` and `set_mode` are the owner's switch, `usage` is the quota used today, and `background` is a model for modules' own work, which gets at most half of the quota | `chat`, `web`, `cli`; modules through `Context.model` |
+| `Route` | One model to try, and why | `Router`, `chat` |
+| `Mode` | `AUTO`, `LOCAL` or `CLOUD` | `Router`, `web` |
+| `Reason`, `EXPLAINED` | Why a model was picked, for the log and in words | `Router`, `chat` |
+| `Usage` | One cloud model's use today, and its limit once the service has said it | `Router`, `web` |
+| `QUOTA_ZONE`, `ASSUMED_DAILY_LIMIT` | When a new day of quota starts, and the limit assumed for background work until it is known | This file |
+
+### `core/redact.py`: removes secrets
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `redact` | Replaces what looks like a password or key | `Router` |
+| `redact_values` | The same inside the arguments of a tool call | `Router` |
+| `REMOVED` | What stands there instead | This file |
 
 ### `core/provider.py`: what a model must be able to do
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `ModelProvider` | The interface of every model: a `label`, and `ask`, which returns the next message | `chat`; implemented in `adapters/models/` |
+| `ModelProvider` | The interface of every model: a `label`, and `ask`, which returns the next message | `Router`; implemented in `adapters/models/` |
 | `Message`, `Role` | One message of the conversation, and who wrote it | `chat`, models |
 | `ToolCall` | A model's wish to run a tool | `chat`, models |
 | `ToolSpec` | A tool as described to a model | `chat`, models |
+| `QuotaError` | Says that a service takes no more requests, and for how long | `gemini`, `Router` |
 | `Stop` | Ends an answer early, even while the model is silent | `chat`, models |
 
 ### `core/instant.py`: answers without a model
@@ -610,6 +690,10 @@ get that wrong, so check them.
 **Which model it uses.** Whatever `context.model` is. If that is a cloud model, the task and the files
 that the agent reads go to that cloud. When the free quota is used up, the task waits for 15 minutes
 and is tried again.
+
+**Nothing private goes in.** A project can be read by an agent or a chat that uses a cloud model. So a
+tool that would save text or start an agent refuses when the conversation is private. The owner can
+still do it on purpose, with Private switched off or on the Projects card.
 
 ```mermaid
 stateDiagram-v2
