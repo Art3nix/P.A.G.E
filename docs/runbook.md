@@ -291,6 +291,21 @@ Restart=always
 RestartSec=30
 ```
 
+### Private calls with P.A.G.E
+
+Discord lets no bot into a direct call, so you call each other in a voice channel of your own:
+
+1. Create a server just for the two of you: "+" in the server list, then "Create My Own". Invite the bot
+   to it as in step 3 above, and nobody else. Set `PAGE_DISCORD_SERVER_ID` to this server.
+2. Right-click its voice channel and choose "Copy Channel ID". Set `PAGE_DISCORD_CALL_ROOM_ID` to it, for
+   `page discord` and for `page web`. Restart both.
+3. On your phone, allow notifications for Discord. While you are active on a computer, Discord holds them
+   back, so set "Push Notification Inactive Timeout" to 1 minute in Discord's notification settings there.
+
+To call P.A.G.E, enter the voice channel. It joins and says "I'm listening". To try the other direction,
+write "call me": it sends you a link to the channel, up to three times. It does the same shortly before
+an event in your calendar. For no calls at all, remove `PAGE_DISCORD_CALL_ROOM_ID`.
+
 `page module off discord` disconnects the bot without stopping the program. Reminders come from
 `page web`, so keep that running too.
 
