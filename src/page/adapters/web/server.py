@@ -19,12 +19,14 @@ from starlette.routing import Route
 
 from page.adapters.web.access import (
     COOKIE,
+    RECORDING,
     cookie_value,
     is_from_the_page,
     is_key,
     is_signed_in,
     sign_in_key,
 )
+from page.adapters.web.voice import LARGEST_RECORDING, LoadSpeech, WebVoice, latest_answer
 from page.core.chat import MAX_MESSAGE, Chat
 from page.core.errors import PageError
 from page.core.instant import InstantRoute
@@ -39,10 +41,13 @@ HOST = "127.0.0.1"
 CHANNEL = "web"
 LARGEST_BODY = 64 * 1024
 TIME_LIMIT_SECONDS = 10
+VOICE_LIMIT_SECONDS = 60
+"""Loading the speech models and recognising a long sentence take a while on a small machine."""
 _SIGNED_IN_SECONDS = 90 * 24 * 3600
 _HEADERS = {
     "Content-Security-Policy": (
         "default-src 'none'; script-src 'self'; style-src 'self'; img-src data:;"
+        " font-src 'self';"
         " connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
     ),
     "X-Content-Type-Options": "nosniff",
@@ -51,8 +56,29 @@ _HEADERS = {
 }
 _STATIC = {
     "/": ("index.html", "text/html"),
-    "/page.js": ("page.js", "text/javascript"),
-    "/page.css": ("page.css", "text/css"),
+    "/dashboard": ("dashboard.html", "text/html"),
+    **{
+        f"/{name}": (name, kind)
+        for kind, names in {
+            "text/javascript": (
+                "connection.js",
+                "page.js",
+                "dashboard.js",
+                "globe.js",
+                "land.js",
+                "voice.js",
+                "microphone.js",
+            ),
+            "text/css": ("page.css", "dashboard.css"),
+            "font/woff2": (
+                "saira-300.woff2",
+                "saira-400.woff2",
+                "saira-600.woff2",
+                "saira-ext-400.woff2",
+            ),
+        }.items()
+        for name in names
+    },
 }
 _STATUS = {
     "approval_required": 409,
@@ -101,12 +127,16 @@ class _Decision(_Body):
     approved: bool
 
 
-def create_app(modules: Modules, key: str, router: Router) -> Starlette:
+def create_app(
+    modules: Modules, key: str, router: Router, load_speech: LoadSpeech | None = None
+) -> Starlette:
     """Build the web application. `key` is what the owner signs in with."""
     runner = ToolRunner(modules)
     instant = InstantRoute(modules, runner)
     transcript = StoredTranscript(modules.database, modules.clock, CHANNEL)
     chat = Chat(modules, runner, instant, router, transcript=transcript)
+
+    voice = WebVoice(load_speech)
 
     async def static(request: Request) -> Response:
         name, kind = _STATIC[request.url.path]
@@ -169,6 +199,56 @@ def create_app(modules: Modules, key: str, router: Router) -> Starlette:
 
     async def state(_: Request) -> Response:
         return await _answer(describe_state)
+
+    async def dashboard(_: Request) -> Response:
+        def work() -> object:
+            modules.refresh()
+            return {
+                "timezone": modules.settings.timezone,
+                "models": describe_models(),
+                "voice": load_speech is not None,
+                "tiles": [asdict(tile) for tile in modules.tiles()],
+                "shortcuts": [shortcut.name for shortcut in instant.shortcuts()],
+                "examples": instant.examples(),
+            }
+
+        return await _answer(work)
+
+    async def wake_voice(_: Request) -> Response:
+        def work() -> object:
+            voice.wake()
+            return {}
+
+        return await _answer(work, VOICE_LIMIT_SECONDS)
+
+    async def hear(request: Request) -> Response:
+        if request.headers["content-type"].partition(";")[0] != RECORDING:
+            raise PageError("request_invalid", "The page sent something unexpected.")
+        recording = await _body(request, LARGEST_RECORDING)
+        rate = request.query_params.get("rate", "")
+        following = request.query_params.get("following") == "true"
+
+        def work() -> object:
+            number = int(rate) if rate.isdecimal() and len(rate) < 6 else 0
+            return {"said": voice.hear(recording, number, following=following)}
+
+        return await _answer(work, VOICE_LIMIT_SECONDS)
+
+    async def speak(request: Request) -> Response:
+        """Read out the latest answer, or a message by its number. Never a text from outside."""
+        notice = request.query_params.get("notice")
+
+        def work() -> bytes:
+            if notice is None:
+                text = latest_answer(chat.view())
+            else:
+                waiting = modules.outbox.undelivered(CHANNEL)
+                text = next((item.text for item in waiting if str(item.id) == notice), "")
+            if not text:
+                raise PageError("not_found", "There is nothing to say.")
+            return voice.say(text)
+
+        return Response(await _wait(work, VOICE_LIMIT_SECONDS), media_type="audio/wav")
 
     async def run_tool(request: Request) -> Response:
         body = await _read(request, _RunTool)
@@ -286,6 +366,10 @@ def create_app(modules: Modules, key: str, router: Router) -> Starlette:
             route("/api/login", login, "POST", public=True),
             route("/api/logout", logout, "POST"),
             route("/api/state", state, "GET"),
+            route("/api/dashboard", dashboard, "GET"),
+            route("/api/voice", wake_voice, "POST"),
+            route("/api/voice/heard", hear, "POST"),
+            route("/api/voice/speech", speak, "GET"),
             route("/api/chat", read_chat, "GET"),
             route("/api/chat", say, "POST"),
             route("/api/chat/approval", decide, "POST"),
@@ -311,9 +395,9 @@ def create_app(modules: Modules, key: str, router: Router) -> Starlette:
     )
 
 
-def serve(modules: Modules, router: Router) -> None:
+def serve(modules: Modules, router: Router, load_speech: LoadSpeech | None = None) -> None:
     """Run the web server until it is stopped."""
-    app = create_app(modules, sign_in_key(modules.settings.data_dir), router)
+    app = create_app(modules, sign_in_key(modules.settings.data_dir), router, load_speech)
     try:
         listener = socket.create_server((HOST, modules.settings.web_port))
     except OSError:
@@ -340,25 +424,33 @@ def _check_access(request: Request, key: str | None) -> None:
 
 
 async def _read[Model: BaseModel](request: Request, model: type[Model]) -> Model:
-    body = b""
-    async for chunk in request.stream():
-        body += chunk
-        if len(body) > LARGEST_BODY:
-            raise PageError("too_large", "That is too much text.")
     try:
-        return model.model_validate(json.loads(body))
+        return model.model_validate(json.loads(await _body(request, LARGEST_BODY)))
     except (ValidationError, ValueError, RecursionError):
         raise PageError("request_invalid", "The page sent something unexpected.") from None
 
 
-async def _answer(work: Callable[[], object]) -> Response:
+async def _body(request: Request, largest: int) -> bytes:
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > largest:
+            raise PageError("too_large", "That is too much at once.")
+    return bytes(body)
+
+
+async def _answer(work: Callable[[], object], limit: float | None = None) -> Response:
+    return JSONResponse(await _wait(work, TIME_LIMIT_SECONDS if limit is None else limit))
+
+
+async def _wait[Result](work: Callable[[], Result], limit: float) -> Result:
     """Do blocking work in a thread, and stop waiting if it hangs.
 
     Python cannot stop a thread, so work that hangs may still finish later.
     """
     try:
-        with fail_after(TIME_LIMIT_SECONDS):
-            return JSONResponse(await to_thread.run_sync(work, abandon_on_cancel=True))
+        with fail_after(limit):
+            return await to_thread.run_sync(work, abandon_on_cancel=True)
     except TimeoutError:
         raise PageError(
             "timed_out", "That took too long. It may still finish, so check before you retry."

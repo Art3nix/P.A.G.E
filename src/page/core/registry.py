@@ -108,6 +108,8 @@ class Row:
     """Between 0 and 1, shown as a bar."""
     urgent: bool = False
     button: Button | None = None
+    spot: tuple[float, float] | None = None
+    """Latitude and longitude, to mark it on the globe."""
 
 
 class Place(StrEnum):

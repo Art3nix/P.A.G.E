@@ -214,7 +214,9 @@ class WorldService:
                 today = weather.days[0]
                 now, _, sky = weather.now.partition(", ")
                 detail = f"{today.lowest} to {today.highest} °C today, {today.rain_mm:g} mm of rain"
-                rows.append(Row(sky.capitalize(), detail, now))
+                place = self._world.place()
+                spot = (place.latitude, place.longitude) if place else None
+                rows.append(Row(sky.capitalize(), detail, now, spot=spot))
             rows += [Row(text, urgent=True) for text in weather.warnings]
         rows += [
             Row(item.title, item.source, item.when)

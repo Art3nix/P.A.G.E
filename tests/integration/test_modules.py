@@ -12,8 +12,19 @@ from pydantic import BaseModel
 from page.core.config import Settings
 from page.core.doctor import examine
 from page.core.errors import PageError
+from page.core.instant import InstantRoute
 from page.core.modules import Modules, ModuleSource, State
-from page.core.registry import Access, Command, Register, Registry, Tool
+from page.core.registry import (
+    Access,
+    Command,
+    Register,
+    Registry,
+    Row,
+    Shortcut,
+    Signal,
+    Tile,
+    Tool,
+)
 from page.core.runner import ApprovalRequiredError, ToolRunner
 
 type Load = Callable[..., Modules]
@@ -224,3 +235,53 @@ def test_a_damaged_database_does_not_stop_the_doctor(load: Load) -> None:
     damaged = load(sample_source())
     assert states(damaged) == {"sample": State.FAILED}
     assert any(not check.ok for check in examine(damaged))
+
+
+def test_what_modules_offer_the_dashboard_and_the_chat_fails_alone(load: Load) -> None:
+    def good(registry: Registry) -> None:
+        registry.add_tool(Tool("good_run", "Run.", Access.READ, Nothing, lambda x: x))
+        registry.add_tool(
+            Tool(
+                "good_burn", "Burn.", Access.NEEDS_APPROVAL, Nothing, lambda x: x, lambda _: "Burn."
+            )
+        )
+        registry.add_tile(lambda: Tile("Good", [Row("Fine")]))
+        registry.add_tile(lambda: Tile("Empty", []))
+        registry.add_signals(lambda: [Signal("a", "Ice.")])
+        registry.add_recall(lambda question, private: f"{question} {private}")
+        registry.add_shortcuts(
+            lambda: [
+                Shortcut("Good Morning", "good_run"),
+                Shortcut("burn it", "good_burn"),
+                Shortcut("nothing", "good_missing"),
+            ],
+            lambda _: "Morning.",
+        )
+
+    def crash(*_: object) -> list[Signal]:
+        raise RuntimeError("private text")
+
+    def bad(registry: Registry) -> None:
+        def tile() -> Tile:
+            raise RuntimeError("private text")
+
+        def recall(question: str, private: bool) -> str:
+            raise RuntimeError(f"{question} {private}")
+
+        registry.add_tile(tile)
+        registry.add_signals(crash)
+        registry.add_recall(recall)
+
+    modules = load(source("bad", bad), source("good", good))
+    modules.migrate()
+    route = InstantRoute(modules, ToolRunner(modules))
+    assert [(tile.title, tile.rows[0].text) for tile in modules.tiles()] == [
+        ("Bad", "This could not be read."),
+        ("Good", "Fine"),
+    ]
+    assert [signal.key for signal in modules.signals()] == ["good.a"]
+    assert modules.recall("tea", private=True) == ["tea True"]
+    # A name can never stand for an approval, or for a tool that is not there.
+    assert [shortcut.name for shortcut in route.shortcuts()] == ["Good Morning"]
+    assert route.answer("good morning!").text == "Morning."
+    assert route.answer("burn it").tool is None

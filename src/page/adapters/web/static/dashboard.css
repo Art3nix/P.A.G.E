@@ -1,0 +1,161 @@
+@font-face { font-family: Saira; font-weight: 300; src: url("/saira-300.woff2") format("woff2"); }
+@font-face { font-family: Saira; font-weight: 400; src: url("/saira-400.woff2") format("woff2"); }
+@font-face { font-family: Saira; font-weight: 600; src: url("/saira-600.woff2") format("woff2"); }
+/* Rarer letters, such as those of Central Europe, come in one weight. */
+@font-face {
+  font-family: Saira;
+  font-weight: 300;
+  src: url("/saira-ext-400.woff2") format("woff2");
+  unicode-range: U+0100-0130, U+0132-0151, U+0154-02BA, U+1E00-1E9F;
+}
+@font-face {
+  font-family: Saira;
+  font-weight: 400;
+  src: url("/saira-ext-400.woff2") format("woff2");
+  unicode-range: U+0100-0130, U+0132-0151, U+0154-02BA, U+1E00-1E9F;
+}
+@font-face {
+  font-family: Saira;
+  font-weight: 600;
+  src: url("/saira-ext-400.woff2") format("woff2");
+  unicode-range: U+0100-0130, U+0132-0151, U+0154-02BA, U+1E00-1E9F;
+}
+:root {
+  color-scheme: dark;
+  --back: #041214;
+  --ink: #dff3f2;
+  --dim: #8fb3b3;
+  --line: #1d4245;
+  --ice: #7fe3e0;
+  --hot: #ff6a4a;
+}
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  background: radial-gradient(ellipse at 50% 45%, #0b2f33 0, var(--back) 62%) fixed var(--back);
+  color: var(--ink);
+  font: 400 16px/1.45 Saira, "Arial Narrow", sans-serif;
+  overflow-wrap: anywhere;
+}
+main {
+  min-height: 100%;
+  display: grid;
+  gap: 14px 28px;
+  padding: 16px 24px;
+  grid-template: auto minmax(0, 1fr) auto / minmax(250px, 1fr) minmax(420px, 1.7fr) minmax(250px, 1fr);
+  grid-template-areas: "top top top" "you middle world" "foot foot foot";
+}
+header {
+  grid-area: top;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 26px;
+  align-items: baseline;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 10px;
+  color: var(--dim);
+}
+h1 { font-size: 26px; font-weight: 600; margin: 0; letter-spacing: .06em; color: var(--ink); }
+h2 { margin: 0 0 8px; font-size: 17px; font-weight: 600; color: var(--ice); }
+p { margin: 0; }
+a { color: var(--ice); }
+#clock { color: var(--ink); font-size: 26px; font-weight: 300; margin-left: auto; font-variant-numeric: tabular-nums; }
+.check { display: inline-flex; gap: 8px; align-items: center; cursor: pointer; }
+.check input { width: 18px; height: 18px; min-height: 0; accent-color: var(--ice); }
+.column { display: flex; flex-direction: column; gap: 20px; }
+#you { grid-area: you; }
+#world { grid-area: world; }
+section { border-top: 1px solid var(--line); padding-top: 10px; transition: border-color .8s; }
+section.changed { border-color: var(--ice); }
+ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 10px; align-items: baseline; }
+li:has(button) { grid-template-columns: minmax(0, 1fr) auto auto; }
+li small, li .bar { grid-column: 1 / -1; }
+li button { min-height: 32px; padding: 0 10px; font-size: 14px; }
+small, .dim { color: var(--dim); font-size: 14px; }
+.value { font-variant-numeric: tabular-nums; }
+.hot, .hot .value { color: var(--hot); }
+.bar { height: 4px; background: var(--line); margin-top: 4px; }
+.bar i { display: block; height: 100%; background: var(--ice); transition: width 1s linear; }
+.hot .bar i { background: var(--hot); }
+#notices li { grid-template-columns: auto minmax(0, 1fr); }
+#notices li span:last-child { white-space: pre-line; }
+#notices button { margin-top: 10px; }
+#middle { grid-area: middle; display: flex; flex-direction: column; align-items: center; min-height: 0; }
+#stage { flex: 1; width: 100%; min-height: 300px; position: relative; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; touch-action: pan-y; }
+#asked { min-height: 1.4em; text-align: center; font-size: 15px; }
+#answer {
+  min-height: 3.1em;
+  max-height: 38vh;
+  overflow-y: auto;
+  margin: 4px 0 10px;
+  max-width: 34em;
+  text-align: center;
+  text-wrap: balance;
+  white-space: pre-line;
+  font-size: 21px;
+  font-weight: 300;
+  line-height: 1.35;
+}
+#answer.long { font-size: 17px; font-weight: 400; text-align: left; text-wrap: wrap; width: 100%; max-width: 600px; }
+#answer.problem { color: var(--hot); }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+#gate {
+  border: 1px solid var(--hot);
+  padding: 12px 16px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  align-items: center;
+  width: 100%;
+  max-width: 600px;
+  margin-bottom: 12px;
+}
+#gate p { flex: 1 1 240px; white-space: pre-line; max-height: 40vh; overflow-y: auto; }
+#ask { display: flex; gap: 8px; width: 100%; max-width: 600px; }
+button, input {
+  font: inherit;
+  min-height: 44px;
+  color: var(--ink);
+  background: none;
+  border: 1px solid var(--line);
+  padding: 0 16px;
+  border-radius: 2px;
+}
+input { flex: 1; background: #06191b; }
+input::placeholder { color: var(--dim); }
+button { cursor: pointer; }
+button:hover { border-color: var(--ice); color: var(--ice); }
+button:disabled { opacity: .5; cursor: default; }
+button[aria-pressed=true] { background: var(--ice); color: #04191b; border-color: var(--ice); }
+#yes { background: var(--hot); border-color: var(--hot); color: #1c0600; font-weight: 600; }
+:focus-visible { outline: 2px solid var(--ice); outline-offset: 2px; }
+footer { grid-area: foot; display: flex; flex-wrap: wrap; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; }
+footer button::first-letter { text-transform: uppercase; }
+#login { max-width: 22rem; margin: 0 auto; padding: 20vh 16px 0; display: grid; gap: 14px; }
+#login label { display: grid; gap: 6px; }
+@media (min-width: 1001px) {
+  main { height: 100%; }
+  #you, #world { overflow: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; padding-bottom: 24px;
+    mask-image: linear-gradient(to top, transparent, black 24px); }
+}
+@media (max-width: 1000px) {
+  main {
+    grid-template: auto auto auto auto / minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas: "top top" "middle middle" "foot foot" "you world";
+    padding: 14px 18px;
+  }
+  #stage { flex: none; height: 420px; }
+}
+@media (max-width: 560px) {
+  main {
+    grid-template: none / minmax(0, 1fr);
+    grid-template-areas: "top" "middle" "foot" "you" "world";
+    padding: 12px 16px;
+  }
+  #stage { height: 300px; min-height: 0; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

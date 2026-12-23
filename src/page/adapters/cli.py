@@ -110,7 +110,8 @@ def _dispatch(
         case "web":
             sign_in_key(modules.settings.data_dir)
             _print(f"Open http://{HOST}:{modules.settings.web_port} and sign in with `page key`.")
-            serve(modules, router)
+            _print(f"The dashboard is at http://{HOST}:{modules.settings.web_port}/dashboard")
+            serve(modules, router, lambda: _open_speech(modules))
         case "discord":
             _discord(options, modules, router, sources)
         case "key":
@@ -179,14 +180,20 @@ def _discord(
 def _load_speech(modules: Modules) -> Speech | None:
     """Speech is optional. Without it, the bot reads and writes."""
     try:
-        from page.adapters.speech.local import LocalSpeech
-
-        return LocalSpeech(modules.settings.data_dir)
-    except ImportError:
-        _print("No voice: run `uv sync --extra discord --extra speech` to add it.")
+        return _open_speech(modules)
     except PageError as error:
         _print(f"No voice: {error.message}")
     return None
+
+
+def _open_speech(modules: Modules) -> Speech:
+    try:
+        from page.adapters.speech.local import LocalSpeech
+    except ImportError:
+        raise PageError(
+            "not_installed", "To add a voice, run `uv sync --extra discord --extra speech`."
+        ) from None
+    return LocalSpeech(modules.settings.data_dir)
 
 
 def _say(text: str, modules: Modules, router: Router) -> int:

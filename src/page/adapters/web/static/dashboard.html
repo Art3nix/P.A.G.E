@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>P.A.G.E dashboard</title>
+  <link rel="stylesheet" href="/dashboard.css">
+  <link rel="icon" href="data:,">
+  <script type="module" src="/dashboard.js"></script>
+</head>
+<body>
+  <form id="login" hidden>
+    <h1>P.A.G.E</h1>
+    <label>Key <input name="key" type="password" autocomplete="current-password" required></label>
+    <button>Sign in</button>
+    <p class="dim">Run <code>page key</code> where P.A.G.E is installed to see the key.</p>
+    <p id="login-problem" class="hot" role="alert"></p>
+  </form>
+  <main id="app" hidden>
+    <header>
+      <h1>P.A.G.E</h1>
+      <span id="date"></span>
+      <span id="doing" role="status"></span>
+      <span id="models"></span>
+      <label class="check"><input id="private" type="checkbox"> Private</label>
+      <a href="/">All settings</a>
+      <span id="clock"></span>
+    </header>
+    <div class="column" id="you">
+      <section id="notices" hidden>
+        <h2>For you</h2>
+        <ul></ul>
+        <button type="button" id="seen">Got it</button>
+      </section>
+      <div id="you-tiles" class="column"></div>
+    </div>
+    <div id="middle">
+      <div id="stage"><canvas id="globe" role="img" aria-label="A turning globe"></canvas></div>
+      <p id="asked" class="dim"></p>
+      <p id="answer"></p>
+      <p id="aloud" class="unseen" aria-live="polite"></p>
+      <div id="gate" role="group" aria-label="Approval" hidden>
+        <p></p>
+        <button type="button" id="no">Cancel</button>
+        <button type="button" id="yes">Approve</button>
+      </div>
+      <form id="ask">
+        <button type="button" id="talk" aria-pressed="false" hidden>Voice</button>
+        <input id="words" maxlength="4000" autocomplete="off" required aria-label="Message"
+          placeholder="What can I do for you?" list="examples">
+        <datalist id="examples"></datalist>
+        <button id="send">Send</button>
+        <button type="button" id="stop" hidden>Stop</button>
+      </form>
+    </div>
+    <div class="column" id="world"></div>
+    <footer id="shortcuts"></footer>
+  </main>
+</body>
+</html>
