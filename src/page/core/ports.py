@@ -13,8 +13,11 @@ class Clock(Protocol):
 
 
 class Notifier(Protocol):
-    def send(self, text: str, key: str) -> None:
-        """Deliver a message to the owner. Sending the same key again does nothing."""
+    def send(self, text: str, key: str, *, urgent: bool = False) -> None:
+        """Deliver a message to the owner. Sending the same key again does nothing.
+
+        A channel that can call the owner does so for an urgent one.
+        """
         ...
 
 

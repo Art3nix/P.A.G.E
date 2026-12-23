@@ -109,6 +109,15 @@ These replace Phase 1 of the build guide, which was an inbox.
 - **Handing work to an agent needs no approval,** because it costs nothing and changes nothing. This
   must be reconsidered before a paid model is ever used.
 
+### Private calls
+
+- **A voice channel stands in for a private call.** Discord's interface for bots joins voice channels of
+  servers only. The bot picks up when the owner enters that one channel, and in no other, so it never
+  walks in on a call with friends.
+- **A call from P.A.G.E is a few messages with a link,** because a bot cannot make Discord ring. The
+  urgent text itself is always written first, so nothing depends on picking up.
+- **Urgent is a mark on the notice.** Whoever sends it decides, and each channel does what it can with it.
+
 ### Calendar
 
 These replace the Google calendar of the build guide's Phase 3.
