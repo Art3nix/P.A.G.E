@@ -9,6 +9,7 @@ SOURCE = Path(page.__file__).parent
 OUTSIDE_WORLD = {
     "aiohttp",
     "anthropic",
+    "cv2",
     "davey",
     "discord",
     "http",

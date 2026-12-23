@@ -1,7 +1,9 @@
 // The dashboard: everything at a glance, and talking to P.A.G.E in writing or aloud.
 
+import { Camera } from "/camera.js";
 import { call, newKey, onSignedOut, send } from "/connection.js";
 import { Globe } from "/globe.js";
+import { Lesson } from "/lesson.js";
 import { Voice } from "/voice.js";
 
 const $ = (id) => document.getElementById(id);
@@ -117,7 +119,7 @@ async function loadTiles() {
   arrange($("you-tiles"), place("you"));
   arrange($("world"), place("world"));
   globe.mark(state.tiles.flatMap((tile) => tile.rows).map((row) => row.spot).filter(Boolean));
-  $("talk").hidden = !state.voice;
+  $("talk").hidden = $("know").hidden = !state.voice;
   showModels(state.models);
   showChoices(state);
 }
@@ -308,8 +310,10 @@ async function heard({ samples, rate }) {
   setMood();
   try {
     const following = performance.now() < followUntil;
-    const path = `/api/voice/heard?rate=${rate}&following=${following}`;
-    const options = { method: "POST", headers: { "Content-Type": "audio/l16" }, body: samples };
+    const photo = await camera?.photo();
+    const path = `/api/voice/heard?rate=${rate}&following=${following}&photo=${photo?.size ?? 0}`;
+    const body = photo ? new Blob([samples, photo]) : samples;
+    const options = { method: "POST", headers: { "Content-Type": "audio/l16" }, body };
     const { said } = await send(path, options, (response) => response.json());
     hearing = false;
     if (said) {
@@ -320,16 +324,49 @@ async function heard({ samples, rate }) {
       show("Yes?");
     }
   } catch (error) {
-    fail(error);
+    // Others may talk in the room. That must not wipe the last answer from the screen.
+    if (error.code === "not_recognised") $("asked").textContent = error.message;
+    else fail(error);
   } finally {
     hearing = false;
     setMood();
   }
 }
 
+// The camera helps to tell who speaks. Without it, the voice has to be enough.
+let camera = null;
+
+async function watch() {
+  const { face } = await call("/api/owner").catch(() => ({ face: false }));
+  if (!voice || !face || camera) return;
+  const started = new Camera();
+  camera = started;
+  try {
+    await started.start();
+  } catch {
+    if (camera === started) camera = null;
+  }
+  if (camera !== started) started.stop();
+  $("watching").hidden = camera === null;
+}
+
+function endWatch() {
+  camera?.stop();
+  camera = null;
+  $("watching").hidden = true;
+}
+
+const lesson = new Lesson();
+$("know").addEventListener("click", () => {
+  // Otherwise the sentences of the lesson would count as questions.
+  endVoice();
+  lesson.open();
+});
+
 function endVoice() {
   voice?.stop();
   voice = null;
+  endWatch();
   $("talk").setAttribute("aria-pressed", "false");
   setMood();
 }
@@ -346,6 +383,7 @@ $("talk").addEventListener("click", async () => {
     // What was there before is on the screen already.
     spokenNotice = notices.at(-1)?.id ?? 0;
     $("talk").setAttribute("aria-pressed", "true");
+    watch();
   } catch (error) {
     started.stop();
     const refused = error.name === "NotAllowedError" || error.name === "NotFoundError";

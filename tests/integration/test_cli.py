@@ -199,6 +199,23 @@ def test_a_sentence_from_the_terminal(page: Page, capsys: pytest.CaptureFixture[
     assert "no model is set up" in capsys.readouterr().out
 
 
+def test_what_it_knows_of_the_owner_can_be_seen_and_deleted(
+    page: Page, capsys: pytest.CaptureFixture[str]
+) -> None:
+    page("migrate")
+    assert page("owner") == 0
+    assert "every voice counts" in capsys.readouterr().out
+    prints = page.data_dir / "owner-prints.json"
+    prints.write_text('{"voice": [1.0], "faces": []}')
+    prints.chmod(0o600)
+    page("owner")
+    assert "voice  known" in capsys.readouterr().out
+    assert page("backup", page.data_dir.parent / "copies") == 0
+    assert not list((page.data_dir.parent / "copies").rglob("*prints*"))
+    assert page("owner", "--forget") == 0
+    assert not prints.exists()
+
+
 def test_the_search_key_is_stored_out_of_sight(
     page: Page, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

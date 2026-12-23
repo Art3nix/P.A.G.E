@@ -46,8 +46,25 @@ page discord --download-speech    # about 130 MB. Needs no Discord account
 ```
 
 Then press "Voice", allow the microphone and say "Page, system status". For eight seconds after an answer,
-a reply needs no "Page". Browsers allow the microphone only at `127.0.0.1` or over HTTPS. Whoever is near
-the microphone can speak to P.A.G.E, so switch the voice off when others are around.
+a reply needs no "Page". Browsers allow the microphone only at `127.0.0.1` or over HTTPS.
+
+## Teach it your voice and face
+
+Until it knows your voice, P.A.G.E answers whoever is near the microphone. To change that, once:
+
+```sh
+uv sync --locked --no-dev --extra discord --extra speech --extra face
+page owner --download             # about 37 MB
+```
+
+Restart `page web`, press "Know me" on the dashboard and read five sentences aloud, with the microphone that
+you will use. "Learn my face too" is optional: it takes five photos, and from then on the camera is on while
+"Voice" is on. That makes short sentences work better while you are in view. You can leave out `--extra face`
+if you do not want it.
+
+If it often refuses you, learn your voice again in the place where you use it. "Forget me", or
+`page owner --forget`, deletes everything it learned. The prints are not in backups, so teach it again
+after moving to another machine. It is a filter and not a lock: a recording of your voice could fool it.
 
 ## Protocols and speaking first
 
@@ -266,6 +283,9 @@ To rehearse, set `PAGE_DATA_DIR` to an empty folder and restore there.
 | The bot is online but silent | Compare `PAGE_DISCORD_OWNER_ID` with your user ID. On the server, mention the bot |
 | It joins a call but hears nothing | Look for `discord.decrypt` in the log. Leave the call and ask it to join again |
 | There is no voice, or "To add a voice, run ..." | Install the speech models, see "Use the dashboard" |
+| I did not recognise your voice | Say a longer sentence, or learn the voice again. Typing always works |
+| I can't recognise anyone yet | Run `page owner --download`, then restart `page web` |
+| I can't read what I know of your voice | Run `page owner --forget`, then teach it again |
 | The browser gave me no microphone | Allow it in the browser, and open the page at `127.0.0.1` |
 | ... has a mistake at ... Nothing can run | Correct `actions.json`, then run `page actions check` |
 | The search service refused the key | Run `page search-key` again, then restart `page web` |

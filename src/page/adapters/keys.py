@@ -1,4 +1,4 @@
-"""Keeps the keys of outside services, each in a file of its own that only this user can read."""
+"""Keeps the owner's secrets, each in a file of its own that only this user can read."""
 
 import os
 import re
@@ -15,21 +15,29 @@ def save_secret(data_dir: Path, name: str, secret: str, service: str) -> None:
         raise PageError(
             "key_invalid", f"That does not look like a {service} key. Nothing was saved."
         )
-    path = data_dir / name
-    fresh = data_dir / f"{name}.new"
+    write_private(data_dir / name, secret)
+
+
+def read_secret(data_dir: Path, name: str) -> str | None:
+    """Return a key, or None if there is none. Refuses one that other users can read."""
+    return read_private(data_dir / name)
+
+
+def write_private(path: Path, text: str) -> None:
+    """Write a file that only this user can read, in place of an older one."""
+    fresh = path.with_name(f"{path.name}.new")
     try:
-        data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         fresh.unlink(missing_ok=True)
         with os.fdopen(os.open(fresh, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as file:
-            file.write(f"{secret}\n")
+            file.write(f"{text}\n")
         fresh.replace(path)
     except OSError:
         raise PageError("key_unavailable", f"Cannot write {path}.") from None
 
 
-def read_secret(data_dir: Path, name: str) -> str | None:
-    """Return a key, or None if there is none. Refuses one that other users can read."""
-    path = data_dir / name
+def read_private(path: Path) -> str | None:
+    """Return the text of a private file, or None if it is missing or empty."""
     try:
         if stat.S_IMODE(path.stat().st_mode) & 0o077:
             raise PageError(

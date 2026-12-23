@@ -53,6 +53,7 @@ BUILT_IN_COMMANDS = frozenset(
         "key",
         "migrate",
         "module",
+        "owner",
         "restore",
         "say",
         "search-key",

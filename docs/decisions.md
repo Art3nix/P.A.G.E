@@ -151,9 +151,16 @@ These replace the remaining phases of the build guide.
 - **The dashboard is a second page of the same server.** Modules hand over facts and it draws them, so
   no module needs drawing code. It loads nothing from the internet.
 - **Voice in the browser uses the models of the Discord bot.** The speech recognition of browsers would send
-  recordings to their makers. P.A.G.E does not recognise voices, so speech can never approve anything.
+  recordings to their makers. Speech can never approve anything.
 - **The weather comes from Open-Meteo,** which is free for private use without an account. It gets the
   coordinates of the place that the owner sets.
+- **P.A.G.E recognises its owner and nobody else.** The voice decides, and the camera only changes how sure
+  the voice has to be, because a face shows who is there and not who speaks. Requiring both would silence
+  P.A.G.E whenever the owner is out of view. Other people are neither named nor stored.
+- **The prints are a file, not a module's table,** so that they are in no backup and no tool can reach them.
+- **Recognition models:** WeSpeaker ResNet34 for voices, among the best of four on short sentences, run by
+  `sherpa-onnx`. YuNet and SFace for faces, because their licences (MIT and Apache 2.0) allow any use, unlike
+  the better known InsightFace models. **New optional dependency:** `opencv-python-headless`, only for faces.
 - **New dependency:** `psutil`, to read load, memory and battery on every system.
 
 ## Findings for later phases (checked December 2026)

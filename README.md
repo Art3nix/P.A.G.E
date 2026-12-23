@@ -4,7 +4,7 @@ Personal Assistant Generally Essential: a single-user assistant with its own cor
 replaceable interfaces.
 
 **Status:** an assistant to chat with, on a web page or on Discord, and to talk to, in a voice call or on
-its dashboard. It remembers, speaks up when something matters, runs protocols such as "good night",
+its dashboard, where it can learn to answer only your voice. It remembers, speaks up when something matters, runs protocols such as "good night",
 watches the weather, the news, the computer and long jobs, and starts programs from your list. It catches
 ideas, reminds, briefs, brainstorms, gives advice, reads an iPhone calendar, and hands work in your
 projects to agents that can read the web. Fixed sentences work without any model. For the rest, a local model through Ollama

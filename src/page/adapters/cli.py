@@ -10,6 +10,7 @@ from pathlib import Path
 
 from page.adapters.internet.web import save_search_key
 from page.adapters.models.gemini import save_key
+from page.adapters.recognition.owner import OwnerCheck, Senses
 from page.adapters.web.access import replace_key, sign_in_key
 from page.adapters.web.server import HOST, serve
 from page.app import MODULES, build_router, check_models, with_call
@@ -65,6 +66,12 @@ def _build_parser(modules: Modules) -> argparse.ArgumentParser:
     setup.add_argument(
         "--download-speech", action="store_true", help="download the speech models, about 130 MB"
     )
+    owner = commands.add_parser("owner", help="show whether P.A.G.E knows your voice and face")
+    change = owner.add_mutually_exclusive_group()
+    change.add_argument(
+        "--download", action="store_true", help="download the recognition models, about 37 MB"
+    )
+    change.add_argument("--forget", action="store_true", help="delete what it learned of you")
     key = commands.add_parser("key", help="show the key for signing in to the web page")
     key.add_argument("--new", action="store_true", help="replace it, which signs everyone out")
     commands.add_parser("cloud-key", help="save the key for the cloud model; asks for it")
@@ -111,9 +118,11 @@ def _dispatch(
             sign_in_key(modules.settings.data_dir)
             _print(f"Open http://{HOST}:{modules.settings.web_port} and sign in with `page key`.")
             _print(f"The dashboard is at http://{HOST}:{modules.settings.web_port}/dashboard")
-            serve(modules, router, lambda: _open_speech(modules))
+            serve(modules, router, lambda: _open_speech(modules), _owner_check(modules))
         case "discord":
             _discord(options, modules, router, sources)
+        case "owner":
+            _owner(options, modules)
         case "key":
             data_dir = modules.settings.data_dir
             _print(replace_key(data_dir) if options.new else sign_in_key(data_dir))
@@ -175,6 +184,37 @@ def _discord(
     connected = Modules(modules.settings, modules.clock, with_call(link, sources), modules.model)
     _print("Connecting to Discord. Stop with Ctrl+C.")
     serve(connected, router, speech, token, link)
+
+
+def _owner(options: argparse.Namespace, modules: Modules) -> None:
+    check = _owner_check(modules)
+    if options.download:
+        from page.adapters.recognition.models import download_models
+
+        _print("Downloading. This can take a minute.")
+        download_models(modules.settings.data_dir)
+        _print("Ready. Press 'Know me' on the dashboard to teach P.A.G.E your voice and face.")
+    elif options.forget:
+        check.forget()
+        _print("Forgotten. P.A.G.E answers to every voice again.")
+    else:
+        known = check.known()
+        _print(f"voice  {'known' if known.voice else 'not known: every voice counts'}")
+        _print(f"face   {'known' if known.faces else 'not known'}")
+
+
+def _owner_check(modules: Modules) -> OwnerCheck:
+    def load() -> Senses:
+        try:
+            from page.adapters.recognition.local import LocalSenses
+
+            return LocalSenses(modules.settings.data_dir)
+        except ImportError:
+            raise PageError(
+                "not_installed", "To recognise your voice, run `uv sync` with `--extra speech`."
+            ) from None
+
+    return OwnerCheck(modules.settings.data_dir, load)
 
 
 def _load_speech(modules: Modules) -> Speech | None:
