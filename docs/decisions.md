@@ -226,6 +226,16 @@ These replace the remaining phases of the build guide.
 - **A mail is worth a message only if the owner waits for it.** Everything else shows in the briefing and
   on the dashboard.
 
+### Teams of agents
+
+- **Code decides the order, models decide the content.** Agents that call each other freely were rejected: they
+  can go in circles, and with a free quota of a few requests a day that ends in nothing. Here a goal takes
+  at most 10 tasks.
+- **One agent at a time still,** because later steps build on earlier ones, and one local model answers one
+  question at a time anyway.
+- **A team writes drafts, like a single agent.** It cannot act outside the project, so no step needs approval.
+- **One message at the end,** not one for each document.
+
 ## Findings for later phases (checked December 2026)
 
 - **MCP Python SDK:** version 2 is current. `FastMCP` is now `MCPServer`, and older examples fail.

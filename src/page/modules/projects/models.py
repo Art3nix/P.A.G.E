@@ -10,12 +10,27 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstra
 LONGEST_FILE = 40_000
 LONGEST_INSTRUCTIONS = 4000
 LONGEST_FILE_NAME = 120
+LONGEST_GOAL = 2000
 DEFAULT_ROLE = "analyst"
 _SEGMENT = re.compile(r"\w([\w .,()&+'-]*[\w)])?")
 
 
 class TaskStatus(StrEnum):
     WAITING = "waiting"
+    WORKING = "working"
+    DONE = "done"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+class TaskKind(StrEnum):
+    WRITE = "write"
+    """The result is a document."""
+    PLAN = "plan"
+    REVIEW = "review"
+
+
+class GoalStatus(StrEnum):
     WORKING = "working"
     DONE = "done"
     FAILED = "failed"
@@ -144,6 +159,24 @@ class Delegate(ChosenProject):
     private: _Private = False
 
 
+class Pursue(ChosenProject):
+    goal: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, min_length=5, max_length=LONGEST_GOAL),
+    ] = Field(
+        description=(
+            "What the owner wants to have in the end, with every fact that matters. The agents do"
+            " not see this conversation."
+        )
+    )
+    request_key: _Key = None
+    private: _Private = False
+
+
+class ChosenGoal(_Request):
+    goal_id: int
+
+
 class AddRole(_Request):
     role: _Role
     description: _RoleText = Field(
@@ -199,6 +232,41 @@ class Task(BaseModel):
     agent: str
     instructions: str
     attempts: int
+    kind: TaskKind = TaskKind.WRITE
+    goal_id: int | None = None
+
+
+class Step(BaseModel):
+    """One step of a plan: who writes which document."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    agent: str = Field(min_length=2, max_length=40, description="Such as researcher.")
+    task: str = Field(min_length=5, max_length=1000, description="What the document must contain.")
+
+
+class Goal(BaseModel):
+    """A larger goal that a team works on, as stored."""
+
+    id: int
+    project_id: int
+    project: str
+    archived: bool
+    """Whether the project is."""
+    text: str
+    steps: list[Step]
+    """Empty until there is a plan."""
+    summary: str
+
+
+class GoalTask(BaseModel):
+    """A task that was done for a goal."""
+
+    kind: TaskKind
+    agent: str
+    status: TaskStatus
+    file: str | None
+    problem: str
 
 
 class ProjectSummary(BaseModel):
@@ -225,6 +293,7 @@ class TaskView(BaseModel):
     id: int
     project: str
     agent: str
+    kind: TaskKind
     instructions: str
     """Shortened."""
     status: TaskStatus
@@ -236,8 +305,23 @@ class TaskView(BaseModel):
     finished_at: datetime | None
 
 
+class GoalView(BaseModel):
+    id: int
+    project: str
+    goal: str
+    """Shortened."""
+    status: GoalStatus
+    steps_done: int
+    steps: int
+    """0 until there is a plan."""
+    summary: str
+    files: list[str]
+
+
 class TaskList(BaseModel):
     tasks: list[TaskView]
+    goals: list[GoalView]
+    """The goals that teams work on now."""
 
 
 class ProjectDetails(BaseModel):
@@ -247,6 +331,7 @@ class ProjectDetails(BaseModel):
     files: list[FileInfo]
     tasks: list[TaskView]
     """The latest ones, newest first."""
+    goals: list[GoalView]
 
 
 class FileText(BaseModel):

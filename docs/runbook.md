@@ -196,6 +196,10 @@ Agents share the models with the chat, and take at most half of the free cloud q
 local model, the chat is slower while one works. A private conversation cannot hand anything over.
 Cancel a task on the card or in the chat.
 
+For something larger, give a goal to a team: "let the team work in tea shop on a plan for the opening". It
+plans, works and reviews, and one message at the end lists the drafts. That can take hours with a local model,
+and days with only the free cloud quota. "What are my agents doing" shows how far it is.
+
 `tests/fake_ollama.py` also plays this through: write "business plan" in the chat.
 
 ## Connect an iPhone calendar

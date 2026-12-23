@@ -498,7 +498,7 @@ flowchart LR
     notices[core_notices, core_cursors: messages and who got them]
     talk[core_chat: the latest conversation, without anything private]
     f[focus_sessions]
-    p[projects_items, projects_files, projects_tasks, projects_roles]
+    p[projects_items, projects_files, projects_tasks, projects_roles, projects_goals]
     m[memory_topics, memory_facts]
     d[files_folders, files_documents, files_passages]
     more[one or more tables each: world, machine, protocols, initiative, laptop, ...]
@@ -1546,6 +1546,29 @@ A page cannot make it visit an address that the page made up, because such an ad
 from the project away. The words of a search do go to the search service. Facts from memory are
 to be marked as estimates, but a model can get that wrong, so check them.
 
+**How a team reaches a larger goal.** You give a goal, such as "get ready to open a tea shop". A team lead
+plans one to five steps. Then one agent after the other does a step, and each can read what the others wrote.
+
+```mermaid
+flowchart TD
+  goal([your goal]) --> plan[the lead hands in a plan]
+  plan --> step[an agent does the next step and writes a draft]
+  step --> more{steps left?}
+  more -- yes --> step
+  more -- no --> review[the lead reads the drafts and hands in a review]
+  review --> missing{first review, and something is missing?}
+  missing -- "yes, at most 2 more steps" --> step
+  missing -- no --> message([one message: a summary and the drafts])
+```
+
+- The order is decided by `next_move`, in code. So a goal takes at most 10 tasks and always ends.
+- The lead is a model that can only read the project's files and hand in a plan or a review in a fixed form.
+- The agents can do no more than usual. The words of a step come from a model, so an agent may open only
+  addresses that are in *your* goal or that a search found.
+- If a step fails, the others go on, and the lead is told. If all fail, the team gives up and says why.
+- Everything is in the database, so a team goes on after a restart. Teams can work on 3 goals at once.
+- A goal can need 50 requests to a model or more. With only the free cloud, it will wait for quota.
+
 **Which model it uses.** Whatever `context.model` is. If that is a cloud model, the task and the files
 that the agent reads go to that cloud. When the free quota is used up, the task waits for 15 minutes
 and is tried again.
@@ -1585,13 +1608,15 @@ cancel its task first.
 | `projects_keep_file` | Accepts a draft as a normal file | None | add |
 | `projects_delete_file` | Deletes a file | None | needs approval |
 | `projects_delegate` | Hands a task to an agent | "let the researcher work in tea shop on new competitors" | add |
-| `projects_agents` | Shows the latest tasks of all projects | "what are my agents doing" | read |
+| `projects_pursue` | Gives a larger goal to a team | "let the team work in tea shop on a plan for the opening" | add |
+| `projects_stop_goal` | Stops a team. Its drafts stay. Stopping one of its tasks does the same | None | add |
+| `projects_agents` | Shows the latest tasks of all projects, and what the teams do | "what are my agents doing" | read |
 | `projects_cancel` | Stops a task | None | add |
 | `projects_roles` | Lists the roles | "which roles are there" | read |
 | `projects_add_role` | Describes a new role | None | add |
 | `projects_delete_role` | Deletes a role that was added | None | needs approval |
 
-- **Tables:** `projects_items`, `projects_files`, `projects_tasks` and `projects_roles`. Deleting a project deletes its
+- **Tables:** `projects_items`, `projects_files`, `projects_tasks`, `projects_goals` and `projects_roles`. Deleting a project deletes its
   files and tasks.
 - **Other modules it uses:** none. An idea from another module arrives as text from the chat model.
 - **What it uses from the core:** `context.model` for the agents, `context.notifier` for the messages,
@@ -1604,16 +1629,18 @@ cancel its task first.
 | --- | --- | --- |
 | `CreateProject`, `ChosenProject`, `EditProject`, `ArchiveProject`, `NoInput` | Inputs of the project tools | `tools`, `service` |
 | `SaveFile`, `ChosenFile`, `ReadFile`, `ReplaceFile`, `RenameFile` | Inputs of the file tools. They also check that a file name is safe | `tools`, `service` |
-| `Delegate`, `ChosenTask` | Inputs of the agent tools | `tools`, `service` |
+| `Delegate`, `ChosenTask`, `Pursue`, `ChosenGoal` | Inputs of the agent and team tools | `tools`, `service` |
 | `AddRole`, `ChosenRole` | Inputs of the role tools | `tools`, `service` |
 | `Role`, `RoleList` | A role with its description, and all of them | `agents`, `service`, `panel.js` |
 | `DEFAULT_ROLE` | `analyst` | `Delegate` |
-| `TaskStatus` | `WAITING`, `WORKING`, `DONE`, `FAILED` or `CANCELLED` | All files of the module |
+| `TaskStatus`, `GoalStatus` | `WAITING`, `WORKING`, `DONE`, `FAILED` or `CANCELLED`. A goal never waits | All files of the module |
+| `TaskKind` | `WRITE` for a document, `PLAN` or `REVIEW` for the lead of a team | `team`, `worker`, `repository` |
+| `Goal`, `GoalTask`, `Step` | A goal as stored, what was done for it, and one step of its plan | `repository`, `team`, `worker` |
 | `Project`, `ProjectFile`, `Task` | A project, file or task as stored | `repository`, `service`, `worker` |
 | `ProjectSummary`, `ProjectList`, `ProjectDetails` | Results about projects | `service`, `panel.js` |
 | `FileInfo`, `FileText` | A file without and with its text | `service`, `panel.js` |
-| `TaskView`, `TaskList`, `Deleted` | The other results | `service`, `panel.js` |
-| `LONGEST_FILE`, `LONGEST_FILE_NAME`, `LONGEST_INSTRUCTIONS` | Limits on what can be saved or asked | This file |
+| `TaskView`, `TaskList`, `GoalView`, `Deleted` | The other results | `service`, `panel.js` |
+| `LONGEST_FILE`, `LONGEST_FILE_NAME`, `LONGEST_INSTRUCTIONS`, `LONGEST_GOAL` | Limits on what can be saved or asked | This file |
 
 ### `modules/projects/service.py`: the logic
 
@@ -1621,7 +1648,7 @@ cancel its task first.
 | --- | --- | --- |
 | `ProjectService` | One method per tool, `describe_...` for the approval questions, `briefing` for the briefing and `all_files` for the export. Finds a project by part of its name, except for what needs approval | `tools`, `cli`, `register` |
 | `Store` | The interface of where projects are kept | `ProjectService` |
-| `MOST_OPEN_TASKS`, `MOST_ROLES` | 10 and 50 | `ProjectService` |
+| `MOST_OPEN_TASKS`, `MOST_OPEN_GOALS`, `MOST_ROLES` | 10, 3 and 50 | `ProjectService` |
 | `FORGOTTEN_AFTER` | When an unread draft is worth a word | `ProjectService` |
 
 ### `modules/projects/agents.py`: what an agent is
@@ -1629,17 +1656,29 @@ cancel its task first.
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `run_agent` | Does one task: asks the model, lets it read files and the web, and returns the document | `worker` |
+| `Desk` | What an agent can reach: the files of its project and allowed web pages, each within limits | `run_agent`, `team` |
+| `briefing` | What an agent is told about its task and the project | `run_agent`, `team` |
 | `BUILT_IN_ROLES` | The roles that come with P.A.G.E | `ProjectService` |
 | `MAX_ROUNDS`, `MAX_READS`, `MAX_MATERIAL` | The limits in the table above | `run_agent` |
 | `MAX_ROUNDS_ON_THE_WEB`, `MAX_SEARCHES`, `MAX_PAGES`, `MAX_WEB_MATERIAL` | The limits for the web | `run_agent` |
 
 To add a role for good, add one entry to `BUILT_IN_ROLES`.
 
+### `modules/projects/team.py`: several agents, one goal
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `next_move` | Says what a goal needs next, only from what was done so far: `StartTask`, `EndGoal`, or nothing while somebody works | `worker` |
+| `StartTask`, `EndGoal` | The two possible moves | `worker` |
+| `lead` | Lets the lead read files until it hands in a plan or a review that fits the form | `worker` |
+| `Plan`, `Review`, `LastReview` | The forms. The last review cannot add steps | `lead`, `worker` |
+| `LEAD`, `MOST_STEPS`, `MOST_IMPROVEMENTS` | The lead's name, and the limits of 5 steps and 2 more | This file |
+
 ### `modules/projects/worker.py`: does the waiting tasks
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `AgentWorker` | `work` takes one task, runs the agent, saves the draft and sends the message. Returns at once if nothing is waiting | The job `projects_work` |
+| `AgentWorker` | `work` first starts what the teams need next. Then it takes one task, runs the agent, saves the draft and sends the message. Returns at once if nothing is waiting | The job `projects_work` |
 | `Tasks` | The interface of what it needs from the database | `AgentWorker` |
 | `TIME_LIMIT_SECONDS`, `MAX_ATTEMPTS` | 30 minutes, and 2 starts | `AgentWorker` |
 
@@ -1647,7 +1686,7 @@ To add a role for good, add one entry to `BUILT_IN_ROLES`.
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `SqliteProjects` | Reads and writes all four tables, for the service and for the worker. A worker can finish only a task that is still its own | `register` |
+| `SqliteProjects` | Reads and writes all five tables, for the service and for the worker. A worker can finish only a task that is still its own | `register` |
 
 ### `modules/projects/tools.py`: tools and sentences
 
@@ -2231,7 +2270,7 @@ agent, there is the sentence "let the researcher work in PROJECT on TASK".
 | `calendar.soon` | An event starts soon | calendar |
 | `machine.done`, `machine.stuck` | A long job has finished, or may be stuck | machine |
 | `mail.new` | An unread mail has arrived | mail |
-| `projects.draft` | An agent has finished a draft | projects |
+| `projects.draft`, `projects.goal` | An agent has finished a draft, or a team is done with a goal | projects |
 | `world.weather` | Ice, storm or thunder is coming | world |
 
 - **Times** are the owner's local ones, also after the clocks change. If P.A.G.E was off, a schedule still
