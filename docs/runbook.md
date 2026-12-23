@@ -47,6 +47,37 @@ assistant, write them in `instructions.md` in the data folder. Never put them in
 To try the chat without any model, run `uv run python tests/fake_ollama.py` and start `page web` with
 the settings that it prints. It reacts to a few words, such as "quick", "sessions" and "delete".
 
+## Connect an iPhone calendar
+
+P.A.G.E reads the calendars that the iPhone keeps in iCloud. It never changes them.
+
+1. On the iPhone, open the Calendar app and tap Calendars. Those listed under iCloud are the ones that
+   P.A.G.E can read. Calendars under Google, Outlook or Subscribed are not in iCloud, so it cannot.
+2. Sign in at [account.apple.com](https://account.apple.com). Under Sign-In and Security, open
+   App-Specific Passwords and create one named P.A.G.E. This needs two-factor authentication.
+3. Where P.A.G.E runs, set `PAGE_TIMEZONE` and run `page migrate`, then:
+
+   ```sh
+   page calendar connect
+   ```
+
+   Type the email of the Apple Account and the new password, which looks like `abcd-efgh-ijkl-mnop`.
+   P.A.G.E refuses anything that does not look like one, so the main password cannot be sent by mistake.
+4. Compare `page say "what's on this week"` with the iPhone.
+
+The calendar is then read every 15 minutes while `page web` runs. `page calendar sync` reads it at
+once.
+
+Such a password gives access to iCloud mail, contacts and calendars, and Apple cannot limit it further.
+It is in `icloud-login.json` in the data folder, which only the user running P.A.G.E can read, and not
+in backups. The copy of the events is in the database, so it is in backups.
+
+To stop, run `page calendar disconnect` and revoke the password at account.apple.com. Changing the main
+password of the Apple Account revokes it too, and then `connect` needs a new one.
+
+To try the calendar without an account, run `uv run python tests/fake_icloud.py <empty folder>`. It
+fills a database with invented events and prints how to open it.
+
 ## Modules
 
 ```sh
@@ -91,6 +122,8 @@ To rehearse, set `PAGE_DATA_DIR` to an empty folder and restore there.
 | Ollama cannot be reached | Ollama is not running, or `PAGE_OLLAMA_URL` is wrong |
 | Ollama does not have the model | Download it with `ollama pull`, or correct `PAGE_OLLAMA_MODEL` |
 | The model took too long | The first answer after a pause is the slowest. Try again, or use a smaller model |
+| Apple refused the calendar login | The app-specific password was revoked, for example by a new main password. Create one and run `page calendar connect` |
+| ... could not be read, after an answer about the calendar | iCloud refused one calendar, or an event is damaged. Everything else is shown |
 | The page says "Invalid host header" | Add the name in the address bar to `PAGE_WEB_HOSTS` |
 | The database has a newer version | The code is older than the data. Update the code |
 

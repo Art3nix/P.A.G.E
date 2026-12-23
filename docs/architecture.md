@@ -15,6 +15,7 @@ flowchart TD
     cli[cli: the page command]
     web[web: server and page]
     models[models: Ollama]
+    calendars[calendars: iCloud]
     discord[messages and calls]:::later
   end
   webpage --> web
@@ -30,11 +31,16 @@ flowchart TD
   end
   subgraph features [modules: one folder each]
     focus[focus]
+    calendar[calendar]
     thinking[thinking partner]:::later
   end
   file[(page.sqlite3)]
   ollama[(Ollama, a separate program)]
+  icloud[(iCloud, at Apple)]
   models --> ollama
+  app --> calendars
+  calendars --> icloud
+  calendar -. interface .-> calendars
   cli --> app
   cli --> web
   web --> chat & runner
@@ -45,9 +51,9 @@ flowchart TD
   instant --> runner
   runner --> loader
   app --> loader
-  loader --> focus
+  loader --> focus & calendar
   loader -.-> thinking
-  focus --> registry
+  focus & calendar --> registry
   registry --> db
   db --> file
   classDef later stroke-dasharray: 5 5
@@ -205,9 +211,11 @@ flowchart LR
     switches[core_modules: what is switched off]
     notices[core_notices, core_cursors: messages and who got them]
     f[focus_sessions]
+    c[calendar_events, calendar_status]
     t[thinking_...]:::later
   end
   focus[focus] --> f
+  calendar[calendar] --> c
   thinking[thinking partner]:::later -.-> t
   core[core] --> history & switches & notices
   classDef later stroke-dasharray: 5 5
@@ -234,6 +242,7 @@ moment.
 | `page module list` | Shows every module and its state | `Modules.all` |
 | `page module on <name>`, `off <name>` | Switches a module, keeping its data | `Modules.switch` |
 | `page module purge <name> --backup <folder>` | Deletes the data of a module that is off or removed | `Modules.purge` |
+| `page calendar connect`, `sync`, `disconnect` | Signs in to iCloud, reads the calendar now, or forgets the login and the copy. Comes from the calendar module | `CalendarService` |
 | `page migrate` | Creates the database or brings it up to date | `Modules.migrate` |
 | `page doctor` | Checks health and changes nothing | `examine` |
 | `page backup <folder>` | Copies the live database into a new file | `back_up` |
@@ -247,7 +256,7 @@ The [runbook](runbook.md) shows when to use them.
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `MODULES` | The installed modules, one line each | `cli` |
+| `MODULES` | The installed modules, one line each. The calendar's line also gives it iCloud to read from | `cli` |
 | `build_provider` | Builds the model that the settings name, or none | `cli` |
 
 ### `adapters/cli.py`: the `page` command
@@ -296,6 +305,17 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 | `OllamaProvider` | Sends the conversation to Ollama and passes the answer on as it arrives. Refuses models that Ollama would run in its own cloud | `build_provider` |
 | `SILENCE_SECONDS`, `TIME_LIMIT_SECONDS` | How long the model may say nothing, and how long one answer may take | This file |
 | `CONTEXT_TOKENS` | How much text the model can take in at once | This file |
+
+### `adapters/calendars/icloud.py`: the iCloud calendar
+
+It sends only requests that read, and sends the password only to addresses of iCloud.
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `ICloudCalendar` | A `CalendarProvider`. `connect` tries a login and saves it if it works, `fetch` finds the account's calendars and returns their events as iCalendar text, `disconnect` forgets the login | `app` |
+| `ICLOUD_URL` | Where every visit starts. iCloud then names the address of the account's calendars | This file |
+| `LOGIN_NAME` | `icloud-login.json` in the data folder, which only this user can read. It is not part of backups | This file |
+| `TIME_LIMIT_SECONDS` | How long one visit may take in total | This file |
 
 ### `adapters/web/access.py`: who may use the page
 
@@ -467,6 +487,8 @@ rules, so there is nothing to train.
 | --- | --- | --- |
 | `Clock` | The interface of anything that tells the time | Services, `migrations`, `backup` |
 | `Notifier` | The interface of anything that sends the owner a message | Modules; the real one is `ModuleNotifier` |
+| `CalendarProvider` | The interface of a calendar service that P.A.G.E reads | `CalendarService`; the real one is `ICloudCalendar` |
+| `RemoteCalendar` | One calendar as a service sent it: a name and iCalendar texts | `CalendarProvider` |
 | `PageError` | An expected failure: a code for the log and a message for people | Everything |
 
 ## Inside a module
@@ -553,3 +575,99 @@ worked out when somebody looks. So a timer survives restarts and still ends at t
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `add_tools` | Adds the tools and sentences above to the registry | `register` |
+
+## Module: calendar
+
+Reads the calendars of an iPhone, through iCloud, and answers questions about them. It cannot add,
+change or delete an event.
+
+```mermaid
+flowchart LR
+  iphone[iPhone] --> icloud[(iCloud)]
+  subgraph sync [every 15 minutes, or on request]
+    adapter[adapters/calendars/icloud] --> service[service.sync] --> ical[ical: repetitions, time zones]
+  end
+  icloud --> adapter
+  ical --> copy[(calendar_events)]
+  copy --> tools[tools and sentences] & briefing[briefing section] & panel[panel]
+```
+
+Every sync replaces the whole copy in one step, from 31 days ago until 366 days ahead. Questions use
+only the copy, so they are quick and still work when iCloud does not. Every answer says how old the
+copy is, whether the last sync failed and whether something could not be read, because a missing event
+would look like free time.
+
+| Tool | What it does | Example sentence | Access |
+| --- | --- | --- | --- |
+| `calendar_today` | Lists today's events | "what's on today" | read |
+| `calendar_tomorrow` | Lists tomorrow's events | "what's on tomorrow" | read |
+| `calendar_day` | Lists the events of any date | None. A model fills in the date | read |
+| `calendar_week` | Lists today and the six days after it | "what's on this week" | read |
+| `calendar_next` | Shows what is going on now and the next event | "what's my next event" | read |
+| `calendar_free` | Finds free time of a given length, between 08:00 and 22:00 if not told otherwise | "where do I have two free hours this week" | read |
+| `calendar_sync` | Reads the calendar again now | "refresh my calendar" | add |
+
+- **Tables:** `calendar_events` is the copy, `calendar_status` says how the last sync went.
+- **Private:** every tool is marked `private`, so cloud models are not to see events.
+- **Job:** `calendar_sync`, every 15 minutes while `page web` runs. After Apple refuses the login it
+  sends one message and tries again only after 6 hours.
+- **Briefing:** today's events.
+- **Other modules it uses:** none.
+
+How events count:
+
+- All-day events are never busy. `calendar_free` lists them, so that the owner can judge.
+- An event marked as free in the calendar does not block time. Cancelled ones are left out.
+- An invitation that the owner declined still counts if iCloud sends it as busy.
+- A time without a time zone means the owner's clock.
+
+### `modules/calendar/models.py`: shapes
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `NoInput`, `ChosenDay`, `FindFree` | The inputs of the tools | `tools`, `service` |
+| `EventList`, `NextEvent`, `FreeTime`, `SyncResult` | The results. `note` says how fresh they are | `service`, `tools`, `panel.js` |
+| `EventView` | One event with its time in words, such as "Wed 9 Jan 15:00 to 16:00" | The results |
+| `Event` | One event as stored, with either times in UTC or whole days | `ical`, `service`, `repository` |
+| `SyncStatus` | How the last sync went, as stored | `service`, `repository` |
+
+### `modules/calendar/ical.py`: reads iCalendar text
+
+It uses the libraries `icalendar` and `recurring-ical-events` for repetitions and time zones.
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `read_events` | Turns iCalendar texts into an `Event` for every time they take place. One that cannot be read is counted, not hidden | `CalendarService.sync` |
+| `LONGEST_TEXT` | How long a title or place may be | This file |
+| `MOST_REPETITIONS` | How often one event may take place before it is refused | This file |
+
+### `modules/calendar/service.py`: the logic
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `CalendarService` | One method per tool, plus `connect` and `disconnect` for the command, `sync_regularly` for the job and `briefing` for the briefing | `tools`, `cli` |
+| `Events` | The interface of where the copy is kept | `CalendarService` |
+| `describe`, `describe_sync` | Put an event, or the result of a sync, into one line of text | `tools`, `cli` |
+| `SYNC_EVERY`, `RETRY_REFUSED` | How often the job reads the calendar, and how long it waits after a refused login | `tools`, this file |
+| `REFUSED` | The error code of a refused login | This file |
+| `DAYS_BACK`, `DAYS_AHEAD` | The period that the copy covers | This file |
+| `MOST_EVENTS`, `MOST_SLOTS` | How much one answer lists. It says how many more there are | This file |
+| `DEFAULT_FREE_MINUTES` | The shortest free time worth showing, if not told | This file |
+
+### `modules/calendar/repository.py`: the tables
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `SqliteEvents` | Reads and writes `calendar_events` and `calendar_status`. `replace_all` changes both together or not at all | `register` |
+
+### `modules/calendar/tools.py`: tools and sentences
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_tools` | Adds the tools, sentences, job and briefing section to the registry | `register` |
+
+### `modules/calendar/cli.py`: the `page calendar` command
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_command` | Adds `page calendar`. It asks for the password itself, so that it never appears in the chat or in the shell's history | `register` |

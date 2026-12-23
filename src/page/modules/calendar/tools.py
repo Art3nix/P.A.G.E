@@ -1,0 +1,128 @@
+"""The calendar tools, the sentences that run them, the regular sync and the briefing section.
+
+All tools are private, so a cloud model never sees the owner's events.
+"""
+
+from collections.abc import Callable
+
+from pydantic import BaseModel
+
+from page.core.phrases import Number, Phrase
+from page.core.registry import Access, Job, Registry, Tool
+from page.modules.calendar.models import (
+    ChosenDay,
+    EventList,
+    FindFree,
+    FreeTime,
+    NextEvent,
+    NoInput,
+)
+from page.modules.calendar.service import SYNC_EVERY, CalendarService, describe, describe_sync
+
+_CALENDAR = "(my|the) (calendar|schedule|agenda)"
+_WHAT_IS = "(what is|what's)"
+
+
+def add_tools(registry: Registry, service: CalendarService) -> None:
+    def add[Input: BaseModel](
+        name: str,
+        description: str,
+        input_model: type[Input],
+        handler: Callable[[Input], BaseModel],
+        access: Access = Access.READ,
+    ) -> None:
+        registry.add_tool(Tool(name, description, access, input_model, handler, private=True))
+
+    add("calendar_today", "List today's calendar events.", NoInput, service.today)
+    add("calendar_tomorrow", "List tomorrow's calendar events.", NoInput, service.tomorrow)
+    add("calendar_day", "List the calendar events of any one date.", ChosenDay, service.day)
+    add("calendar_week", "List the events of the next 7 days.", NoInput, service.week)
+    add("calendar_next", "Show the current and the next event.", NoInput, service.next)
+    add("calendar_free", "Find free time between calendar events.", FindFree, service.free)
+    add(
+        "calendar_sync",
+        "Read the calendar again now. It is read every 15 minutes anyway.",
+        NoInput,
+        service.sync,
+        Access.ADD,
+    )
+    registry.add_job(Job("calendar_sync", service.sync_regularly, every=SYNC_EVERY))
+    registry.add_section("Calendar", service.briefing)
+    _add_phrases(registry)
+
+
+def _add_phrases(registry: Registry) -> None:
+    for name, day in (
+        ("calendar_today", "today"),
+        ("calendar_tomorrow", "tomorrow"),
+        ("calendar_week", "this week"),
+    ):
+        registry.add_phrase(
+            Phrase(
+                name,
+                (
+                    f"{_WHAT_IS} (on|happening|planned) [for] {day}",
+                    f"{_WHAT_IS} on {_CALENDAR} [for] {day}",
+                    f"what do I have [on|planned] [for] {day}",
+                    f"show [me] {_CALENDAR} [for] {day}",
+                ),
+                _events,
+                f"what's on {day}",
+            )
+        )
+    registry.add_phrase(
+        Phrase(
+            "calendar_next",
+            (
+                "(what is|what's|when is|when's) (my|the) next (event|meeting|appointment)",
+                f"{_WHAT_IS} next on {_CALENDAR}",
+            ),
+            _next,
+            "what's my next event",
+        )
+    )
+    registry.add_phrase(
+        Phrase(
+            "calendar_free",
+            (
+                "when am I free [this week]",
+                "(when|where) do I have [{hours}] free (hour|hours|time) [this week]",
+                "(when|where) do I have {minutes} free minutes [this week]",
+            ),
+            _free,
+            "where do I have two free hours this week",
+            {"hours": Number(1, 24), "minutes": Number(1, 1440)},
+        )
+    )
+    registry.add_phrase(
+        Phrase(
+            "calendar_sync",
+            (f"(refresh|sync|update) {_CALENDAR}",),
+            describe_sync,
+            "refresh my calendar",
+        )
+    )
+
+
+def _events(result: EventList) -> str:
+    lines = [describe(event) for event in result.events] or ["No events."]
+    return _answer(result.period, lines, result.not_shown, result.note)
+
+
+def _next(result: NextEvent) -> str:
+    lines = [f"Now: {describe(event)}" for event in result.now]
+    lines.append(f"Next: {describe(result.next)}" if result.next else "Nothing else is planned.")
+    return "\n".join([*lines, result.note])
+
+
+def _free(result: FreeTime) -> str:
+    text = _answer("Free time", result.free or ["None that long."], result.not_shown, result.note)
+    if result.all_day:
+        lines = [describe(event) for event in result.all_day]
+        text = "\n".join([text, "All-day events, not counted as busy:", *lines])
+    return text
+
+
+def _answer(title: str, lines: list[str], not_shown: int, note: str) -> str:
+    more = [f"And {not_shown} more."] if not_shown else []
+    return "\n".join([f"{title}:", *lines, *more, note])

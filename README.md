@@ -3,9 +3,9 @@
 Personal Assistant Generally Essential: a single-user assistant with its own core and data, and
 replaceable interfaces.
 
-**Status:** Phase 1 in progress. There is a focus timer with a web page, typed commands that need no
-model, and a chat with a local model through Ollama. Cloud models, a thinking partner and speech come
-next.
+**Status:** Phase 1 in progress. There is a focus timer, a read-only view of an iPhone calendar, a web
+page, typed commands that need no model, and a chat with a local model through Ollama. Cloud models,
+a thinking partner and speech come next.
 
 ## Try it
 
