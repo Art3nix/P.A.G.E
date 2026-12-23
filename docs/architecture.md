@@ -312,6 +312,33 @@ flowchart TD
 - **Messages written while the bot is not running are not answered later.** Reminders and other notices
   wait in the outbox.
 
+### Private calls
+
+Discord lets no bot into a direct call. A voice channel that only the owner and the bot use takes its
+place: the call room, set as `PAGE_DISCORD_CALL_ROOM_ID`. Without it, nothing below happens.
+
+```mermaid
+flowchart TD
+  enters[the owner enters the call room] --> pick[P.A.G.E joins by itself]
+  ask["call me"] --> outbox
+  signal[an urgent signal, through initiative] --> outbox[(outbox: urgent notice)]
+  outbox --> written[written as a direct message]
+  written --> there{in a call with the owner?}
+  there -- yes --> say[said aloud]
+  there -- no --> ring[up to three messages with a link to the call room]
+  ring --> enters
+  pick --> waiting[says what is urgent, or "I'm listening"]
+```
+
+- **The owner calls** by entering the room. Hanging up, or saying "leave the call", ends it. P.A.G.E picks
+  up again when the owner enters again.
+- **P.A.G.E calls** when a notice is marked as urgent. Discord cannot ring for a bot, so it sends a
+  message each minute, three at most. Entering the room or writing anything ends that.
+- **What is urgent** is decided by the module that sends it. Today that is a calendar event that starts
+  soon, and "call me". Reminders are only written.
+- **After 15 minutes** an urgent message is old. It is still in the direct messages, but P.A.G.E does not
+  call for it or say it.
+
 ## How the dashboard works
 
 `/dashboard` is a second page on the same server, made to stay open on a screen. It shows what every
@@ -617,6 +644,7 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 | `is_on` | Whether the discord module is on | `serve`, `Bot` |
 | `CHANNEL` | `discord`: the name of the module, and of this channel in the outbox | This file |
 | `LOOK_SECONDS`, `ANSWER_SECONDS`, `CALL_SECONDS` | How often it looks for notices, and how long it waits for an answer and for a call | This file |
+| `RINGS`, `RING_SECONDS`, `FRESH`, `KEYS_SECONDS` | How often and how fast it rings, how long urgent news is worth a call, and how long it waits in a new call until the owner can hear it | This file |
 
 ### `adapters/discord/conversation.py`: one question, one answer
 
@@ -631,7 +659,7 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `OwnerEar` | Picks the owner's packets, decrypts them and cuts them into sentences. `event` learns which packets are the owner's, `packet` takes one, `tick` notices a pause | `Bot`, `ListeningClient` |
-| `ListeningClient` | discord.py's voice connection, which also passes on what it receives | `Bot` |
+| `ListeningClient` | discord.py's voice connection, which also passes on what it receives. `can_be_heard` tells whether the end-to-end keys are agreed | `Bot` |
 | `CallSound` | Turns P.A.G.E's voice into the format of a call | `Bot` |
 | `Keys`, `EndToEnd` | The two keys that open a packet right now | `OwnerEar`, `ListeningClient` |
 | `PAUSE_SECONDS`, `SHORTEST_SECONDS`, `LONGEST_SECONDS` | When a sentence ends, and which are too short or too long | `OwnerEar` |
@@ -870,8 +898,8 @@ It sends only requests that read, and sends the password only to addresses of iC
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `Outbox` | `add` stores a message once per key, `undelivered` lists what a channel has not delivered, and `mark_delivered` remembers its place | `web`, `Bot` |
-| `Notice` | One such message | `Outbox`, channels |
+| `Outbox` | `add` stores a message once per key, and whether it is urgent, `undelivered` lists what a channel has not delivered, and `mark_delivered` remembers its place | `web`, `Bot` |
+| `Notice` | One such message. An urgent one is worth calling the owner | `Outbox`, channels |
 | `ModuleNotifier` | The `Notifier` that a module gets, which sends in its name | `core/modules.py` |
 | `FIRST_LOOK`, `LONGEST_NOTICE` | How far back a new channel looks, and the longest message | This file |
 
@@ -2318,11 +2346,12 @@ It uses the libraries `icalendar` and `recurring-ical-events` for repetitions an
 
 ## Module: discord
 
-Joins and leaves voice calls when asked. The bot itself is an adapter, described under "How Discord
+Calls the owner, and joins and leaves voice calls, when asked. The bot itself is an adapter, described under "How Discord
 works". It is connected only while this module is on, so `page module off discord` disconnects it.
 
 | Tool | What it does | Example sentence | Access |
 | --- | --- | --- | --- |
+| `discord_call` | Sends an urgent notice, so that the bot calls the owner | "call me" | add |
 | `discord_join` | Joins the voice channel that the owner is in | "join me" | add |
 | `discord_leave` | Leaves the call | "leave the call" | add |
 | `discord_status` | Says which channel it is in | None | read |
@@ -2330,13 +2359,16 @@ works". It is connected only while this module is on, so `page module off discor
 ```mermaid
 flowchart LR
   sentence["join me"] --> tools --> service[CallService]
+  ring["call me"] --> tools --> caller[CallerService]
+  caller --> outbox[(outbox)] --> bot
   service -. VoiceCall .-> link[CallLink]
   link --> bot[Bot]
 ```
 
 - **Tables:** none.
 - **Other modules it uses:** none.
-- On the web page, the tools answer that this works only on Discord.
+- On the web page, joining and leaving answer that this works only on Discord. "Call me" works everywhere,
+  also in a protocol, because it goes through the outbox. It needs a call room.
 
 ### `modules/discord/models.py`: shapes
 
@@ -2344,15 +2376,18 @@ flowchart LR
 | --- | --- | --- |
 | `NoInput` | These tools need no input | `tools`, `service` |
 | `CallView` | The channel that P.A.G.E is in, if any | `service`, `tools` |
+| `Calling` | Says that the call was asked for | `service`, `tools` |
 
 ### `modules/discord/service.py`: the logic
 
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `CallService` | `join`, `leave` and `status`. Joining twice is harmless | `tools` |
+| `CallerService` | `ring` sends the urgent notice that makes the bot call. Asking twice within a minute is one call | `tools` |
 
 ### `modules/discord/tools.py`: tools and sentences
 
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `add_tools` | Adds the tools and sentences above to the registry | `register` |
+| `add_call_me` | Adds "call me" and its tool | `register` |

@@ -9,6 +9,7 @@ import struct
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
 from contextlib import asynccontextmanager, contextmanager
+from datetime import timedelta
 from pathlib import Path
 from threading import Thread
 from typing import Any
@@ -115,9 +116,15 @@ async def connected(
     clock: FakeClock,
     local: ModelProvider | None = None,
     cloud: ModelProvider | None = None,
+    room: int = 0,
 ) -> AsyncGenerator[Talk]:
     speech = FakeSpeech()
-    settings = Settings(data_dir=folder, discord_owner_id=OWNER, discord_server_id=SERVER)
+    settings = Settings(
+        data_dir=folder,
+        discord_owner_id=OWNER,
+        discord_server_id=SERVER,
+        discord_call_room_id=room,
+    )
     link = CallLink()
     modules = Modules(settings, clock, with_call(link))
     modules.migrate()
@@ -307,6 +314,107 @@ def test_a_call_with_the_owner(tmp_path: Path, clock: FakeClock) -> None:
             await server.move(OWNER, None)
             await talk.until(lambda: BOT not in server.in_call)
             await talk.until(lambda: talk.link.channel() is None)
+
+    run(work())
+
+
+RING = f"📞 I'm calling you. Join me: https://discord.com/channels/{SERVER}/{LOUNGE}"
+
+
+def test_entering_the_call_room_is_a_call(tmp_path: Path, clock: FakeClock) -> None:
+    async def work() -> None:
+        async with connected(tmp_path, clock, room=LOUNGE) as talk:
+            server, speech = talk.server, talk.speech
+            await server.move(STRANGER, LOUNGE)
+            await asyncio.sleep(0.2)
+            assert BOT not in server.in_call
+            await server.move(STRANGER, None)
+
+            await server.move(OWNER, LOUNGE)
+            await talk.until(lambda: speech.spoken == ["I'm listening."])
+            assert talk.link.channel() == "Lounge"
+            assert server.sent == []
+
+            # Urgent news during the call is said at once. Other news is only written.
+            outbox = talk.modules.outbox
+            outbox.add("focus", "Drink some water", "a")
+            outbox.add("focus", "The tea is burning.", "b", urgent=True)
+            assert await talk.answers(2) == ["Drink some water", "The tea is burning."]
+            await talk.until(lambda: len(speech.spoken) == 2)
+            assert speech.spoken[1] == "The tea is burning."
+
+            # Hanging up while staying in the channel lasts.
+            await server.write("hang up")
+            assert await talk.answers() == ["I left the call."]
+            await server.move(OWNER, LOUNGE)  # Such as muting: not a new call.
+            await asyncio.sleep(0.2)
+            assert BOT not in server.in_call
+
+    run(work())
+
+
+def test_urgent_news_calls_the_owner(
+    tmp_path: Path, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(bot_module, "RING_SECONDS", 0.1)
+
+    async def work() -> None:
+        async with connected(tmp_path, clock, room=LOUNGE) as talk:
+            server, speech, outbox = talk.server, talk.speech, talk.modules.outbox
+            outbox.add("focus", "The tea is burning.", "a", urgent=True)
+            assert await talk.answers(4) == ["The tea is burning.", RING, RING, RING]
+            await asyncio.sleep(0.3)
+            assert server.sent == []  # It gives up.
+
+            # The owner picks up late, but not too late.
+            clock.advance(timedelta(minutes=5))
+            await server.move(OWNER, LOUNGE)
+            await talk.until(lambda: speech.spoken)
+            assert speech.spoken == ["The tea is burning."]
+            await server.move(OWNER, None)
+            await talk.until(lambda: BOT not in server.in_call)
+
+            # Any message from the owner ends the ringing.
+            monkeypatch.setattr(bot_module, "RING_SECONDS", 0.4)
+            await server.write("call me")
+            assert await talk.answers(3) == [
+                "I'm calling you on Discord.",
+                "You asked me to call you.",
+                RING,
+            ]
+            await server.write("how much time is left")
+            assert await talk.answers() == ["No focus session is open."]
+            await asyncio.sleep(0.6)
+            assert server.sent == []
+
+            # Old news is not worth a call.
+            clock.advance(timedelta(minutes=20))
+            await server.move(OWNER, LOUNGE)
+            await talk.until(lambda: len(speech.spoken) == 2)
+            assert speech.spoken[1] == "I'm listening."
+
+    run(work())
+
+
+def test_without_a_call_room_nothing_rings(tmp_path: Path, clock: FakeClock) -> None:
+    async def work() -> None:
+        async with connected(tmp_path, clock) as talk:
+            talk.modules.outbox.add("focus", "The tea is burning.", "a", urgent=True)
+            assert await talk.answers() == ["The tea is burning."]
+            await talk.server.move(OWNER, LOUNGE)
+            await asyncio.sleep(0.2)
+            assert talk.server.sent == []
+            assert BOT not in talk.server.in_call
+
+    run(work())
+
+
+def test_a_wrong_call_room_is_reported(tmp_path: Path, clock: FakeClock) -> None:
+    async def work() -> None:
+        async with connected(tmp_path, clock, room=TEXT) as talk:
+            talk.modules.outbox.add("focus", "The tea is burning.", "a", urgent=True)
+            _, problem = await talk.answers(2)
+            assert "PAGE_DISCORD_CALL_ROOM_ID" in problem
 
     run(work())
 

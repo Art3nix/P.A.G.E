@@ -1,8 +1,8 @@
-"""Joining and leaving voice calls. Doing either twice is harmless."""
+"""Calling the owner, and joining and leaving voice calls. Doing any of it twice is harmless."""
 
 from page.core.errors import PageError
-from page.core.ports import VoiceCall
-from page.modules.discord.models import CallView, NoInput
+from page.core.ports import Clock, Notifier, VoiceCall
+from page.modules.discord.models import Calling, CallView, NoInput
 
 
 class CallService:
@@ -26,3 +26,22 @@ class CallService:
         if self._call is None:
             raise PageError("only_on_discord", "I can only do that when you ask me on Discord.")
         return self._call
+
+
+class CallerService:
+    """Asks the bot to call. It goes through the outbox, so it also works from the web page."""
+
+    def __init__(self, notifier: Notifier, clock: Clock, *, has_room: bool) -> None:
+        self._notifier = notifier
+        self._clock = clock
+        self._has_room = has_room
+
+    def ring(self, _: NoInput) -> Calling:
+        if not self._has_room:
+            raise PageError(
+                "no_call_room", "I have no call room yet. The runbook says how to set one up."
+            )
+        # Asking again within the same minute is the same request.
+        key = f"call {self._clock.now():%Y-%m-%d %H:%M}"
+        self._notifier.send("You asked me to call you.", key, urgent=True)
+        return Calling()
