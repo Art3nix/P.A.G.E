@@ -4,10 +4,12 @@ import time
 from pathlib import Path
 
 import pytest
+from fake_ollama import MODEL, FakeOllama, demo, running
 from fakes import FakeClock, source
 from pydantic import BaseModel
 from starlette.testclient import TestClient
 
+from page.adapters.models.ollama import OllamaProvider
 from page.adapters.web import server
 from page.adapters.web.server import LARGEST_BODY, create_app
 from page.app import MODULES
@@ -56,7 +58,9 @@ def test_strangers_get_only_the_sign_in_page(visitor: TestClient) -> None:
     assert visitor.get("/api/state").status_code == 401
     assert visitor.get("/modules/focus/panel.js").status_code == 401
     assert visitor.post("/api/tools/focus_start", json={}).status_code == 401
-    assert visitor.post("/api/say", json={"text": "x", "request_key": "a"}).status_code == 401
+    assert visitor.get("/api/chat").status_code == 401
+    for path in ("", "/approval", "/stop", "/clear"):
+        assert visitor.post(f"/api/chat{path}", json={}).status_code == 401
     assert visitor.post("/api/modules/focus", json={"on": False}).status_code == 401
 
 
@@ -129,12 +133,40 @@ def test_a_delete_waits_for_approval(owner: TestClient) -> None:
 
 
 def test_typed_sentences(owner: TestClient) -> None:
-    request = {"text": "focus on tea for 5 minutes", "request_key": "a"}
+    request = {"text": "focus on tea for 5 minutes", "key": "a"}
     for _ in range(2):
-        answer = owner.post("/api/say", json=request).json()
-        assert answer == {"text": "Focusing on tea for 5 minutes.", "tool": "focus_start"}
-    unknown = owner.post("/api/say", json={"text": "sing a song", "request_key": "b"}).json()
-    assert unknown["tool"] is None
+        lines = owner.post("/api/chat", json=request).json()["lines"]
+        assert lines == [
+            {"who": "owner", "text": "focus on tea for 5 minutes", "route": None},
+            {"who": "page", "text": "Focusing on tea for 5 minutes.", "route": "instant"},
+        ]
+    owner.post("/api/chat", json={"text": "sing a song", "key": "b"})
+    while (chat := owner.get("/api/chat").json())["busy"]:
+        time.sleep(0.01)
+    assert chat["lines"][-1]["who"] == "problem"
+    assert "no model" in chat["lines"][-1]["text"]
+    assert owner.post("/api/chat/clear", json={}).json()["lines"] == []
+
+
+def test_an_approval_in_the_chat(tmp_path: Path, clock: FakeClock) -> None:
+    modules = Modules(Settings(data_dir=tmp_path), clock, MODULES)
+    modules.migrate()
+    with running(FakeOllama(demo)) as fake:
+        app = create_app(modules, KEY, OllamaProvider(fake.url, MODEL))
+        owner = TestClient(app, base_url=HOME)
+        owner.post("/api/login", json={"key": KEY})
+        assert owner.get("/api/state").json()["model"] == "local, stand-in"
+        owner.post("/api/tools/focus_start", json={"input": {"task": "tea"}})
+        owner.post("/api/chat", json={"text": "delete the newest", "key": "a"})
+        while (chat := owner.get("/api/chat").json())["busy"]:
+            time.sleep(0.01)
+        assert "tea" in chat["approval"]["effect"]
+        decision = {"id": chat["approval"]["id"], "approved": True}
+        assert owner.post("/api/chat/approval", json=decision).is_success
+        while (chat := owner.get("/api/chat").json())["busy"]:
+            time.sleep(0.01)
+        assert owner.post("/api/chat/approval", json=decision).status_code == 400
+        assert owner.post("/api/tools/focus_today", json={}).json()["sessions"] == []
 
 
 def test_a_slow_tool_does_not_hold_up_the_page(

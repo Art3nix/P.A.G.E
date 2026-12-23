@@ -4,6 +4,7 @@ import json
 import socket
 from collections.abc import Awaitable, Callable
 from contextlib import closing, suppress
+from dataclasses import asdict
 from importlib.resources import files
 
 import uvicorn
@@ -24,10 +25,12 @@ from page.adapters.web.access import (
     is_signed_in,
     sign_in_key,
 )
+from page.core.chat import MAX_MESSAGE, Chat
 from page.core.errors import PageError
-from page.core.instant import MAX_SENTENCE, InstantRoute
+from page.core.instant import InstantRoute
 from page.core.logging import log_failure, logged_action
 from page.core.modules import Modules, State
+from page.core.provider import ModelProvider
 from page.core.runner import ToolRunner
 
 HOST = "127.0.0.1"
@@ -78,14 +81,20 @@ class _Switch(_Body):
 
 
 class _Say(_Body):
-    text: str = Field(max_length=MAX_SENTENCE)
-    request_key: str = Field(max_length=100)
+    text: str = Field(max_length=MAX_MESSAGE)
+    key: str = Field(min_length=1, max_length=100)
 
 
-def create_app(modules: Modules, key: str) -> Starlette:
+class _Decision(_Body):
+    id: str
+    approved: bool
+
+
+def create_app(modules: Modules, key: str, provider: ModelProvider | None = None) -> Starlette:
     """Build the web application. `key` is what the owner signs in with."""
     runner = ToolRunner(modules)
     instant = InstantRoute(modules, runner)
+    chat = Chat(modules, runner, instant, provider)
 
     async def static(request: Request) -> Response:
         name, kind = _STATIC[request.url.path]
@@ -116,6 +125,7 @@ def create_app(modules: Modules, key: str) -> Starlette:
         return {
             "timezone": modules.settings.timezone,
             "examples": instant.examples(),
+            "model": provider.label if provider else None,
             "modules": [
                 {
                     "name": module.name,
@@ -158,10 +168,26 @@ def create_app(modules: Modules, key: str) -> Starlette:
 
         def work() -> object:
             modules.refresh()
-            reply = instant.answer(body.text, body.request_key)
-            return {"text": reply.text, "tool": reply.tool}
+            chat.send(body.text, body.key)
+            return asdict(chat.view())
 
         return await _answer(work)
+
+    async def read_chat(_: Request) -> Response:
+        return JSONResponse(asdict(chat.view()))
+
+    async def decide(request: Request) -> Response:
+        body = await _read(request, _Decision)
+        chat.decide(body.id, approved=body.approved)
+        return JSONResponse(asdict(chat.view()))
+
+    async def stop(_: Request) -> Response:
+        chat.stop()
+        return JSONResponse(asdict(chat.view()))
+
+    async def clear(_: Request) -> Response:
+        chat.clear()
+        return JSONResponse(asdict(chat.view()))
 
     async def panel(request: Request) -> Response:
         name = request.path_params["name"]
@@ -197,7 +223,11 @@ def create_app(modules: Modules, key: str) -> Starlette:
             route("/api/login", login, "POST", public=True),
             route("/api/logout", logout, "POST"),
             route("/api/state", state, "GET"),
-            route("/api/say", say, "POST"),
+            route("/api/chat", read_chat, "GET"),
+            route("/api/chat", say, "POST"),
+            route("/api/chat/approval", decide, "POST"),
+            route("/api/chat/stop", stop, "POST"),
+            route("/api/chat/clear", clear, "POST"),
             route("/api/tools/{name}", run_tool, "POST"),
             route("/api/modules/{name}", switch, "POST"),
             route("/modules/{name}/panel.js", panel, "GET"),
@@ -212,9 +242,9 @@ def create_app(modules: Modules, key: str) -> Starlette:
     )
 
 
-def serve(modules: Modules) -> None:
+def serve(modules: Modules, provider: ModelProvider | None) -> None:
     """Run the web server until it is stopped."""
-    app = create_app(modules, sign_in_key(modules.settings.data_dir))
+    app = create_app(modules, sign_in_key(modules.settings.data_dir), provider)
     try:
         listener = socket.create_server((HOST, modules.settings.web_port))
     except OSError:

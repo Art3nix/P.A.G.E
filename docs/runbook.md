@@ -31,6 +31,22 @@ The page answers only on the machine it runs on. Never open its port to the inte
 another name, through a private network that forwards to this port, list that name in
 `PAGE_WEB_HOSTS`.
 
+## Use a local model
+
+Without a model, only typed commands work. To add one:
+
+1. Install [Ollama](https://ollama.com/download) and download a model that can use tools, with
+   `ollama pull <model>`.
+2. Set `OLLAMA_NO_CLOUD=1` for Ollama and restart it. P.A.G.E refuses Ollama's cloud models anyway;
+   this makes sure of it.
+3. Set `PAGE_OLLAMA_MODEL` to the model's name, and restart `page web`.
+
+`page say "how are you"` is a quick test from the terminal. To add your own instructions for the
+assistant, write them in `instructions.md` in the data folder. Never put them in Git.
+
+To try the chat without any model, run `uv run python tests/fake_ollama.py` and start `page web` with
+the settings that it prints. It reacts to a few words, such as "quick", "sessions" and "delete".
+
 ## Modules
 
 ```sh
@@ -72,6 +88,9 @@ To rehearse, set `PAGE_DATA_DIR` to an empty folder and restore there.
 | ... needs a database update | A module has new migrations. Back up, then run `page migrate` |
 | ... cannot start (SomeError) | That module's code is broken. The others work. Switch it off or fix it |
 | Port ... is taken | `page web` is already running, or set another `PAGE_WEB_PORT` |
+| Ollama cannot be reached | Ollama is not running, or `PAGE_OLLAMA_URL` is wrong |
+| Ollama does not have the model | Download it with `ollama pull`, or correct `PAGE_OLLAMA_MODEL` |
+| The model took too long | The first answer after a pause is the slowest. Try again, or use a smaller model |
 | The page says "Invalid host header" | Add the name in the address bar to `PAGE_WEB_HOSTS` |
 | The database has a newer version | The code is older than the data. Update the code |
 

@@ -4,6 +4,7 @@ import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -29,6 +30,10 @@ class Settings(BaseModel):
     web_hosts: str = ""
     """Extra host names, separated by commas, under which the web page may be opened."""
 
+    ollama_url: str = "http://127.0.0.1:11434"
+    ollama_model: str = Field(default="", pattern=r"^[A-Za-z0-9._:/-]*$", max_length=200)
+    """The model that Ollama runs. Without one, only typed commands work."""
+
     @field_validator("data_dir")
     @classmethod
     def _absolute(cls, value: Path) -> Path:
@@ -50,6 +55,22 @@ class Settings(BaseModel):
     def _host_names(cls, value: str) -> str:
         if value and not all(_HOST_NAME.fullmatch(host.strip()) for host in value.split(",")):
             raise ValueError("must be host names separated by commas, without ports or wildcards")
+        return value
+
+    @field_validator("ollama_url")
+    @classmethod
+    def _plain_address(cls, value: str) -> str:
+        parts = urlsplit(value)  # Raises ValueError for some bad addresses, as does `port`.
+        if (
+            parts.scheme not in {"http", "https"}
+            or not parts.hostname
+            or parts.port == 0
+            or parts.username is not None
+            or parts.path.strip("/")
+            or parts.query
+            or parts.fragment
+        ):
+            raise ValueError("must look like http://127.0.0.1:11434")
         return value
 
     @property

@@ -1,7 +1,7 @@
 """The instant route: answers a typed sentence without any model.
 
 It runs a tool only if the whole sentence matches a pattern of one tool. Anything else is left for a
-model, and until models are added in a later step the answer says that it was not understood.
+model by `core/chat.py`.
 """
 
 from dataclasses import dataclass

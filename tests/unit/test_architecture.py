@@ -9,6 +9,7 @@ SOURCE = Path(page.__file__).parent
 OUTSIDE_WORLD = {
     "anthropic",
     "discord",
+    "http",
     "httpx",
     "httpx2",
     "mcp",
@@ -43,7 +44,8 @@ def violations(path: Path, source: str) -> list[str]:
         if area in {"core", "modules"}:
             if inner[:1] in (["adapters"], ["scheduler"], ["app"]):
                 problems.append(f"{path}: {name} is an outer layer")
-            if parts[0] in OUTSIDE_WORLD:
+            # urllib.parse only takes addresses apart; it connects to nothing.
+            if parts[0] in OUTSIDE_WORLD and parts[:2] != ["urllib", "parse"]:
                 problems.append(f"{path}: {name} belongs in an adapter")
         if area == "core" and inner[:1] == ["modules"]:
             problems.append(f"{path}: core must not know modules")
