@@ -55,10 +55,12 @@ whether the text is still true, so reread the parts you touched.
 5. Every write is safe to retry. Use an idempotency key where duplicates matter.
 6. Tools return structured results and short, clear errors (`PageError`), never stack traces.
 7. Migrations are versioned SQL files. Never edit one that has been applied; add a new one.
-8. Do not build a trained intent classifier, natural-language date parser, plugin framework, message
+8. A module names its topic with `set_topic`, and tool descriptions stay short: a small local model gets only
+   what fits. `tests/integration/test_toolbox.py` checks that the right tool is found.
+9. Do not build a trained intent classifier, natural-language date parser, plugin framework, message
    broker or microservices. Fixed sentence patterns cover short commands; a model turns all other
    language into typed tool arguments. Every call goes through `ToolRunner`, which validates it.
-9. Add dependencies only when needed, and keep `uv.lock` up to date.
+10. Add dependencies only when needed, and keep `uv.lock` up to date.
 
 ## Safety rules
 

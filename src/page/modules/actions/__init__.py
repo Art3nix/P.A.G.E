@@ -9,6 +9,10 @@ from page.modules.actions.tools import add_tools
 
 
 def register(registry: Registry, starter: Starter) -> None:
+    registry.set_topic(
+        "start programs from the owner's list on this computer",
+        "open launch start run program app lock mute sleep turn switch volume computer laptop",
+    )
     actions = ActionsInFile(registry.context.settings.data_dir)
     add_tools(registry, ActionService(actions, starter))
     add_command(registry, actions)

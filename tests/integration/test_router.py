@@ -22,7 +22,7 @@ from page.core.modules import Modules
 from page.core.phrases import Phrase
 from page.core.provider import Message, Role, Stop
 from page.core.registry import Access, Guidance, Registry, Tool
-from page.core.router import Mode, Router
+from page.core.router import ASSUMED_STRONG_LIMIT, Mode, Router
 from page.core.runner import ToolRunner
 
 SECRET = "the owner has a cold"  # noqa: S105
@@ -355,3 +355,14 @@ def test_the_key_is_kept_in_a_private_file(tmp_path: Path, clock: FakeClock) -> 
     (folder / KEY_NAME).chmod(0o644)
     assert not build_router(settings, clock).has_cloud
     assert [check.ok for check in check_models(settings)] == [True, False]
+
+
+def test_agents_leave_the_strong_model_alone_early(world: World, clock: FakeClock) -> None:
+    # Its free limit is small, and unknown until Google refuses.
+    router = Router(world.modules.database, clock, None, world.fast, world.strong)
+    model = router.background
+    assert model is not None
+    world.cloud.replies = [says("Plan.") for _ in range(ASSUMED_STRONG_LIMIT // 2 + 1)]
+    question = [Message(Role.OWNER, "write a plan")]
+    used = [model.ask(question, [], Stop(), lambda _: None).origin for _ in range(11)]
+    assert used == ["cloud, gemini-strong"] * 10 + ["cloud, gemini-fast"]

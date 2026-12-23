@@ -113,7 +113,9 @@ class OllamaProvider:
             raise self._service.cut_off()
 
 
-def _refusal(status: int, _: bytes) -> PageError:
+def _refusal(status: int, body: bytes) -> PageError:
+    if status == 400 and b"context" in body:
+        return PageError("model_full", "That is too long for the local model. Start a new chat.")
     return PageError("model_failed", f"Ollama refused the request (status {status}).")
 
 

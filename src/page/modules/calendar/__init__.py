@@ -11,6 +11,12 @@ from page.modules.calendar.tools import add_tools
 
 
 def register(registry: Registry, provider: CalendarProvider) -> None:
+    registry.set_topic(
+        "the owner's appointments, and when there is free time",
+        "calendar appointment appointments meeting meetings event events "
+        "schedule free busy day week monday tuesday wednesday thursday friday "
+        "saturday sunday",
+    )
     """Put the module together. `app` chooses the calendar service."""
     context = registry.context
     service = CalendarService(

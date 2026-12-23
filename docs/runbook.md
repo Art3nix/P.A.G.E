@@ -272,6 +272,8 @@ To rehearse, set `PAGE_DATA_DIR` to an empty folder and restore there.
 | Port ... is taken | `page web` is already running, or set another `PAGE_WEB_PORT` |
 | Ollama cannot be reached | Ollama is not running, or `PAGE_OLLAMA_URL` is wrong |
 | Ollama does not have the model | Download it with `ollama pull`, or correct `PAGE_OLLAMA_MODEL` |
+| That is too long for the local model | Start a new chat, or shorten `instructions.md` |
+| (Nothing was saved or changed just now: no tool ran.) | The model claimed something that it did not do. Ask again, more directly |
 | The model took too long | The first answer after a pause is the slowest. Try again, or use a smaller model |
 | Gemini did not accept the key | Run `page cloud-key` again, then restart `page web` |
 | The free cloud quota is used up | It starts again at midnight in California. Local answers still work |

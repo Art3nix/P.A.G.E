@@ -9,6 +9,10 @@ from page.modules.brainstorm.tools import add_tools
 
 
 def register(registry: Registry) -> None:
+    registry.set_topic(
+        "think something through together",
+        "brainstorm think thinking explore ideas decide problem session",
+    )
     context = registry.context
     service = BrainstormService(
         SqliteSessions(context.database), context.clock, context.settings.zone
