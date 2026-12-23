@@ -1,0 +1,430 @@
+// The dashboard: everything at a glance, and talking to P.A.G.E in writing or aloud.
+
+import { call, newKey, onSignedOut, send } from "/connection.js";
+import { Globe } from "/globe.js";
+import { Voice } from "/voice.js";
+
+const $ = (id) => document.getElementById(id);
+const TILES_MS = 5000;
+const NOTICES_MS = 10000;
+const CHAT_MS = 500;
+const FOLLOWING_MS = 8000; // So long after an answer, a reply needs no "Page" in front.
+const LONG_ANSWER = 180;
+const globe = new Globe($("globe"));
+let timezone = "UTC";
+let signedIn = false;
+
+function element(tag, text = "", className = "") {
+  const made = document.createElement(tag);
+  made.textContent = text;
+  made.className = className;
+  return made;
+}
+
+// ---- What P.A.G.E says
+
+let typing = null;
+
+function show(text, { problem = false, slowly = true } = {}) {
+  clearInterval(typing);
+  const answer = $("answer");
+  answer.classList.toggle("long", text.length > LONG_ANSWER || text.split("\n").length > 3);
+  answer.classList.toggle("problem", problem);
+  $("aloud").textContent = text;
+  if (!slowly || globe.still) {
+    answer.textContent = text;
+    return;
+  }
+  const step = Math.max(2, Math.round(text.length / 60));
+  let shown = 0;
+  answer.textContent = "";
+  typing = setInterval(() => {
+    shown += step;
+    answer.textContent = text.slice(0, shown);
+    if (shown >= text.length) clearInterval(typing);
+  }, 30);
+}
+
+function fail(error) {
+  if (error.code !== "not_signed_in") show(error.message, { problem: true });
+}
+
+// ---- The tiles
+
+const shownTiles = new Map();
+
+function rowOf(row) {
+  const item = element("li", "", row.urgent ? "hot" : "");
+  item.append(element("span", row.text), element("span", row.value, "value"));
+  if (row.button) {
+    const button = element("button", row.button.label);
+    button.type = "button";
+    button.setAttribute("aria-label", `${row.button.label}: ${row.text}`);
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      await call(`/api/tools/${row.button.tool}`, { input: row.button.input }).catch(fail);
+      loadTiles().catch(fail);
+    });
+    item.append(button);
+  }
+  if (row.detail) item.append(element("small", row.detail));
+  if (row.progress !== null) {
+    const bar = element("div", "", "bar");
+    const done = element("i");
+    done.style.width = `${Math.round(row.progress * 100)}%`;
+    bar.append(done);
+    item.append(bar);
+  }
+  return item;
+}
+
+// Only what changed is drawn anew, so that nothing jumps under the mouse.
+function showTile(tile) {
+  let known = shownTiles.get(tile.title);
+  if (!known) {
+    const section = element("section");
+    const list = element("ul");
+    section.append(element("h2", tile.title), list);
+    known = { section, list, content: "", names: "" };
+    shownTiles.set(tile.title, known);
+  }
+  const content = JSON.stringify(tile.rows);
+  if (content !== known.content) {
+    known.list.replaceChildren(...tile.rows.map(rowOf));
+    const names = JSON.stringify(tile.rows.map((row) => [row.text, row.urgent]));
+    if (known.names && names !== known.names) {
+      known.section.classList.add("changed");
+      setTimeout(() => known.section.classList.remove("changed"), 4000);
+    }
+    Object.assign(known, { content, names });
+  }
+  return known.section;
+}
+
+function arrange(column, sections) {
+  const same = sections.length === column.children.length
+    && sections.every((section, index) => column.children[index] === section);
+  if (!same) column.replaceChildren(...sections);
+}
+
+async function loadTiles() {
+  const state = await call("/api/dashboard");
+  signedIn = true;
+  $("login").hidden = true;
+  $("app").hidden = false;
+  timezone = state.timezone;
+  const place = (where) => state.tiles.filter((tile) => tile.place === where).map(showTile);
+  arrange($("you-tiles"), place("you"));
+  arrange($("world"), place("world"));
+  globe.mark(state.tiles.flatMap((tile) => tile.rows).map((row) => row.spot).filter(Boolean));
+  $("talk").hidden = !state.voice;
+  showModels(state.models);
+  showChoices(state);
+}
+
+function showModels(models) {
+  const names = [models.local && "own model", models.cloud && "cloud"].filter(Boolean);
+  const used = models.usage.find((item) => item.limit !== null);
+  const usage = used ? `, ${used.used} of ${used.limit} used` : "";
+  $("models").textContent = names.length ? names.join(" and ") + usage : "typed commands only";
+}
+
+let shownChoices = "";
+
+function showChoices({ shortcuts, examples }) {
+  const choices = JSON.stringify([shortcuts, examples]);
+  if (choices === shownChoices) return;
+  shownChoices = choices;
+  $("examples").replaceChildren(...examples.map((text) => new Option(text, text)));
+  $("shortcuts").replaceChildren(...shortcuts.map((name) => {
+    const button = element("button", name);
+    button.type = "button";
+    button.addEventListener("click", () => ask(name));
+    return button;
+  }));
+}
+
+// ---- Messages that P.A.G.E sent by itself
+
+let notices = [];
+let spokenNotice = 0;
+
+async function loadNotices() {
+  notices = await call("/api/notices");
+  $("notices").hidden = notices.length === 0;
+  const time = new Intl.DateTimeFormat("en-GB", { timeStyle: "short", timeZone: timezone });
+  $("notices").querySelector("ul").replaceChildren(...notices.map((notice) => {
+    const item = element("li");
+    item.append(
+      element("span", time.format(new Date(notice.created_at)), "value dim"),
+      element("span", notice.text));
+    return item;
+  }));
+  const fresh = notices.find((notice) => notice.id > spokenNotice);
+  if (voice && fresh && !busy && !speaking) {
+    spokenNotice = fresh.id;
+    show(fresh.text);
+    await speak(`/api/voice/speech?notice=${fresh.id}`);
+  }
+}
+
+$("seen").addEventListener("click", () => {
+  const last = notices.at(-1);
+  if (last) call("/api/notices", { id: last.id }).then(loadNotices).catch(fail);
+});
+
+// ---- The conversation
+
+let busy = false;
+let shownLine = null;
+let polling = null;
+let awaited = false; // Whether an answer should be spoken once it is there.
+
+function showChat(chat) {
+  clearTimeout(polling);
+  if (chat.busy) polling = setTimeout(() => loadChat().catch(chatFailed), CHAT_MS);
+  busy = chat.busy;
+  $("send").hidden = chat.busy;
+  $("private").checked = chat.private;
+  $("private").disabled = chat.busy || chat.approval !== null;
+  $("gate").hidden = chat.approval === null;
+  if (chat.approval) {
+    $("gate").dataset.id = chat.approval.id;
+    $("gate").querySelector("p").textContent = chat.approval.effect;
+  }
+  const asked = chat.lines.findLast((line) => line.who === "owner");
+  $("asked").textContent = asked ? `You: ${asked.text}` : "";
+  const last = chat.lines.at(-1);
+  if (chat.busy) {
+    if (chat.partial) show(chat.partial, { slowly: false });
+  } else if (last && last.who !== "owner" && last.who !== "tool") {
+    const line = JSON.stringify([chat.lines.length, last.text]);
+    if (line !== shownLine) show(last.text, { problem: last.who === "problem", slowly: shownLine !== null });
+    shownLine = line;
+  }
+  setMood();
+  if (awaited && !chat.busy) {
+    awaited = false;
+    speak("/api/voice/speech").catch(fail);
+    loadTiles().catch(fail);
+  }
+}
+
+async function loadChat() {
+  showChat(await call("/api/chat"));
+}
+
+function chatFailed(error) {
+  fail(error);
+  if (error.code !== "not_signed_in") {
+    polling = setTimeout(() => loadChat().catch(chatFailed), 5 * CHAT_MS);
+  }
+}
+
+// Kept until it arrives, so that sending it again after a lost answer does nothing twice.
+let unsent = { text: "", key: "" };
+
+async function ask(text) {
+  if (text !== unsent.text) unsent = { text, key: newKey() };
+  awaited = true;
+  try {
+    const chat = await call("/api/chat", unsent);
+    unsent = { text: "", key: "" };
+    showChat(chat);
+    return true;
+  } catch (error) {
+    awaited = false;
+    // A command that could not be done is an answer too, and it is in the conversation.
+    await loadChat().catch(() => {});
+    fail(error);
+    setMood();
+    return false;
+  }
+}
+
+$("ask").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (await ask($("words").value)) $("words").value = "";
+});
+$("stop").addEventListener("click", () => {
+  if (speaking) voice?.hush();
+  else call("/api/chat/stop", {}).then(showChat).catch(fail);
+});
+$("private").addEventListener("change", (event) => {
+  call("/api/chat/private", { on: event.target.checked }).then(showChat).catch((error) => {
+    fail(error);
+    loadChat().catch(fail);
+  });
+});
+
+function decide(approved) {
+  awaited = true;
+  call("/api/chat/approval", { id: $("gate").dataset.id, approved }).then(showChat).catch((error) => {
+    awaited = false;
+    fail(error);
+    loadChat().catch(fail);
+  });
+}
+
+$("yes").addEventListener("click", () => decide(true));
+$("no").addEventListener("click", () => decide(false));
+
+// ---- Voice
+
+let voice = null;
+let speaking = false;
+let hearing = false;
+let followUntil = 0;
+
+function setMood() {
+  const thinking = busy || hearing;
+  globe.mood = thinking ? "thinking" : "idle";
+  voice?.setDeaf(thinking || speaking);
+  $("stop").hidden = !busy && !speaking;
+  const idle = voice ? "listening for “Page”" : "ready";
+  $("doing").textContent = speaking ? "speaking" : thinking ? "thinking" : idle;
+}
+
+// Plays what the server says. Without voice, the text on the screen is enough.
+async function speak(path) {
+  if (!voice) return;
+  speaking = true;
+  setMood();
+  try {
+    const sound = await send(path, {}, (response) => response.arrayBuffer());
+    await voice?.play(sound);
+    followUntil = performance.now() + FOLLOWING_MS;
+  } catch (error) {
+    if (error.code !== "not_found") throw error;
+  } finally {
+    speaking = false;
+    setMood();
+  }
+}
+
+async function heard({ samples, rate }) {
+  if (busy || speaking || hearing) return;
+  hearing = true;
+  setMood();
+  try {
+    const following = performance.now() < followUntil;
+    const path = `/api/voice/heard?rate=${rate}&following=${following}`;
+    const options = { method: "POST", headers: { "Content-Type": "audio/l16" }, body: samples };
+    const { said } = await send(path, options, (response) => response.json());
+    hearing = false;
+    if (said) {
+      await ask(said);
+    } else if (said === "") {
+      // Only the name was said, so what comes next is meant for P.A.G.E.
+      followUntil = performance.now() + FOLLOWING_MS;
+      show("Yes?");
+    }
+  } catch (error) {
+    fail(error);
+  } finally {
+    hearing = false;
+    setMood();
+  }
+}
+
+function endVoice() {
+  voice?.stop();
+  voice = null;
+  $("talk").setAttribute("aria-pressed", "false");
+  setMood();
+}
+
+$("talk").addEventListener("click", async () => {
+  if (voice) return endVoice();
+  $("talk").disabled = true;
+  $("doing").textContent = "waking my voice";
+  const started = new Voice(heard, (level) => { globe.loudness = level; });
+  try {
+    await call("/api/voice", {});
+    await started.start();
+    voice = started;
+    // What was there before is on the screen already.
+    spokenNotice = notices.at(-1)?.id ?? 0;
+    $("talk").setAttribute("aria-pressed", "true");
+  } catch (error) {
+    started.stop();
+    const refused = error.name === "NotAllowedError" || error.name === "NotFoundError";
+    fail(refused ? new Error("The browser gave me no microphone.") : error);
+  } finally {
+    $("talk").disabled = false;
+    setMood();
+  }
+});
+addEventListener("keydown", (event) => {
+  if (event.key === "Escape") voice?.hush();
+});
+
+// ---- Signing in, the clock and the start
+
+function showLogin() {
+  signedIn = false;
+  endVoice();
+  $("app").hidden = true;
+  $("login").hidden = false;
+}
+
+$("login").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const field = event.target.elements.key;
+  $("login-problem").textContent = "";
+  try {
+    await call("/api/login", { key: field.value });
+    field.value = "";
+    await load();
+  } catch (error) {
+    $("login-problem").textContent = error.message;
+  }
+});
+
+function tick() {
+  const now = new Date();
+  const part = (options) => new Intl.DateTimeFormat("en-GB", { timeZone: timezone, ...options });
+  const time = part({ timeStyle: "short" }).format(now);
+  const [hour, minute] = time.split(":").map(Number);
+  $("clock").textContent = time;
+  $("date").textContent = part({ weekday: "long", day: "numeric", month: "long" }).format(now);
+  globe.day = (hour + minute / 60) / 24;
+  return hour;
+}
+
+function greet() {
+  const hour = tick();
+  const time = hour < 5 ? "evening" : hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening";
+  const count = notices.length;
+  const news = count === 0 ? "" : count === 1 ? " There is one message for you." : ` There are ${count} messages for you.`;
+  show(`Good ${time}.${news}`);
+}
+
+async function load() {
+  await loadTiles();
+  await loadNotices();
+  await loadChat();
+  greet();
+  setMood();
+}
+
+function every(milliseconds, work) {
+  setInterval(() => {
+    // Voice goes on in the background. Nothing else needs to.
+    if (signedIn && (!document.hidden || voice)) work().catch(fail);
+  }, milliseconds);
+}
+
+every(TILES_MS, loadTiles);
+every(NOTICES_MS, loadNotices);
+setInterval(tick, 1000);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && signedIn) loadTiles().then(loadNotices).then(loadChat).catch(fail);
+});
+onSignedOut(showLogin);
+load().catch((error) => {
+  if (error.code !== "not_signed_in") {
+    $("app").hidden = false;
+    fail(error);
+  }
+});

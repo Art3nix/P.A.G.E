@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Protocol
 
 
@@ -79,4 +79,121 @@ class VoiceCall(Protocol):
 
     def channel(self) -> str | None:
         """The name of the channel that P.A.G.E is in."""
+        ...
+
+
+@dataclass(frozen=True)
+class FoundPlace:
+    """A town or city that a weather service knows."""
+
+    name: str
+    """With region and country, so that two places of the same name can be told apart."""
+    latitude: float
+    longitude: float
+
+
+@dataclass(frozen=True)
+class WeatherHour:
+    """The forecast for one hour, in metric units."""
+
+    at: datetime
+    temperature: float
+    rain: float
+    """Millimetres of rain or melted snow."""
+    gusts: float
+    """Kilometres per hour."""
+    code: int
+    """What the sky does, as a number of the World Meteorological Organization (table 4677)."""
+
+
+@dataclass(frozen=True)
+class Headline:
+    title: str
+    link: str
+    published_at: datetime | None
+
+
+class WorldSource(Protocol):
+    """What P.A.G.E reads about the world outside. All of it is public."""
+
+    def find_place(self, name: str) -> Sequence[FoundPlace]: ...
+
+    def weather(self, latitude: float, longitude: float) -> Sequence[WeatherHour]:
+        """Return the hours from this morning on, for about three days."""
+        ...
+
+    def headlines(self, url: str) -> Sequence[Headline]:
+        """Read a news feed, or raise PageError."""
+        ...
+
+
+@dataclass(frozen=True)
+class SearchResult:
+    title: str
+    url: str
+    text: str
+
+
+class WebReader(Protocol):
+    """Finds and reads public web pages. It cannot sign in, send forms or change anything."""
+
+    @property
+    def can_search(self) -> bool: ...
+
+    def search(self, words: str) -> Sequence[SearchResult]: ...
+
+    def read(self, url: str) -> str:
+        """Return the text of a page, or raise PageError."""
+        ...
+
+
+@dataclass(frozen=True)
+class GraphicsCard:
+    name: str
+    load: float
+    """Between 0 and 1, like every share below."""
+    memory: float
+    temperature: float
+    """In degrees Celsius."""
+
+
+@dataclass(frozen=True)
+class Vitals:
+    """How the machine that P.A.G.E runs on is doing."""
+
+    processor: float
+    memory: float
+    disk: float
+    disk_free: int
+    """Bytes."""
+    running_for: timedelta
+    cards: tuple[GraphicsCard, ...] = ()
+    battery: float | None = None
+    """None if there is no battery."""
+    plugged_in: bool = True
+
+
+@dataclass(frozen=True)
+class FileEnd:
+    """The last part of a growing file, such as a log."""
+
+    text: str
+    changed_at: datetime
+
+
+class Machine(Protocol):
+    """The machine that P.A.G.E runs on. This only looks."""
+
+    def vitals(self) -> Vitals: ...
+
+    def file_end(self, path: str) -> FileEnd | None:
+        """Read the last part of a file, or return None if it is not there."""
+        ...
+
+
+class Starter(Protocol):
+    """Starts a program on this machine."""
+
+    def start(self, command: Sequence[str]) -> None:
+        """Run it without a shell and wait for its end, or raise PageError if it fails."""
         ...

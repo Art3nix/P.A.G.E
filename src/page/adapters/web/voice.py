@@ -1,0 +1,71 @@
+"""Talking to P.A.G.E through the web page.
+
+The browser records and plays. Recognising words and making speech happen here, on the owner's own
+hardware, so no recording leaves it. Only a sentence that starts with P.A.G.E's name counts, or one
+that follows an answer right away. A sentence can ask for anything that a typed one can, but it can
+never approve anything. P.A.G.E does not know voices: whoever is near the microphone can speak.
+"""
+
+import io
+import wave
+from collections.abc import Callable
+from threading import Lock
+
+from page.adapters.speech.text import addressed, for_speech
+from page.core.chat import ChatView, Who
+from page.core.errors import PageError
+from page.core.ports import Audio, Speech
+
+LARGEST_RECORDING = 1_000_000
+"""About 25 seconds."""
+_RATES = range(8000, 48001)
+
+type LoadSpeech = Callable[[], Speech]
+
+
+class WebVoice:
+    def __init__(self, load: LoadSpeech | None) -> None:
+        """`load` opens the speech models. That takes seconds and memory, so it waits for a use."""
+        self._load = load
+        self._speech: Speech | None = None
+        self._lock = Lock()
+
+    def wake(self) -> Speech:
+        """Open the models if they are not open yet, or raise PageError that says what to do."""
+        if self._load is None:
+            raise PageError("speech_missing", "There is no voice here.")
+        with self._lock:
+            if self._speech is None:
+                self._speech = self._load()
+            return self._speech
+
+    def hear(self, samples: bytes, rate: int, *, following: bool) -> str | None:
+        """What was said to P.A.G.E, without its name. None if it was not meant for it.
+
+        `following` means that P.A.G.E has just spoken, so that a reply needs no name.
+        """
+        if rate not in _RATES or not samples or len(samples) % 2:
+            raise PageError("request_invalid", "The page sent something unexpected.")
+        text = self.wake().transcribe(Audio(samples, rate))
+        return addressed(text, alone=following) if text else None
+
+    def say(self, text: str) -> bytes:
+        """Speak a text, as the content of a WAV file."""
+        audio = self.wake().speak(for_speech(text, "on the screen"))
+        file = io.BytesIO()
+        with wave.open(file, "wb") as out:
+            out.setnchannels(1)
+            out.setsampwidth(2)
+            out.setframerate(audio.rate)
+            out.writeframes(audio.samples)
+        return file.getvalue()
+
+
+def latest_answer(chat: ChatView) -> str:
+    """What to say after a question, or "" if there is nothing."""
+    if chat.approval is not None:
+        # Read out, so that the owner knows what the button on the screen would do.
+        return f"I need your approval on the screen. {chat.approval.effect}"
+    if not chat.lines or chat.lines[-1].who not in {Who.PAGE, Who.PROBLEM}:
+        return ""
+    return chat.lines[-1].text

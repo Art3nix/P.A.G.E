@@ -207,3 +207,18 @@ def test_the_briefing_sections(reminders: Reminders) -> None:
         ["late (overdue since Tue 2030-01-01 12:01)", "tonight (20:00)"],
         ["some day"],
     ]
+
+
+def test_the_dashboard_shows_what_can_be_done_now(reminders: Reminders) -> None:
+    reminders.do("add", text="buy tea")
+    reminders.do("add", text="call Ada", in_minutes=30)
+    reminders.do("add", text="secret", private=True)
+    reminders.do("add", text="much later", in_hours=48)
+    [tile] = reminders.modules.tiles()
+    shown = [(row.text, row.value) for row in tile.rows]
+    assert shown == [("call Ada", "12:30"), ("buy tea", ""), ("(private)", "")]
+    button = tile.rows[0].button
+    assert button is not None
+    reminders.runner.run(button.tool, button.input)
+    [tile] = reminders.modules.tiles()
+    assert len(tile.rows) == 2

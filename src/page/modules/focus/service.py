@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 from page.core.clock import to_local
 from page.core.errors import PageError
 from page.core.ports import Clock
+from page.core.registry import Button, Place, Row, Tile
 from page.modules.focus.models import (
     ChosenSession,
     Deleted,
@@ -110,6 +111,18 @@ class FocusService:
             return FocusStatus(session=None)
         view = _view(session, now)
         return FocusStatus(session=None if view.status is Status.FINISHED else view)
+
+    def tile(self) -> Tile:
+        """The open timer, or nothing."""
+        session = self.status(NoInput()).session
+        if session is None:
+            return Tile("Focus", [], Place.YOU)
+        minutes = f"{round(session.remaining_seconds / 60)} min"
+        share = session.worked_seconds / session.planned_seconds
+        stop = Button("Finish", "focus_finish", {"session_id": session.id})
+        state = "paused" if session.status is Status.PAUSED else "left"
+        row = Row(session.task or "Focus session", state, minutes, min(1.0, share), button=stop)
+        return Tile("Focus", [row], Place.YOU)
 
     def today(self, request: NoInput) -> FocusToday:
         """Sessions that started today in the owner's time zone, newest first."""

@@ -14,4 +14,5 @@ def register(registry: Registry) -> None:
     folder = files("page.modules.focus")
     registry.add_migrations(folder / "migrations")
     add_tools(registry, service)
+    registry.add_tile(service.tile)
     registry.set_panel(folder / "panel.js")

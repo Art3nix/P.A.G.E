@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 from page.core.clock import from_local, to_local
 from page.core.errors import PageError
 from page.core.ports import Clock, Notifier
+from page.core.registry import Button, Place, Row, Tile
 from page.modules.reminders.models import (
     HIDDEN,
     MOST_LISTED,
@@ -135,6 +136,19 @@ class ReminderService:
         return [self._line(item) for item in self._reminders.open() if item.due_at is None][
             :MOST_WITHOUT_DATE
         ]
+
+    def tile(self) -> Tile:
+        """What is due today or has no date, with a button to finish it."""
+        now = self._clock.now()
+        rows: list[Row] = []
+        for item in self._reminders.open():
+            if item.due_at is not None and self._day(item.due_at) > self._day(now):
+                continue
+            view = self._view(item, private=False)
+            when = "" if item.due_at is None else f"{self._local(item.due_at):%H:%M}"
+            done = Button("Done", "reminders_done", {"reminder_id": item.id})
+            rows.append(Row(view.text, value=when, urgent=view.overdue, button=done))
+        return Tile("To do", rows[:MOST_WITHOUT_DATE], Place.YOU)
 
     def _line(self, item: Reminder) -> str:
         view = self._view(item, private=False)

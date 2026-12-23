@@ -19,3 +19,4 @@ def register(registry: Registry) -> None:
     registry.add_job(Job("reminders_send", service.send_due, every=timedelta(seconds=15)))
     registry.add_section("To do today", service.for_today)
     registry.add_section("To do, without a date", service.without_date)
+    registry.add_tile(service.tile)

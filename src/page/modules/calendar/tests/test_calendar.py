@@ -412,3 +412,23 @@ def test_disconnecting_deletes_the_copy(calendar: Calendar) -> None:
     with pytest.raises(PageError) as caught:
         calendar.show()
     assert caught.value.code == "calendar_not_connected"
+
+
+def test_what_is_worth_saying_unasked(calendar: Calendar) -> None:
+    assert calendar.modules.signals() == []
+    assert calendar.modules.tiles() == []
+    calendar.load(
+        event(":20300109T141000Z", ":20300109T150000Z", "Dentist", "LOCATION:Main Street 1"),
+        event(":20300109T180000Z", ":20300109T190000Z", "Lunch"),
+        event(":20300109T183000Z", ":20300109T193000Z", "Call"),
+        event(":20300109T183000Z", ":20300109T193000Z", "Holiday of Ada", "TRANSP:TRANSPARENT"),
+    )
+    soon, overlap = calendar.modules.signals()
+    assert (soon.text, soon.urgent) == ("Coming up: 09:10 to 10:00: Dentist (Main Street 1)", True)
+    assert overlap.text == (
+        "“Lunch” and “Call” overlap: Wed 9 Jan 13:00 to 14:00 and Wed 9 Jan 13:30 to 14:30."
+    )
+    calendar.clock.advance(timedelta(minutes=10))
+    assert [signal.key for signal in calendar.modules.signals()] == [overlap.key]
+    [tile] = calendar.modules.tiles()
+    assert (tile.rows[0].text, tile.rows[0].value) == ("Dentist", "09:10 to 10:00")

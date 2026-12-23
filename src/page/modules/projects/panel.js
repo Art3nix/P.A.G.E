@@ -1,11 +1,5 @@
 // The projects panel. `page.run(tool, input)` runs a tool, after asking the owner where needed.
 
-const AGENTS = {
-  analyst: "Analyst: business plans, comparisons",
-  planner: "Planner: steps and milestones",
-  writer: "Writer: texts for readers",
-  reviewer: "Reviewer: criticism of the files",
-};
 const POLL_MS = 3000;
 const newKey = () => crypto.getRandomValues(new Uint32Array(4)).join("-");
 
@@ -39,9 +33,14 @@ export function mount(root, page) {
         <h3>Hand work to an agent</h3>
         <label>Task <textarea name="instructions" maxlength="4000" rows="3" required></textarea></label>
         <div class="row">
-          <label class="grow">Agent <select name="agent"></select></label>
+          <label class="grow">Role, or a new one <input name="agent" list="projects-roles"
+            value="analyst" maxlength="40" required autocomplete="off"></label>
+          <datalist id="projects-roles" data-part="roles"></datalist>
           <button class="primary">Start</button>
         </div>
+        <label data-part="describe" hidden>What is this role good at?
+          <textarea name="description" maxlength="1500" rows="2"
+            placeholder="You are a … who …"></textarea></label>
       </form>
       <h3>Agents</h3>
       <ul class="list" data-part="tasks"></ul>
@@ -53,8 +52,21 @@ export function mount(root, page) {
   // Kept until the request succeeds, so pressing again after a lost answer does nothing twice.
   const keys = { create: newKey(), delegate: newKey() };
 
-  for (const [name, text] of Object.entries(AGENTS)) {
-    part("delegate").elements.agent.add(new Option(text, name));
+  let roles = []; // The names of the roles that exist.
+  const isNewRole = () =>
+    !roles.includes(part("delegate").elements.agent.value.trim().toLowerCase());
+  const askAboutRole = () => {
+    const wanted = roles.length > 0 && isNewRole();
+    part("describe").hidden = !wanted;
+    part("delegate").elements.description.required = wanted;
+  };
+
+  async function loadRoles() {
+    const found = await page.run("projects_roles", {});
+    roles = found.roles.map((role) => role.name);
+    part("roles").replaceChildren(
+      ...found.roles.map((role) => new Option(role.description.slice(0, 80), role.name)));
+    askAboutRole();
   }
 
   function button(text, action) {
@@ -178,11 +190,14 @@ export function mount(root, page) {
       agent: form.elements.agent.value,
       request_key: keys.delegate,
     };
+    if (isNewRole()) input.role_description = form.elements.description.value;
     if (await act("projects_delegate", input)) {
       keys.delegate = newKey();
       form.reset();
+      loadRoles().catch(page.fail);
     }
   });
+  part("delegate").elements.agent.addEventListener("input", askAboutRole);
   part("upload").addEventListener("change", async (event) => {
     const chosen = [...event.target.files];
     const project = current;
@@ -209,6 +224,7 @@ export function mount(root, page) {
     URL.revokeObjectURL(link.href);
   });
   part("close").addEventListener("click", closeFile);
+  loadRoles().catch(page.fail);
 
   return { refresh, unmount: () => clearTimeout(polling) };
 }

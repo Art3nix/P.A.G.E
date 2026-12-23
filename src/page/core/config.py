@@ -13,6 +13,7 @@ from page.core.errors import PageError
 
 PREFIX = "PAGE_"
 DATABASE_NAME = "page.sqlite3"
+BACKUP_FOLDER = "backups"
 _GEMINI_MODEL = r"^gemini-[a-z0-9.-]{1,80}$"
 _HOST_NAME = re.compile(r"[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?")
 
@@ -30,6 +31,9 @@ class Settings(BaseModel):
     web_port: int = Field(default=8765, ge=1024, le=65535)
     web_hosts: str = ""
     """Extra host names, separated by commas, under which the web page may be opened."""
+
+    address: str = Field(default="", max_length=40, pattern=r"^[^\x00-\x1f]*$")
+    """How P.A.G.E addresses the owner, such as "boss". Empty for no special address."""
 
     ollama_url: str = "http://127.0.0.1:11434"
     ollama_model: str = Field(default="", pattern=r"^[A-Za-z0-9._:/-]*$", max_length=200)
@@ -107,6 +111,11 @@ class Settings(BaseModel):
     @property
     def database_path(self) -> Path:
         return self.data_dir / DATABASE_NAME
+
+    @property
+    def backup_dir(self) -> Path:
+        """Where P.A.G.E puts backups that it makes itself."""
+        return self.data_dir / BACKUP_FOLDER
 
 
 def load_settings(environ: Mapping[str, str]) -> Settings:

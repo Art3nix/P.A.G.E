@@ -13,6 +13,8 @@ from page.core.errors import PageError
 
 COOKIE = "page_session"
 KEY_NAME = "web-key"
+RECORDING = "audio/l16"
+"""What the page calls a recording: signed 16-bit samples, one channel."""
 
 
 def sign_in_key(data_dir: Path) -> str:
@@ -57,7 +59,9 @@ def is_signed_in(request: Request, key: str) -> bool:
 
 def is_from_the_page(request: Request) -> bool:
     """Whether a change was sent by P.A.G.E's own page, and not by another website."""
-    if request.headers.get("content-type", "").partition(";")[0].strip() != "application/json":
+    # A browser asks first before another website may send one of these.
+    kind = request.headers.get("content-type", "").partition(";")[0].strip()
+    if kind not in {"application/json", RECORDING}:
         return False
     if request.headers.get("sec-fetch-site", "same-origin") != "same-origin":
         return False

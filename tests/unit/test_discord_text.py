@@ -2,25 +2,19 @@
 
 import pytest
 
-from page.adapters.discord.text import (
-    LONGEST_MESSAGE,
-    LONGEST_SPOKEN,
-    addressed,
-    for_speech,
-    literally,
-    split_message,
-)
+from page.adapters.discord.text import LONGEST_MESSAGE, literally
+from page.adapters.speech.text import LONGEST_SPOKEN, addressed, for_speech, split_message
 
 
 def test_long_text_is_split_without_losing_words() -> None:
     text = " ".join(f"word{number}" for number in range(1000))
-    parts = split_message(text)
+    parts = split_message(text, LONGEST_MESSAGE)
     assert len(parts) > 1
     assert max(map(len, parts)) <= LONGEST_MESSAGE
     assert " ".join(parts) == text
-    assert split_message("a" * 5000) == ["a" * 1900, "a" * 1900, "a" * 1200]
+    assert split_message("a" * 5000, LONGEST_MESSAGE) == ["a" * 1900, "a" * 1900, "a" * 1200]
     assert split_message("one\ntwo three", 9) == ["one", "two three"]
-    assert split_message("  ") == []
+    assert split_message("  ", 9) == []
 
 
 @pytest.mark.parametrize(
@@ -43,8 +37,11 @@ def test_who_is_spoken_to(said: str, alone: str, with_others: str | None) -> Non
 
 def test_speech_leaves_out_formatting() -> None:
     text = "**Done.** See [the plan](https://example.org/x) or https://example.org\n```code```"
-    assert for_speech(text) == "Done. See the plan or a link"
-    assert len(for_speech("word " * 1000)) < LONGEST_SPOKEN + 50
+    assert for_speech(text, "here") == "Done. See the plan or a link."
+    assert for_speech("# Tea\n\n- green\n- black!", "here") == "Tea. green. black!"
+    shortened = for_speech("word " * 1000, "on the screen")
+    assert len(shortened) < LONGEST_SPOKEN + 50
+    assert shortened.endswith("The rest is on the screen.")
 
 
 def test_nothing_can_hide_in_an_approval() -> None:

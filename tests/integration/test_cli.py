@@ -11,6 +11,7 @@ import pytest
 from fakes import FakeClock, sample_source, source
 
 from page.adapters.cli import run
+from page.adapters.internet.web import read_search_key
 from page.app import MODULES
 from page.core.modules import BUILT_IN_COMMANDS
 from page.core.registry import Registry
@@ -196,3 +197,16 @@ def test_a_sentence_from_the_terminal(page: Page, capsys: pytest.CaptureFixture[
     assert "Focusing on tea for 5 minutes." in capsys.readouterr().out
     assert page("say", "sing a song") == 1
     assert "no model is set up" in capsys.readouterr().out
+
+
+def test_the_search_key_is_stored_out_of_sight(
+    page: Page, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    key = "-".join(["invented"] * 3)
+    monkeypatch.setattr("sys.stdin", io.StringIO(f"{key}\n"))
+    page("migrate")
+    assert page("search-key") == 0
+    file = page.data_dir / "search-key"
+    assert stat.S_IMODE(file.stat().st_mode) == 0o600
+    assert read_search_key(page.data_dir) == key
+    assert key not in "".join(capsys.readouterr())

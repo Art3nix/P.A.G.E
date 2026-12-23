@@ -1,5 +1,6 @@
 """The web page's server, with the real focus module and a broken one next to it."""
 
+import re
 import time
 from pathlib import Path
 
@@ -12,9 +13,12 @@ from starlette.testclient import TestClient
 from page.adapters.models.ollama import OllamaProvider
 from page.adapters.web import server
 from page.adapters.web.server import LARGEST_BODY, create_app
+from page.adapters.web.voice import LARGEST_RECORDING, latest_answer
 from page.app import MODULES
+from page.core.chat import Approval, ChatView
 from page.core.config import Settings
 from page.core.modules import Modules
+from page.core.ports import Audio
 from page.core.registry import Access, Registry, Tool
 from page.core.router import Router
 
@@ -208,3 +212,132 @@ def test_every_answer_limits_what_the_page_may_load(owner: TestClient) -> None:
 def test_sign_out(owner: TestClient) -> None:
     owner.post("/api/logout", json={})
     assert owner.get("/api/state").status_code == 401
+
+
+# The dashboard
+
+
+def test_the_dashboard_has_everything_it_needs(visitor: TestClient) -> None:
+    page = visitor.get("/dashboard").text
+    assert 'src="/dashboard.js"' in page
+    code = visitor.get("/dashboard.js").text
+    for path in re.findall(r'(?:from|src=|href=|url\()\s*"(/[\w.-]+)"', page + code):
+        if path != "/":
+            assert visitor.get(path).status_code == 200, path
+    styles = visitor.get("/dashboard.css").text
+    for path in re.findall(r'url\("([^"]+)"\)', styles):
+        font = visitor.get(path)
+        assert (font.status_code, font.headers["content-type"]) == (200, "font/woff2")
+    assert "font-src 'self'" in visitor.get("/dashboard").headers["content-security-policy"]
+    assert visitor.get("/api/dashboard").status_code == 401
+
+
+def test_the_dashboard_shows_modules_and_names_that_do_something(owner: TestClient) -> None:
+    owner.post("/api/tools/reminders_add", json={"input": {"text": "buy tea"}})
+    state = owner.get("/api/dashboard").json()
+    tiles = {tile["title"]: tile for tile in state["tiles"]}
+    assert tiles["To do"]["rows"][0]["text"] == "buy tea"
+    assert tiles["To do"]["place"] == "you"
+    assert "good morning" in state["shortcuts"]
+    assert state["voice"] is False
+    button = tiles["To do"]["rows"][0]["button"]
+    owner.post(f"/api/tools/{button['tool']}", json={"input": button["input"]})
+    assert "To do" not in {tile["title"] for tile in owner.get("/api/dashboard").json()["tiles"]}
+
+
+# Voice
+
+
+class FakeSpeech:
+    """Hears what the samples spell, and speaks in silence."""
+
+    def __init__(self) -> None:
+        self.spoken: list[str] = []
+
+    def transcribe(self, audio: Audio) -> str:
+        return audio.samples.decode().strip()
+
+    def speak(self, text: str) -> Audio:
+        self.spoken.append(text)
+        return Audio(b"\0\0" * 10, 22050)
+
+
+@pytest.fixture
+def speech() -> FakeSpeech:
+    return FakeSpeech()
+
+
+@pytest.fixture
+def talker(tmp_path: Path, clock: FakeClock, speech: FakeSpeech) -> TestClient:
+    modules = Modules(Settings(data_dir=tmp_path / "data"), clock, MODULES)
+    modules.migrate()
+    router = Router(modules.database, clock)
+    client = TestClient(create_app(modules, KEY, router, lambda: speech), base_url=HOME)
+    client.post("/api/login", json={"key": KEY})
+    return client
+
+
+def hear(client: TestClient, words: str, *, following: str = "false") -> object:
+    content = words.encode()
+    answer = client.post(
+        f"/api/voice/heard?rate=16000&following={following}",
+        content=content + b" " * (len(content) % 2),
+        headers={"Content-Type": "audio/l16"},
+    )
+    assert answer.status_code == 200, answer.text
+    return answer.json()["said"]
+
+
+def test_only_what_is_meant_for_page_counts(talker: TestClient) -> None:
+    assert talker.post("/api/voice", json={}).status_code == 200
+    assert hear(talker, "Is anybody there?") is None
+    assert hear(talker, "Page, system status.") == "system status."
+    assert hear(talker, "Hey Paige!") == ""
+    assert hear(talker, "And tomorrow?", following="true") == "And tomorrow?"
+    assert hear(talker, " ", following="true") is None
+
+
+def test_it_reads_out_the_latest_answer_and_its_own_messages(
+    talker: TestClient, speech: FakeSpeech
+) -> None:
+    assert talker.get("/api/voice/speech").status_code == 404
+    talker.post("/api/chat", json={"text": "say Welcome back", "key": "1"})
+    sound = talker.get("/api/voice/speech")
+    assert sound.headers["content-type"] == "audio/wav"
+    assert sound.content.startswith(b"RIFF")
+    talker.post("/api/tools/reminders_add", json={"input": {"text": "tea", "in_minutes": 1}})
+    assert talker.get("/api/voice/speech?notice=1").status_code == 404
+    assert speech.spoken == ["Welcome back."]
+
+
+@pytest.mark.parametrize(
+    ("path", "content", "kind", "status"),
+    [
+        ("rate=16000", b"ab", "text/plain", 403),
+        ("rate=16000", b"ab", "application/json", 400),
+        ("rate=16000", b"abc", "audio/l16", 400),
+        ("rate=16000", b"", "audio/l16", 400),
+        ("rate=5", b"ab", "audio/l16", 400),
+        ("rate=x", b"ab", "audio/l16", 400),
+        ("rate=16000", b"a" * (LARGEST_RECORDING + 2), "audio/l16", 413),
+    ],
+)
+def test_odd_recordings(
+    talker: TestClient, path: str, content: bytes, kind: str, status: int
+) -> None:
+    headers = {"Content-Type": kind}
+    answer = talker.post(f"/api/voice/heard?{path}", content=content, headers=headers)
+    assert answer.status_code == status
+
+
+def test_voice_needs_the_owner_and_the_models(visitor: TestClient, owner: TestClient) -> None:
+    answer = owner.post("/api/voice", json={})
+    assert (answer.status_code, answer.json()["code"]) == (400, "speech_missing")
+    owner.post("/api/logout", json={})
+    assert visitor.get("/api/voice/speech").status_code == 401
+    assert visitor.post("/api/voice", json={}).status_code == 401
+
+
+def test_an_approval_is_read_out_and_waits_for_a_click() -> None:
+    chat = ChatView([], False, "", Approval("1", "Delete the tea."), 0)
+    assert latest_answer(chat) == "I need your approval on the screen. Delete the tea."

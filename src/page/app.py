@@ -26,15 +26,65 @@ def _load_calendar() -> Register:
     return register_with_icloud
 
 
+def _load_world() -> Register:
+    """The world module, reading from the internet."""
+    from page.adapters.internet.world import OnlineWorld
+    from page.modules.world import register
+
+    def register_with_internet(registry: Registry) -> None:
+        register(registry, OnlineWorld())
+
+    return register_with_internet
+
+
+def _load_machine() -> Register:
+    """The machine module, looking at this computer."""
+    from page.adapters.machine.local import LocalMachine
+    from page.modules.machine import register
+
+    def register_with_machine(registry: Registry) -> None:
+        register(registry, LocalMachine(registry.context.settings.data_dir))
+
+    return register_with_machine
+
+
+def _load_actions() -> Register:
+    """The actions module, starting programs on this computer."""
+    from page.adapters.machine.local import LocalStarter
+    from page.modules.actions import register
+
+    def register_with_starter(registry: Registry) -> None:
+        register(registry, LocalStarter())
+
+    return register_with_starter
+
+
+def _load_projects() -> Register:
+    """The projects module, with agents that can read the web."""
+    from page.adapters.internet.web import OnlineWeb
+    from page.modules.projects import register
+
+    def register_with_web(registry: Registry) -> None:
+        register(registry, OnlineWeb(registry.context.settings.data_dir))
+
+    return register_with_web
+
+
 # One line per module: the name of its folder in page/modules.
 MODULES: tuple[ModuleSource, ...] = (
     ModuleSource("calendar", _load_calendar),
     installed("briefing"),
+    installed("memory"),
+    ModuleSource("world", _load_world),
+    ModuleSource("machine", _load_machine),
+    ModuleSource("actions", _load_actions),
     installed("reminders"),
     installed("ideas"),
     installed("brainstorm"),
     installed("advisor"),
-    installed("projects"),
+    installed("protocols"),
+    installed("initiative"),
+    ModuleSource("projects", _load_projects),
     installed("focus"),
     installed("discord"),
 )

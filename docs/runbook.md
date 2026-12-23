@@ -31,6 +31,64 @@ The page answers only on the machine it runs on. Never open its port to the inte
 another name, through a private network that forwards to this port, list that name in
 `PAGE_WEB_HOSTS`.
 
+## Use the dashboard
+
+Open `http://127.0.0.1:8765/dashboard` and sign in with the same key. The buttons at the bottom are your
+protocols and actions. `PAGE_ADDRESS` sets how P.A.G.E addresses you now and then, such as "boss".
+
+Tell it where you are with "my place is ...", or there is no weather.
+
+To talk to it, install the speech models once and restart `page web`:
+
+```sh
+uv sync --locked --no-dev --extra discord --extra speech
+page discord --download-speech    # about 130 MB. Needs no Discord account
+```
+
+Then press "Voice", allow the microphone and say "Page, system status". For eight seconds after an answer,
+a reply needs no "Page". Browsers allow the microphone only at `127.0.0.1` or over HTTPS. Whoever is near
+the microphone can speak to P.A.G.E, so switch the voice off when others are around.
+
+## Protocols and speaking first
+
+"Show my protocols" lists them. Say or press a name to run one. To add one, write
+"new protocol movie night: leave me alone for 3 hours; say Enjoy". Every step is a sentence that works
+without a model.
+
+P.A.G.E speaks up when something matters, but not between 22:00 and 7:30. Change that with "quiet hours from
+23:00 to 8:00". "Leave me alone for 2 hours" and "you can talk again" work at any time. To end it for
+good, run `page module off initiative`.
+
+## Memory
+
+It remembers everyday things by itself and shows them on the dashboard for a day, with an Undo button.
+"Forget that" takes back the last one. To read all of it, run `page memory export /path/to/new/folder`.
+
+## Follow a long job
+
+P.A.G.E can follow any program that writes its progress into a log file:
+
+```sh
+page machine watch "bridge model" --file /path/to/run.log --pattern "step (\d+)" --total 5000
+page machine jobs
+page machine unwatch "bridge model"
+```
+
+The brackets in the pattern mark the number that grows. `--done "text"` names a line that means the end, if
+reaching the total does not. "How are my jobs" asks for it in the chat. You get a message when a job
+finishes, or when its log has been silent for 30 minutes.
+
+## Let it start programs
+
+```sh
+page actions example    # writes actions.json into the data folder
+page actions check      # shows what is in it
+```
+
+Edit the file. Each action has a `name`, the program with its arguments in `run`, and optionally `says` and
+`"ask": true` to be asked each time. The examples are for P.A.G.E in WSL on a Windows laptop. P.A.G.E
+runs programs on the machine where `page web` runs, and on no other.
+
 ## Use a local model
 
 Without a model, only typed commands work. To add one:
@@ -71,6 +129,13 @@ a business plan, or use the Projects card. A message appears when the draft is r
 page say "what are my agents doing"
 page projects export "tea shop" /path/to/new/folder    # copies the files out of the database
 ```
+
+Without more, agents have no internet access. For research, create a free key at
+[Tavily](https://app.tavily.com), run `page search-key`, paste the key and restart `page web`. The words of
+a search go to Tavily.
+
+For a role that is not there, describe it: "let a tax adviser who knows small companies look at this".
+"Which roles are there" lists them.
 
 Agents share the models with the chat, and take at most half of the free cloud quota of a day. With a
 local model, the chat is slower while one works. A private conversation cannot hand anything over.
@@ -171,6 +236,10 @@ the module to be off or removed, makes a backup first, and asks you to type the 
 page backup /path/to/backups
 ```
 
+"Make a backup" in the chat, and the good night protocol, write to `backups` in the data folder. That
+protects against mistakes, not against a broken disk, so copy them elsewhere now and then, and delete
+old ones.
+
 This is safe while P.A.G.E is running. Do not copy `page.sqlite3` by hand: recent writes can be in a
 separate `-wal` file. Backups contain private data and are not encrypted.
 
@@ -196,6 +265,10 @@ To rehearse, set `PAGE_DATA_DIR` to an empty folder and restore there.
 | Discord refused the bot token | Reset the token in the Developer Portal, and store it with `--set-token` |
 | The bot is online but silent | Compare `PAGE_DISCORD_OWNER_ID` with your user ID. On the server, mention the bot |
 | It joins a call but hears nothing | Look for `discord.decrypt` in the log. Leave the call and ask it to join again |
+| There is no voice, or "To add a voice, run ..." | Install the speech models, see "Use the dashboard" |
+| The browser gave me no microphone | Allow it in the browser, and open the page at `127.0.0.1` |
+| ... has a mistake at ... Nothing can run | Correct `actions.json`, then run `page actions check` |
+| The search service refused the key | Run `page search-key` again, then restart `page web` |
 | Port ... is taken | `page web` is already running, or set another `PAGE_WEB_PORT` |
 | Ollama cannot be reached | Ollama is not running, or `PAGE_OLLAMA_URL` is wrong |
 | Ollama does not have the model | Download it with `ollama pull`, or correct `PAGE_OLLAMA_MODEL` |

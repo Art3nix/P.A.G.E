@@ -6,11 +6,11 @@ from datetime import datetime
 from page.core.clock import from_storage, to_storage
 from page.core.db import Database
 from page.modules.projects.models import (
-    AgentName,
     FileInfo,
     Project,
     ProjectFile,
     ProjectSummary,
+    Role,
     Task,
     TaskStatus,
     TaskView,
@@ -150,12 +150,32 @@ class SqliteProjects:
         with self._database.write() as connection:
             connection.execute("DELETE FROM projects_files WHERE id = ?", (file_id,))
 
+    # Roles
+
+    def roles(self) -> list[Role]:
+        with self._database.read() as connection:
+            rows = connection.execute("SELECT name, description FROM projects_roles ORDER BY name")
+            return [Role(**dict(row)) for row in rows]
+
+    def add_role(self, name: str, description: str, now: datetime) -> bool:
+        with self._database.write() as connection:
+            cursor = connection.execute(
+                "INSERT INTO projects_roles (name, description, created_at) VALUES (?, ?, ?)"
+                " ON CONFLICT (name) DO NOTHING",
+                (name, description, to_storage(now)),
+            )
+            return cursor.rowcount == 1
+
+    def delete_role(self, name: str) -> None:
+        with self._database.write() as connection:
+            connection.execute("DELETE FROM projects_roles WHERE name = ?", (name,))
+
     # Tasks
 
     def add_task(
         self,
         project_id: int,
-        agent: AgentName,
+        agent: str,
         instructions: str,
         now: datetime,
         key: str | None,
@@ -174,7 +194,7 @@ class SqliteProjects:
                 "INSERT INTO projects_tasks"
                 " (project_id, agent, instructions, status, created_at, request_key)"
                 " VALUES (?, ?, ?, 'waiting', ?, ?)",
-                (project_id, agent.value, instructions, to_storage(now), key),
+                (project_id, agent, instructions, to_storage(now), key),
             )
             return cursor.lastrowid
 
@@ -230,7 +250,7 @@ class SqliteProjects:
             return Task(
                 id=row["id"],
                 project_id=row["project_id"],
-                agent=AgentName(row["agent"]),
+                agent=row["agent"],
                 instructions=row["instructions"],
                 attempts=row["attempts"],
             )
@@ -344,7 +364,7 @@ def _task_view(row: sqlite3.Row) -> TaskView:
     return TaskView(
         id=row["id"],
         project=row["project"],
-        agent=AgentName(row["agent"]),
+        agent=row["agent"],
         instructions=instructions,
         status=TaskStatus(row["status"]),
         step=row["step"],

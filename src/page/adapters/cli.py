@@ -8,6 +8,7 @@ import uuid
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from page.adapters.internet.web import save_search_key
 from page.adapters.models.gemini import save_key
 from page.adapters.web.access import replace_key, sign_in_key
 from page.adapters.web.server import HOST, serve
@@ -67,6 +68,7 @@ def _build_parser(modules: Modules) -> argparse.ArgumentParser:
     key = commands.add_parser("key", help="show the key for signing in to the web page")
     key.add_argument("--new", action="store_true", help="replace it, which signs everyone out")
     commands.add_parser("cloud-key", help="save the key for the cloud model; asks for it")
+    commands.add_parser("search-key", help="save the key for searching the web; asks for it")
     say = commands.add_parser("say", help="run a typed sentence, as on the web page")
     say.add_argument("words", nargs="+")
     commands.add_parser("doctor", help="check that everything is healthy; changes nothing")
@@ -108,7 +110,8 @@ def _dispatch(
         case "web":
             sign_in_key(modules.settings.data_dir)
             _print(f"Open http://{HOST}:{modules.settings.web_port} and sign in with `page key`.")
-            serve(modules, router)
+            _print(f"The dashboard is at http://{HOST}:{modules.settings.web_port}/dashboard")
+            serve(modules, router, lambda: _open_speech(modules))
         case "discord":
             _discord(options, modules, router, sources)
         case "key":
@@ -117,6 +120,9 @@ def _dispatch(
         case "cloud-key":
             save_key(modules.settings.data_dir, _ask_secret("Gemini key: "))
             _print("Saved. Restart P.A.G.E to use it.")
+        case "search-key":
+            save_search_key(modules.settings.data_dir, _ask_secret("Tavily key: "))
+            _print("Saved. The agents can search the web now.")
         case "say":
             return _say(" ".join(options.words), modules, router)
         case "doctor":
@@ -174,14 +180,20 @@ def _discord(
 def _load_speech(modules: Modules) -> Speech | None:
     """Speech is optional. Without it, the bot reads and writes."""
     try:
-        from page.adapters.speech.local import LocalSpeech
-
-        return LocalSpeech(modules.settings.data_dir)
-    except ImportError:
-        _print("No voice: run `uv sync --extra discord --extra speech` to add it.")
+        return _open_speech(modules)
     except PageError as error:
         _print(f"No voice: {error.message}")
     return None
+
+
+def _open_speech(modules: Modules) -> Speech:
+    try:
+        from page.adapters.speech.local import LocalSpeech
+    except ImportError:
+        raise PageError(
+            "not_installed", "To add a voice, run `uv sync --extra discord --extra speech`."
+        ) from None
+    return LocalSpeech(modules.settings.data_dir)
 
 
 def _say(text: str, modules: Modules, router: Router) -> int:

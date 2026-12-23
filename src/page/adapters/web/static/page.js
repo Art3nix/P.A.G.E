@@ -1,32 +1,10 @@
 // The page itself: signing in, the chat, module switches and the panels of the modules.
 
+import { PageError, call, newKey, onSignedOut } from "/connection.js";
+
 const $ = (id) => document.getElementById(id);
 const panels = new Map();
 let timezone = "UTC";
-
-class PageError extends Error {
-  constructor(code, message) {
-    super(message);
-    this.code = code;
-  }
-}
-
-async function call(path, body) {
-  let response;
-  try {
-    response = await fetch(path, body === undefined ? {} : {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-  } catch {
-    throw new PageError("offline", "P.A.G.E cannot be reached.");
-  }
-  const answer = await response.json().catch(() => null);
-  if (response.ok && answer !== null) return answer;
-  if (response.status === 401) showLogin();
-  throw new PageError(answer?.code ?? "crashed", answer?.message ?? "Something went wrong.");
-}
 
 function say(text) {
   $("notice").textContent = text;
@@ -294,7 +272,7 @@ $("say").addEventListener("submit", async (event) => {
   if (field.value !== unsent.text) {
     unsent = {
       text: field.value,
-      key: crypto.getRandomValues(new Uint32Array(4)).join("-"),
+      key: newKey(),
     };
   }
   say("");
@@ -329,6 +307,7 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden && !$("app").hidden) load().catch(fail);
 });
 
+onSignedOut(showLogin);
 load().catch((error) => {
   if (error.code !== "not_signed_in") fail(error);
 });

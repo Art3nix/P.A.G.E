@@ -17,8 +17,9 @@ import aiohttp
 import discord
 
 from page.adapters.discord.conversation import Answer, Conversation, run_now
-from page.adapters.discord.text import addressed, for_speech, literally, split_message
+from page.adapters.discord.text import LONGEST_MESSAGE, literally
 from page.adapters.discord.voice import CallSound, ListeningClient, OwnerEar
+from page.adapters.speech.text import addressed, for_speech, split_message
 from page.core.chat import MAX_MESSAGE, Approval, Chat, Line, Who
 from page.core.errors import PageError
 from page.core.instant import InstantRoute
@@ -27,6 +28,7 @@ from page.core.modules import Modules, State
 from page.core.ports import Audio, Speech
 from page.core.router import Router
 from page.core.runner import ToolRunner
+from page.core.transcript import StoredTranscript
 
 CHANNEL = "discord"
 """The name of this channel in the outbox, and of the module that switches the bot on and off."""
@@ -226,7 +228,7 @@ class Bot(discord.Client):
             return _problem(f"Something went wrong ({type(error).__name__}). See the log.")
 
     async def _send(self, place: _Place, text: str) -> None:
-        for part in split_message(text):
+        for part in split_message(text, LONGEST_MESSAGE):
             await place.send(part, suppress_embeds=True)
 
     async def _ask_approval(self, place: _Place, approval: Approval) -> None:
@@ -240,7 +242,7 @@ class Bot(discord.Client):
                 discord.ui.Button(label=label, style=style, custom_id=f"{prefix}{approval.id}")
             )
         effect = literally(approval.effect)
-        parts = split_message(f"**This needs your approval:**\n{effect}")
+        parts = split_message(f"**This needs your approval:**\n{effect}", LONGEST_MESSAGE)
         for part in parts[:-1]:
             await place.send(part, suppress_embeds=True)
         await place.send(parts[-1], view=view, suppress_embeds=True)
@@ -259,7 +261,7 @@ class Bot(discord.Client):
             return
         for notice in await asyncio.to_thread(self._modules.outbox.undelivered, CHANNEL):
             place = await self._owner()
-            for index, part in enumerate(split_message(notice.text)):
+            for index, part in enumerate(split_message(notice.text, LONGEST_MESSAGE)):
                 # Discord drops a repeat with the same nonce, in case marking it failed.
                 await place.send(part, nonce=f"notice-{notice.id}-{index}", suppress_embeds=True)
             await asyncio.to_thread(self._modules.outbox.mark_delivered, CHANNEL, notice.id)
@@ -357,7 +359,7 @@ class Bot(discord.Client):
     async def _speak(self, text: str) -> None:
         """Say something, but only if nobody else is there to hear it."""
         call = self._call()
-        words = for_speech(text)
+        words = for_speech(text, "in our messages")
         if call is None or self._speech is None or not words or not self._is_alone(call):
             return
         with logged_action("discord.speak"):
@@ -391,7 +393,9 @@ def serve(
     if not modules.settings.discord_owner_id:
         raise PageError("owner_missing", "Set PAGE_DISCORD_OWNER_ID to your Discord user ID.")
     runner = ToolRunner(modules)
-    chat = Chat(modules, runner, InstantRoute(modules, runner), router, start=run_now)
+    transcript = StoredTranscript(modules.database, modules.clock, CHANNEL)
+    instant = InstantRoute(modules, runner)
+    chat = Chat(modules, runner, instant, router, start=run_now, transcript=transcript)
     conversation = Conversation(modules, chat)
 
     async def connect() -> None:

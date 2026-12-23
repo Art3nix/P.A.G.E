@@ -16,10 +16,10 @@ from zoneinfo import ZoneInfo
 from page.core.clock import to_local
 from page.core.errors import PageError
 from page.core.logging import log_failure, logged_action
-from page.core.ports import Clock, Notifier
+from page.core.ports import Clock, Notifier, WebReader
 from page.core.provider import ModelProvider, Stop
-from page.modules.projects.agents import run_agent
-from page.modules.projects.models import Project, ProjectFile, Task
+from page.modules.projects.agents import BUILT_IN_ROLES, run_agent
+from page.modules.projects.models import Project, ProjectFile, Role, Task
 
 TIME_LIMIT_SECONDS = 30 * 60
 """How long one task may take. A small model on an ordinary processor is slow."""
@@ -61,6 +61,8 @@ class Tasks(Protocol):
 
     def files(self, project_id: int) -> list[ProjectFile]: ...
 
+    def roles(self) -> list[Role]: ...
+
 
 class AgentWorker:
     def __init__(
@@ -70,6 +72,7 @@ class AgentWorker:
         clock: Clock,
         zone: ZoneInfo,
         notifier: Notifier,
+        web: WebReader | None = None,
         *,
         time_limit: float = TIME_LIMIT_SECONDS,
         check_every: float = _CHECK_SECONDS,
@@ -79,6 +82,7 @@ class AgentWorker:
         self._clock = clock
         self._zone = zone
         self._notifier = notifier
+        self._web = web
         self._time_limit = time_limit
         self._check_every = check_every
 
@@ -119,7 +123,7 @@ class AgentWorker:
         with _Watch(self._tasks, self._clock, task.id, worker, self._check_every) as watch:
             watch.end_after(self._time_limit)
             text = run_agent(
-                task.agent,
+                self._role(task.agent),
                 task.instructions,
                 project,
                 files,
@@ -127,6 +131,7 @@ class AgentWorker:
                 model,
                 watch.stop,
                 watch.note,
+                self._web,
             )
         if watch.timed_out:
             raise PageError("agent_slow", "The agent took too long and was stopped.")
@@ -135,6 +140,12 @@ class AgentWorker:
         name = self._tasks.finish(task.id, worker, _title(text, task), text, self._clock.now())
         if name is not None:
             self._tell(task, f"The {task.agent} finished a draft in {project.name}: {name}")
+
+    def _role(self, name: str) -> Role:
+        for role in (*BUILT_IN_ROLES, *self._tasks.roles()):
+            if role.name == name:
+                return role
+        return Role(name=name, description=f"You are a {name}.")  # Deleted in the meantime.
 
 
 class _Watch:
