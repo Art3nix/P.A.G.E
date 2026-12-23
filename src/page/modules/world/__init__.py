@@ -24,5 +24,5 @@ def register(registry: Registry, source: WorldSource) -> None:
     registry.add_job(Job("world_update", service.update, every=UPDATE_EVERY))
     registry.add_section("Weather", service.weather_lines)
     registry.add_section("News", service.news_lines)
-    registry.add_signals(service.signals)
+    registry.add_signals(service.signals, {"weather": "ice, storm or thunder is coming"})
     registry.add_tile(service.tile)

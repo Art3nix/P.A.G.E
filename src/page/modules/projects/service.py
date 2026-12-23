@@ -334,14 +334,26 @@ class ProjectService:
         ]
 
     def signals(self) -> list[Signal]:
-        """Drafts that have been waiting for a while."""
+        """New drafts, for schedules only, and drafts that have been waiting for a while."""
         now = self._clock.now()
-        return [
+        tasks = self._store.tasks(_SHOWN_TASKS)
+        finished = [
+            # The owner gets a message about it from the worker already.
+            Signal(
+                f"draft-{task.id}",
+                f"The {task.agent} finished {task.file} in {task.project}.",
+                event="draft",
+                silent=True,
+            )
+            for task in tasks
+            if task.finished_at is not None and task.file is not None
+        ]
+        return finished + [
             Signal(
                 f"unread-{task.id}",
                 f"The draft {task.file} in {task.project} is still waiting for you.",
             )
-            for task in self._store.tasks(_SHOWN_TASKS)
+            for task in tasks
             if task.finished_at is not None
             and task.file is not None
             and now - task.finished_at > FORGOTTEN_AFTER

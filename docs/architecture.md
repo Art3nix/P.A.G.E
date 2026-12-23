@@ -43,6 +43,7 @@ flowchart TD
     projects[projects and their agents]
     memory[memory] & world[world: weather, news] & computer[machine: status, long jobs]
     actions[actions] & protocols[protocols] & initiative[initiative: speaks first]
+    schedules[schedules: does things by itself]
     calls[discord: join or leave a call]
   end
   file[(page.sqlite3)]
@@ -62,7 +63,7 @@ flowchart TD
   web --> chat & runner & speech
   chat --> transcript
   transcript --> db
-  protocols -. sentences .-> instant
+  protocols & schedules -. sentences .-> instant
   chat --> instant
   chat --> runner
   chat --> router
@@ -370,7 +371,10 @@ flowchart LR
   jobs --> initiative[initiative: every minute]
   signals[signals of all modules: ice, a finished job, a meeting soon] --> initiative
   initiative -- new, and not a quiet hour --> notifier
+  jobs --> schedules[schedules: every 30 seconds]
+  signals --> schedules
   job --> notifier[notifier of that module]
+  schedules --> notifier
   notifier --> outbox[(outbox: core_notices)]
   outbox --> page[web page]
   outbox --> discord[Discord]
@@ -705,7 +709,7 @@ It sends only requests that read, and sends the password only to addresses of iC
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `Modules` | Loads every module on its own and gives access to those that work. `all` lists them, `tool` and `command` find something by name, `migrate`, `switch` and `purge` change things, `leftovers` finds data of removed modules, `refresh` notices changes by another process, and `guidance`, `recall`, `sections`, `tiles`, `signals` and `shortcuts` collect what modules add. `back_up` makes a backup for them | Everything outside modules |
+| `Modules` | Loads every module on its own and gives access to those that work. `all` lists them, `tool` and `command` find something by name, `migrate`, `switch` and `purge` change things, `leftovers` finds data of removed modules, `refresh` notices changes by another process, and `guidance`, `recall`, `sections`, `tiles`, `signals`, `events` and `shortcuts` collect what modules add. `back_up` makes a backup for them | Everything outside modules |
 | `ModuleSource` | A module's name and how to import it | `app`, tests |
 | `installed` | The source of a module in `src/page/modules/` | `app` |
 | `Module` | One module with its state, its registry and the reason if it failed | `cli`, `web`, `doctor` |
@@ -719,11 +723,11 @@ It sends only requests that read, and sends the password only to addresses of iC
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `Registry` | Collects what one module adds: `add_migrations`, `add_tool`, `add_phrase`, `add_command`, `add_job`, `add_guidance`, `add_recall`, `add_section`, `add_tile`, `add_signals`, `add_shortcuts`, `set_topic` and `set_panel` | Modules, `Modules` |
-| `Context` | What a module builds its service from: settings, clock, a database locked to its tables, its notifier, all briefing sections and signals, the typed sentences, a way to make a backup, and a model if there is one | Modules |
+| `Context` | What a module builds its service from: settings, clock, a database locked to its tables, its notifier, all briefing sections and signals, the kinds of events, the typed sentences, a way to make a backup, and a model if there is one | Modules |
 | `Guidance` | Instructions for the chat model, and whether the conversation needs a strong model or must stay private. `Modules` adds which module says so | Modules, `chat` |
 | `Section` | One module's part of the briefing | Modules |
 | `Tile`, `Row`, `Button`, `Place` | One module's part of the dashboard: rows of facts, perhaps with a button, on the side about the owner or about the world | Modules, `server` |
-| `Signal` | Something the owner may want to hear about unasked. The same key is told once. An urgent one also comes in quiet hours | Modules, `initiative` |
+| `Signal` | Something the owner may want to hear about unasked. The same key is told once. An urgent one also comes in quiet hours. With an `event` name, schedules can wait for it, and a `silent` one is only for them | Modules, `initiative`, `schedules` |
 | `Shortcut`, `ShortcutSource` | A name that runs a tool, such as "good night", and how the result is worded | `protocols`, `actions`, `InstantRoute` |
 | `Reply` | The answer to a typed sentence, and which tool ran | `InstantRoute`, `chat` |
 | `Sentences` | The interface for running typed sentences | `protocols`; implemented by `InstantRoute` |
@@ -1391,7 +1395,7 @@ cancel its task first.
 | `projects_rename_file` | Renames a file. A `/` in the name puts it in a folder | None | add |
 | `projects_keep_file` | Accepts a draft as a normal file | None | add |
 | `projects_delete_file` | Deletes a file | None | needs approval |
-| `projects_delegate` | Hands a task to an agent | None | add |
+| `projects_delegate` | Hands a task to an agent | "let the researcher work in tea shop on new competitors" | add |
 | `projects_agents` | Shows the latest tasks of all projects | "what are my agents doing" | read |
 | `projects_cancel` | Stops a task | None | add |
 | `projects_roles` | Lists the roles | "which roles are there" | read |
@@ -1863,6 +1867,82 @@ flowchart TD
 | `SqliteTold` | Reads and writes both tables | `register` |
 
 ### `modules/initiative/tools.py`: tools and sentences
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_tools` | Adds the tools and sentences above to the registry | `register` |
+
+## Module: schedules
+
+P.A.G.E does things by itself: a protocol every weekday at 7:30, a researcher every Monday, or a backup
+whenever a long calculation is done.
+
+```mermaid
+flowchart LR
+  job[job: every 30 seconds] --> due{a time has come?}
+  job --> event{an event happened?}
+  signals[signals of all modules] --> event
+  due -- yes --> sentence[run the sentence through core/instant]
+  event -- "new, and the words fit" --> sentence
+  sentence --> tools[tools of other modules]
+  tools --> message[the answer, as a message]
+```
+
+What runs is one sentence that works without a model, the same kind as a step of a protocol. So a schedule
+uses no quota, can do nothing that needs approval, and works with every module without knowing it. For an
+agent, there is the sentence "let the researcher work in PROJECT on TASK".
+
+| Tool | What it does | Example sentence | Access |
+| --- | --- | --- | --- |
+| `schedules_add` | Runs a sentence at a time, every day, on some days or once | "run good morning every weekday at 7:30" | add |
+| `schedules_add_trigger` | Runs a sentence whenever an event happens, perhaps only if its message contains some words | None: ask in your own words | add |
+| `schedules_events` | Lists the events to wait for | None | read |
+| `schedules_list` | Lists all schedules | "show my schedules" | read |
+| `schedules_switch` | Pauses one, or lets it go on | "pause schedule 2", "resume schedule 2" | add |
+| `schedules_delete` | Deletes one | None, on purpose | needs approval |
+
+| Event | When | From |
+| --- | --- | --- |
+| `calendar.soon` | An event starts soon | calendar |
+| `machine.done`, `machine.stuck` | A long job has finished, or may be stuck | machine |
+| `projects.draft` | An agent has finished a draft | projects |
+| `world.weather` | Ice, storm or thunder is coming | world |
+
+- **Times** are the owner's local ones, also after the clocks change. If P.A.G.E was off, a schedule still
+  runs up to 4 hours late, and is skipped after that.
+- **Quiet hours do not hold it back,** because the owner chose the time.
+- **Events** that were there before the schedule, or during a pause, do not count.
+- **Tables:** `schedules_items`, and `schedules_seen` for the events it has reacted to.
+- **Dashboard:** what runs within a day.
+- **Other modules it uses:** none by name. It gets sentences, signals and events from the core.
+
+### `modules/schedules/models.py`: shapes
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `AddSchedule`, `AddTrigger`, `ChosenSchedule`, `SwitchSchedule`, `ListSchedules`, `NoInput` | The inputs of the tools | `tools`, `service` |
+| `Every` | On which days: `ONCE`, `DAY`, `WEEKDAY`, `WEEKEND` or one day of the week | All files here |
+| `Switch` | `PAUSE` or `RESUME` | `SwitchSchedule` |
+| `Schedule` | A schedule as stored, with either a time or an event | `service`, `repository` |
+| `ScheduleView`, `ScheduleList`, `EventView`, `EventList`, `Deleted` | The results | `service`, `tools` |
+| `HIDDEN`, `A_CLOCK_TIME` | What stands for a private sentence, and how a time of day looks | `service`, `tools` |
+
+### `modules/schedules/service.py`: the logic
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `ScheduleService` | One method per tool: `add`, `add_trigger`, `events`, `overview`, `switch` and `delete`, plus `describe_delete` for the approval question. `run_due` is the job, and `tile` is for the dashboard | `tools`, `register` |
+| `Schedules` | The interface of where schedules are kept | `ScheduleService` |
+| `STILL_USEFUL`, `REMEMBER`, `MOST_SCHEDULES` | How late one may run, how long events are remembered, and how many there can be | This file |
+| `ADDING` | The tools that a schedule must not run, so that none can add another | This file |
+
+### `modules/schedules/repository.py`: the tables
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `SqliteSchedules` | Reads and writes both tables. A change is saved only if the schedule is still as it was read | `register` |
+
+### `modules/schedules/tools.py`: tools and sentences
 
 | Name | What it does | Used by |
 | --- | --- | --- |

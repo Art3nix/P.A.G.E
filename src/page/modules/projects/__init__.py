@@ -32,6 +32,6 @@ def register(registry: Registry, web: WebReader | None = None) -> None:
     add_command(registry, service)
     registry.add_job(Job("projects_work", worker.work, timedelta(seconds=5)))
     registry.add_section("Projects", service.briefing)
-    registry.add_signals(service.signals)
+    registry.add_signals(service.signals, {"draft": "an agent has finished a draft"})
     registry.add_tile(service.tile)
     registry.set_panel(folder / "panel.js")

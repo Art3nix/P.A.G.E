@@ -221,8 +221,24 @@ class Modules:
                 except Exception as error:
                     log_failure("module.signals", type(error).__name__)
                     continue
-                found += [replace(item, key=f"{registry.module}.{item.key}") for item in signals]
+                name = registry.module
+                found += [
+                    replace(
+                        item,
+                        key=f"{name}.{item.key}",
+                        event=f"{name}.{item.event}" if item.event else "",
+                    )
+                    for item in signals
+                ]
         return found
+
+    def events(self) -> dict[str, str]:
+        """The kinds of events that schedules can wait for, with what each means."""
+        return {
+            f"{registry.module}.{name}": text
+            for registry in self.active
+            for name, text in registry.events.items()
+        }
 
     def shortcuts(self) -> list[tuple[Shortcut, ShortcutSource]]:
         """The names that the owner can use now."""
@@ -348,6 +364,7 @@ class Modules:
                 self.sections,
                 self.model,
                 self.signals,
+                self.events,
                 lambda: self.sentences,
                 self.back_up,
             )
