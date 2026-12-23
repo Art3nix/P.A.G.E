@@ -1,4 +1,4 @@
-// The page itself: signing in, typed commands, module switches and the panels of the modules.
+// The page itself: signing in, the chat, module switches and the panels of the modules.
 
 const $ = (id) => document.getElementById(id);
 const panels = new Map();
@@ -72,6 +72,7 @@ function showLogin() {
 
 async function load() {
   await show(await call("/api/state"));
+  await loadChat();
 }
 
 async function show(state) {
@@ -79,6 +80,7 @@ async function show(state) {
   $("app").hidden = false;
   $("logout").hidden = false;
   timezone = state.timezone;
+  $("model").textContent = state.model ?? "typed commands only";
   $("examples").replaceChildren(...state.examples.map(exampleButton));
   $("modules").replaceChildren(...state.modules.map(moduleRow));
   const wanted = new Set(state.modules.filter((item) => item.panel).map((item) => item.name));
@@ -161,12 +163,64 @@ async function refreshPanels() {
   }
 }
 
-function addLine(who, text) {
-  const line = document.createElement("p");
-  line.className = who;
-  line.textContent = text;
-  $("talk").append(line);
-  line.scrollIntoView({ block: "nearest" });
+const POLL_MS = 700;
+let shownChat = "";
+let changes = 0;
+let polling = null;
+
+function chatLine(line) {
+  const item = document.createElement("p");
+  item.className = `line ${line.who}`;
+  item.textContent = line.text;
+  if (line.route) {
+    const route = document.createElement("small");
+    route.textContent = line.route;
+    item.append(route);
+  }
+  return item;
+}
+
+function showChat(chat) {
+  clearTimeout(polling);
+  if (chat.busy) polling = setTimeout(() => loadChat().catch(chatFailed), POLL_MS);
+  $("send").hidden = chat.busy;
+  $("stop").hidden = !chat.busy;
+  $("ask").hidden = !chat.approval;
+  if (chat.approval) {
+    $("ask").dataset.id = chat.approval.id;
+    $("ask-text").textContent = chat.approval.effect;
+  }
+  const text = JSON.stringify([chat.lines, chat.partial, chat.busy]);
+  if (text !== shownChat) {
+    shownChat = text;
+    const lines = chat.lines.map(chatLine);
+    if (chat.busy) lines.push(chatLine({ who: "page waiting", text: chat.partial || "Thinking..." }));
+    $("talk").replaceChildren(...lines);
+    $("talk").scrollTop = $("talk").scrollHeight;
+  }
+  if (chat.changes !== changes) {
+    changes = chat.changes;
+    refreshPanels();
+  }
+}
+
+async function loadChat() {
+  showChat(await call("/api/chat"));
+}
+
+// The answer goes on without this page, so keep asking until it can be reached again.
+function chatFailed(error) {
+  fail(error);
+  if (error.code !== "not_signed_in") {
+    polling = setTimeout(() => loadChat().then(() => say("")).catch(chatFailed), 5 * POLL_MS);
+  }
+}
+
+function decide(approved) {
+  call("/api/chat/approval", { id: $("ask").dataset.id, approved }).then(showChat).catch((error) => {
+    fail(error);
+    loadChat().catch(fail);
+  });
 }
 
 $("login").addEventListener("submit", async (event) => {
@@ -186,21 +240,32 @@ $("logout").addEventListener("click", () => {
   call("/api/logout", {}).then(() => location.reload()).catch(fail);
 });
 
+// Kept until the message arrives, so sending it again after a lost answer does nothing twice.
+let unsent = { text: "", key: "" };
+
 $("say").addEventListener("submit", async (event) => {
   event.preventDefault();
   const field = event.target.elements.text;
-  const text = field.value;
-  field.value = "";
-  addLine("me", text);
+  if (field.value !== unsent.text) {
+    unsent = {
+      text: field.value,
+      key: crypto.getRandomValues(new Uint32Array(4)).join("-"),
+    };
+  }
+  say("");
   try {
-    const requestKey = crypto.getRandomValues(new Uint32Array(4)).join("-");
-    const reply = await call("/api/say", { text, request_key: requestKey });
-    addLine("page", reply.text);
-    if (reply.tool) await refreshPanels();
+    showChat(await call("/api/chat", unsent));
+    unsent = { text: "", key: "" };
+    field.value = "";
   } catch (error) {
-    addLine("page", error.message);
+    fail(error);
   }
 });
+
+$("stop").addEventListener("click", () => call("/api/chat/stop", {}).then(showChat).catch(fail));
+$("clear").addEventListener("click", () => call("/api/chat/clear", {}).then(showChat).catch(fail));
+$("ask-yes").addEventListener("click", () => decide(true));
+$("ask-no").addEventListener("click", () => decide(false));
 
 document.addEventListener("visibilitychange", () => {
   // Another device may have changed something while this one was in a pocket.

@@ -14,13 +14,14 @@ flowchart TD
   subgraph adapters [adapters: the outside world]
     cli[cli: the page command]
     web[web: server and page]
-    models[model providers]:::later
+    models[models: Ollama]
     discord[messages and calls]:::later
   end
   webpage --> web
   app[app: lists the modules]
   subgraph core [core: shared building blocks]
     instant[instant: typed sentences]
+    chat[chat: the conversation and its tool loop]
     router[router: picks a model]:::later
     runner[runner: runs a tool]
     loader[modules: loads each module on its own]
@@ -32,12 +33,15 @@ flowchart TD
     thinking[thinking partner]:::later
   end
   file[(page.sqlite3)]
+  ollama[(Ollama, a separate program)]
+  models --> ollama
   cli --> app
   cli --> web
-  web --> instant & runner
-  web -.-> router
-  router -.-> models
-  router -.-> runner
+  web --> chat & runner
+  chat --> instant
+  chat --> runner
+  chat --> models
+  chat -.-> router
   instant --> runner
   runner --> loader
   app --> loader
@@ -68,6 +72,7 @@ This is "focus on tea for 25 minutes", typed on the web page. No model is involv
 sequenceDiagram
   actor Owner
   participant web as adapters/web/server
+  participant chat as core/chat
   participant instant as core/instant
   participant runner as core/runner
   participant service as focus/service
@@ -75,7 +80,8 @@ sequenceDiagram
   participant db as core/db
   Owner->>web: focus on tea for 25 minutes
   web->>web: signed in? sent by our page?
-  web->>instant: answer(sentence)
+  web->>chat: send(sentence)
+  chat->>instant: answer(sentence)
   instant->>instant: match the patterns of every module that is on
   instant->>runner: run("focus_start", task: tea, minutes: 25)
   runner->>runner: check the input, the approval, and log
@@ -83,15 +89,57 @@ sequenceDiagram
   service->>repository: add
   repository->>db: write (one transaction, focus tables only)
   service-->>instant: the session
-  instant-->>web: "Focusing on tea for 25 minutes."
+  instant-->>chat: "Focusing on tea for 25 minutes."
+  chat-->>web: the conversation, with the answer marked "instant"
   web-->>Owner: the answer
 ```
 
-A button on the page skips `instant` and goes straight to `runner`. A sentence that matches nothing
-gets "I don't understand that yet"; a later step gives those to a model.
+A button on the page skips the chat and goes straight to `runner`.
 
 If something expected goes wrong, any layer raises `PageError`. The page or the command shows its
 message, and the log gets only the error code.
+
+## What happens when no pattern matches
+
+This is "kick off a quick 25 on tea". Now a model has to work out what was meant.
+
+```mermaid
+sequenceDiagram
+  actor Owner
+  participant web as adapters/web/server
+  participant chat as core/chat
+  participant model as adapters/models/ollama
+  participant runner as core/runner
+  Owner->>web: kick off a quick 25 on tea
+  web->>chat: send
+  chat-->>web: busy
+  Note over web: the page asks for news every 0.7 seconds
+  loop until the model answers in words, at most 6 times
+    chat->>model: the conversation and the tools that are on
+    model-->>chat: use focus_start with task tea, minutes 25
+    chat->>runner: run
+    alt fine
+      runner-->>chat: the result
+    else needs approval
+      runner-->>chat: exactly what it would do
+      chat-->>web: wait for the owner
+      Owner->>web: Approve or Cancel
+    end
+  end
+  model-->>chat: "Started 25 minutes."
+  chat-->>web: the answer, marked with the model's name
+```
+
+The model only asks. These limits are in the code, not in the instructions to the model:
+
+- It can use only the tools of modules that are on, and `runner` checks every input.
+- A tool that needs approval waits. Only the button approves it, and it runs exactly what was shown.
+  Typing "yes" does not count, and neither does anything the model writes.
+- The same call twice in one answer does its work once, if the tool takes a request key.
+- It is stopped after 6 rounds, 8 tools or 2 invalid calls, and by the Stop button.
+- The page lists every tool that ran, so a claim with no tool behind it stands out.
+
+The conversation is kept in memory only. It is gone after a restart, and it is never logged.
 
 ## How modules stay independent
 
@@ -153,7 +201,7 @@ moment.
 | --- | --- | --- |
 | `page web` | Runs the web page, for this machine only | `serve` |
 | `page key` | Shows the sign-in key of the web page. `--new` replaces it | `sign_in_key` |
-| `page say <sentence>` | Runs a typed sentence from a terminal | `InstantRoute.answer` |
+| `page say <sentence>` | Sends one message from a terminal and prints the answer | `Chat` |
 | `page module list` | Shows every module and its state | `Modules.all` |
 | `page module on <name>`, `off <name>` | Switches a module, keeping its data | `Modules.switch` |
 | `page module purge <name> --backup <folder>` | Deletes the data of a module that is off or removed | `Modules.purge` |
@@ -166,11 +214,12 @@ The [runbook](runbook.md) shows when to use them.
 
 ## Files and functions
 
-### `app.py`: lists the modules
+### `app.py`: lists the modules and models
 
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `MODULES` | The installed modules, one line each | `cli` |
+| `build_provider` | Builds the model that the settings name, or none | `cli` |
 
 ### `adapters/cli.py`: the `page` command
 
@@ -186,7 +235,7 @@ It listens on this machine only. Reaching it from another device needs a private
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `serve` | Opens the port and runs until stopped | `cli` |
-| `create_app` | Builds the web application from the modules and the sign-in key | `serve`, tests |
+| `create_app` | Builds the web application from the modules, the sign-in key and the model | `serve`, tests |
 | `HOST` | The only address it listens on, `127.0.0.1` | `serve`, `cli` |
 | `TIME_LIMIT_SECONDS` | How long the page waits for one answer | This file |
 | `LARGEST_BODY` | The largest request it accepts | This file |
@@ -195,8 +244,11 @@ It listens on this machine only. Reaching it from another device needs a private
 | --- | --- | --- |
 | `GET /`, `/page.js`, `/page.css` | The page itself. The only part that needs no sign-in, apart from signing in | |
 | `POST /api/login`, `/api/logout` | Signs a browser in or out | `access.py` |
-| `GET /api/state` | The modules with their states, and example sentences | `Modules`, `InstantRoute` |
-| `POST /api/say` | Answers a typed sentence | `InstantRoute` |
+| `GET /api/state` | The modules with their states, example sentences and the model's name | `Modules`, `InstantRoute` |
+| `GET /api/chat` | The conversation so far, and whether an answer is on its way | `Chat.view` |
+| `POST /api/chat` | Takes a message from the owner | `Chat.send` |
+| `POST /api/chat/approval` | Approves or refuses the call that is waiting | `Chat.decide` |
+| `POST /api/chat/stop`, `/api/chat/clear` | Ends the current answer, or forgets the conversation | `Chat` |
 | `POST /api/tools/<name>` | Runs one tool. Answers 409 with the exact effect if it needs approval | `ToolRunner` |
 | `POST /api/modules/<name>` | Switches a module on or off | `Modules` |
 | `GET /modules/<name>/panel.js` | The panel of a module that is on | `Registry.panel` |
@@ -205,6 +257,14 @@ The files in `adapters/web/static/` are the page: `index.html` is the structure,
 and `page.js` the behaviour. `page.js` loads the panel of each module and gives it four functions:
 `run` (run a tool, asking for approval if needed), `say` (show a notice), `fail` (show an error) and
 `time` (show a time in the configured zone).
+
+### `adapters/models/ollama.py`: the local model
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `OllamaProvider` | Sends the conversation to Ollama and passes the answer on as it arrives. Refuses models that Ollama would run in its own cloud | `build_provider` |
+| `SILENCE_SECONDS`, `TIME_LIMIT_SECONDS` | How long the model may say nothing, and how long one answer may take | This file |
+| `CONTEXT_TOKENS` | How much text the model can take in at once | This file |
 
 ### `adapters/web/access.py`: who may use the page
 
@@ -247,16 +307,38 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `ToolRunner` | `run` finds a tool, checks the input and the approval, logs, and turns a crash into a short error. Every caller goes through it | `web`, `instant`, `cli` |
-| `ApprovalRequiredError` | Says that the owner must approve a call, and exactly what it would do | `ToolRunner`, `web` |
+| `ToolRunner` | `run` finds a tool, checks the input and the approval, logs, and turns a crash into a short error. Every caller goes through it | `web`, `chat`, `instant` |
+| `ApprovalRequiredError` | Says that the owner must approve a call, and exactly what it would do | `ToolRunner`, `chat`, `web` |
+
+### `core/chat.py`: the conversation
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `Chat` | `send` takes a message and tries the instant route, then the model. `view` shows where things stand, `decide` answers an approval, `stop` and `clear` do what they say | `web`, `cli` |
+| `ChatView`, `Line`, `Who` | What the page shows: lines by the owner, the assistant, a tool or a problem | `web`, `cli` |
+| `Approval` | A call that waits for the owner, with its exact effect | `ChatView` |
+| `Start`, `in_background` | How the slow work is run: in a thread, or at once for `page say` and tests | `Chat` |
+| `INSTRUCTIONS_NAME` | `instructions.md` in the data folder: the owner's own instructions, added to the built-in ones | `Chat` |
+| `MAX_MESSAGE`, `MAX_HISTORY` | The longest message, and how much of the conversation the model sees | `Chat`, `web` |
+| `MAX_ROUNDS`, `MAX_CALLS`, `MAX_INVALID_CALLS` | When a model that gets nowhere is stopped | `Chat` |
+
+### `core/provider.py`: what a model must be able to do
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `ModelProvider` | The interface of every model: a `label`, and `ask`, which returns the next message | `chat`; implemented in `adapters/models/` |
+| `Message`, `Role` | One message of the conversation, and who wrote it | `chat`, models |
+| `ToolCall` | A model's wish to run a tool | `chat`, models |
+| `ToolSpec` | A tool as described to a model | `chat`, models |
+| `Stop` | Ends an answer early, even while the model is silent | `chat`, models |
 
 ### `core/instant.py`: answers without a model
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `InstantRoute` | `answer` runs the tool whose pattern matches the whole sentence. If none does, or two tools do, it runs nothing. `examples` lists sentences that work now | `web`, `cli` |
-| `Reply` | The answer, and which tool ran | `web`, `cli` |
-| `MAX_SENTENCE` | The longest sentence it reads | `web` |
+| `InstantRoute` | `answer` runs the tool whose pattern matches the whole sentence. If none does, or two tools do, it runs nothing. `examples` lists sentences that work now | `chat`, `web` |
+| `Reply` | The answer, and which tool ran | `chat` |
+| `MAX_SENTENCE` | The longest sentence it reads | `chat` |
 
 ### `core/phrases.py`: sentence patterns
 

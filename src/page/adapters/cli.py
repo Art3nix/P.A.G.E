@@ -3,13 +3,15 @@
 import argparse
 import os
 import sys
+import uuid
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from page.adapters.web.access import replace_key, sign_in_key
 from page.adapters.web.server import HOST, serve
-from page.app import MODULES
+from page.app import MODULES, build_provider
 from page.core.backup import back_up, restore
+from page.core.chat import Chat, Who
 from page.core.clock import SystemClock
 from page.core.config import load_settings
 from page.core.doctor import examine
@@ -89,14 +91,12 @@ def _dispatch(options: argparse.Namespace, modules: Modules) -> int:
         case "web":
             sign_in_key(modules.settings.data_dir)
             _print(f"Open http://{HOST}:{modules.settings.web_port} and sign in with `page key`.")
-            serve(modules)
+            serve(modules, build_provider(modules.settings))
         case "key":
             data_dir = modules.settings.data_dir
             _print(replace_key(data_dir) if options.new else sign_in_key(data_dir))
         case "say":
-            reply = InstantRoute(modules, ToolRunner(modules)).answer(" ".join(options.words))
-            _print(reply.text)
-            return 0 if reply.tool else 1
+            return _say(" ".join(options.words), modules)
         case "doctor":
             checks = examine(modules)
             for check in checks:
@@ -114,6 +114,26 @@ def _dispatch(options: argparse.Namespace, modules: Modules) -> int:
         case name:
             _print(modules.command(name).run(options))
     return 0
+
+
+def _say(text: str, modules: Modules) -> int:
+    runner = ToolRunner(modules)
+    # Without a page to come back to, the work happens here and now.
+    chat = Chat(
+        modules,
+        runner,
+        InstantRoute(modules, runner),
+        build_provider(modules.settings),
+        start=lambda work: work(),
+    )
+    chat.send(text, uuid.uuid4().hex)
+    view = chat.view()
+    for line in view.lines[1:]:
+        _print(line.text)
+    if view.approval is not None:
+        _print(f"Not done, because it needs your approval on the web page: {view.approval.effect}")
+        return 1
+    return 1 if view.lines[-1].who is Who.PROBLEM else 0
 
 
 def _migrate(modules: Modules) -> int:

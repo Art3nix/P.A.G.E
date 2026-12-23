@@ -11,6 +11,7 @@ import pytest
 from fakes import FakeClock, sample_source, source
 
 from page.adapters.cli import run
+from page.app import MODULES
 from page.core.modules import BUILT_IN_COMMANDS
 from page.core.registry import Registry
 
@@ -186,3 +187,12 @@ def test_the_sign_in_key_is_private_and_can_be_replaced(
     assert capsys.readouterr().out != first.out
     assert stat.S_IMODE((page.data_dir / "web-key").stat().st_mode) == 0o600
     assert first.out.strip() not in first.err
+
+
+def test_a_sentence_from_the_terminal(page: Page, capsys: pytest.CaptureFixture[str]) -> None:
+    page.sources = list(MODULES)
+    page("migrate")
+    assert page("say", "focus on tea", "for 5 minutes") == 0
+    assert "Focusing on tea for 5 minutes." in capsys.readouterr().out
+    assert page("say", "sing a song") == 1
+    assert "no model is set up" in capsys.readouterr().out

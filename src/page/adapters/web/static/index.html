@@ -29,12 +29,24 @@
 
     <div id="app" hidden>
       <section class="card">
-        <h2>Command</h2>
+        <div class="row spread">
+          <h2>Chat</h2>
+          <span id="model" class="muted"></span>
+          <button type="button" id="clear">New chat</button>
+        </div>
         <div id="talk" class="talk" aria-live="polite"></div>
+        <div id="ask" class="ask" role="group" aria-label="Approval" hidden>
+          <p id="ask-text"></p>
+          <div class="row">
+            <button type="button" id="ask-no">Cancel</button>
+            <button type="button" id="ask-yes" class="danger">Approve</button>
+          </div>
+        </div>
         <form id="say" class="row">
-          <input name="text" class="grow" maxlength="500" autocomplete="off" required
-            aria-label="Command">
-          <button class="primary">Send</button>
+          <input name="text" class="grow" maxlength="4000" autocomplete="off" required
+            aria-label="Message">
+          <button class="primary" id="send">Send</button>
+          <button type="button" id="stop" hidden>Stop</button>
         </form>
         <div id="examples" class="row"></div>
       </section>

@@ -46,6 +46,17 @@ These replace Phase 1 of the build guide, which was an inbox.
 17. **New dependencies:** `hassil` for sentence patterns, and `starlette` with `uvicorn` for the web
     page. `httpx2` is needed only by Starlette's test client.
 
+18. **The model works in the background and the page polls.** A small model on an ordinary processor
+    can take minutes, longer than a phone keeps a request open. Polling needs no extra protocol.
+19. **Only the button approves.** An approval is stored with the exact call. Neither the model nor a
+    typed "yes" can give it.
+20. **The conversation is not stored.** Modules store what is worth keeping. This may change when the
+    thinking partner needs to continue a session.
+21. **"Local" is checked, not assumed.** Ollama can pass a request on to its own cloud, so P.A.G.E
+    asks Ollama where a model runs before sending anything.
+22. **No client library for Ollama.** Its interface is a few lines of JSON over HTTP, which Python
+    can do itself.
+
 ## Findings for later phases (checked December 2026)
 
 - **MCP Python SDK:** version 2 is current. `FastMCP` is now `MCPServer`, and older examples fail.

@@ -20,6 +20,10 @@ def test_defaults_are_neutral() -> None:
         ("PAGE_UNKNOWN", "secret"),
         ("PAGE_WEB_PORT", "80"),
         ("PAGE_WEB_HOSTS", "*"),
+        ("PAGE_OLLAMA_URL", "secret.example"),
+        ("PAGE_OLLAMA_URL", "http://user:secret@host"),
+        ("PAGE_OLLAMA_URL", "http://host:secret"),
+        ("PAGE_OLLAMA_MODEL", "a secret"),
         ("PAGE_WEB_HOSTS", "secret.example:8765"),
     ],
 )
