@@ -73,6 +73,25 @@ them, and "pause schedule 2" and "resume schedule 2" do what they say.
 It remembers everyday things by itself and shows them on the dashboard for a day, with an Undo button.
 "Forget that" takes back the last one. To read all of it, run `page memory export /path/to/new/folder`.
 
+## Answer from your files
+
+```sh
+page files add ~/notes                      # reads it now, and again every 5 minutes
+page files add ~/shop --name shop --cloud   # cloud models may see this one
+page files list                             # also names files that could not be read
+page files cloud shop no
+page files remove shop                      # forgets the copy. Your files stay
+```
+
+Then ask "what did I decide about pricing?". The line above the answer names the files and the lines or
+pages that it came from. "What do my notes say about pricing" shows the passages without any model.
+
+It reads text, Markdown, code and PDFs. It skips hidden files, links, data files whose names sound like
+passwords, texts over 1 MB, and scanned PDFs, which hold only pictures. It never changes a file.
+
+P.A.G.E reads folders of the machine that it runs on. What it read is also in the backups. Without a
+local model, a cloud model can answer only from folders added with `--cloud`.
+
 ## Follow a long job
 
 P.A.G.E can follow any program that writes its progress into a log file:
