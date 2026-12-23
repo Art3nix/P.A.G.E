@@ -83,6 +83,8 @@ def page(tmp_path: Path, clock: FakeClock) -> Generator[Everything]:
         ("could you hop into the voice call", "discord_join"),
         ("what facts do you remember about my travels", "memory_index"),
         ("anything at all", "memory_save"),
+        ("what did I decide about pricing?", "files_search"),
+        ("read me the rest of that document", "files_read"),
     ],
 )
 def test_the_right_tool_is_at_hand(page: Everything, question: str, tool: str) -> None:

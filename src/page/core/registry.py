@@ -52,6 +52,14 @@ class Tool[Input: BaseModel]:
     """Whether a model gets it with every question. This costs room, so only for a few."""
 
 
+class Sourced(BaseModel):
+    """A tool result that comes from places where the owner can check it, such as files."""
+
+    def sources(self) -> list[str]:
+        """Name each place. The chat shows them, whether or not the model does."""
+        raise NotImplementedError
+
+
 @dataclass(frozen=True)
 class Topic:
     """What a module is for, so that its tools are found when a question needs them."""

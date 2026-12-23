@@ -21,6 +21,7 @@ flowchart TD
     speech[speech: hears and speaks]
     internet[internet: weather, news, web]
     machine[machine: looks, starts programs]
+    folders[files: reads folders and PDFs]
   end
   webpage --> web
   discordapp --> discord
@@ -41,6 +42,7 @@ flowchart TD
     calendar[calendar] & briefing[briefing] & reminders[reminders] & ideas[ideas]
     brainstorm[brainstorm] & advisor[advisor] & focus[focus]
     projects[projects and their agents]
+    documents[files: answers from your files]
     memory[memory] & world[world: weather, news] & computer[machine: status, long jobs]
     actions[actions] & protocols[protocols] & initiative[initiative: speaks first]
     calls[discord: join or leave a call]
@@ -51,7 +53,10 @@ flowchart TD
   models --> ollama & gemini
   icloud[(iCloud, at Apple)]
   public[(public web: Open-Meteo, feeds, Tavily, pages)]
-  app --> calendars & internet & machine
+  app --> calendars & internet & machine & folders
+  disk[(your folders)]
+  folders --> disk
+  documents -. interface .-> folders
   calendars --> icloud
   internet --> public
   world & projects -. interface .-> internet
@@ -164,7 +169,8 @@ The model only asks. These limits are in the code, not in the instructions to th
   Typing "yes" does not count, and neither does anything the model writes.
 - The same call twice in one answer does its work once, if the tool takes a request key.
 - It is stopped after 6 rounds, 8 tools or 2 invalid calls, and by the Stop button.
-- The page lists every tool that ran, so a claim with no tool behind it stands out. If a model says that
+- The page lists every tool that ran, so a claim with no tool behind it stands out. If a tool result is
+  `Sourced`, such as a file search, the line also names the places it came from. If a model says that
   it saved, set or remembered something although no tool ran, it is told so once and may try again. If it
   insists, the answer ends with "Nothing was saved or changed just now".
 
@@ -414,6 +420,7 @@ flowchart LR
     f[focus_sessions]
     p[projects_items, projects_files, projects_tasks, projects_roles]
     m[memory_topics, memory_facts]
+    d[files_folders, files_documents, files_passages]
     more[one or more tables each: world, machine, protocols, initiative, ...]
     c[calendar_events, calendar_status]
     t[thinking_...]:::later
@@ -422,6 +429,7 @@ flowchart LR
   projects[projects] --> p
   calendar[calendar] --> c
   memory[memory] --> m
+  documents[files] --> d
   thinking[thinking partner]:::later -.-> t
   core[core] --> history & switches & notices & quota & talk
   classDef later stroke-dasharray: 5 5
@@ -448,6 +456,7 @@ moment.
 | `page cloud-key` | Stores the key for Gemini | `save_key` |
 | `page search-key` | Stores the key for web search by agents | `save_search_key` |
 | `page memory export <folder>` | Copies the memory out as Markdown files with an index | `MemoryService.export` |
+| `page files add <folder>`, `list`, `read`, `cloud`, `remove` | Chooses the folders to answer from, and whether cloud models may see them | `FileService` |
 | `page machine watch <name> ...`, `unwatch`, `jobs` | Follows a long job by the log it writes | `MachineService` |
 | `page actions example`, `check` | Creates the list of programs that P.A.G.E may start, or shows it | `ActionsInFile` |
 | `page say <sentence>` | Sends one message from a terminal and prints the answer | `Chat` |
@@ -677,6 +686,25 @@ for private use.
 | `LocalStarter` | A `Starter`. Runs one program with fixed arguments and without a shell, so nothing in them is interpreted | `app` |
 | `LONGEST_END`, `START_LIMIT_SECONDS` | How much of a log it reads, and how long a program may take | This file |
 
+### `adapters/files/local.py`: folders on this computer
+
+It only reads. It leaves out hidden files, links, folders that programs fill (such as `node_modules`), data
+files whose name sounds like a password list, everything too large, and P.A.G.E's own data folder.
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `LocalFolders` | A `FolderReader`: `files` lists what can be read, `read` returns the text of one file, with page numbers for a PDF | `app` |
+| `MOST_FILES`, `LARGEST_TEXT`, `LARGEST_PDF`, `PDF_LIMIT_SECONDS` | The limits: 20,000 files per folder, 1 MB of text, 30 MB and 60 seconds for a PDF | This file |
+
+### `adapters/files/pdf.py`: the text of a PDF
+
+`local.py` starts it as a separate program, so that a damaged PDF cannot stop P.A.G.E.
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `read_pages` | Returns the pages that hold text, with their numbers | `LocalFolders`, through a process |
+| `MOST_PAGES` | It stops after 2,000 pages | This file |
+
 ### `adapters/calendars/icloud.py`: the iCloud calendar
 
 It sends only requests that read, and sends the password only to addresses of iCloud.
@@ -728,6 +756,7 @@ It sends only requests that read, and sends the password only to addresses of iC
 | `Reply` | The answer to a typed sentence, and which tool ran | `InstantRoute`, `chat` |
 | `Sentences` | The interface for running typed sentences | `protocols`; implemented by `InstantRoute` |
 | `Tool` | An action: input model, handler, access level, what it would do if it needs approval, whether it is private, and whether a model always gets it | Modules, `runner`, `toolbox` |
+| `Sourced` | A result that can name where it comes from. The chat shows that, even if the model forgets to | `files`, `chat` |
 | `Topic` | What a module is for, in one line, and the owner's words that point to it. Set with `set_topic` | Modules, `toolbox` |
 | `Access` | `READ`, `ADD` or `NEEDS_APPROVAL`: whether the owner must approve a call | `Tool`, `runner` |
 | `Command` | A subcommand of `page` | Modules, `cli` |
@@ -916,6 +945,7 @@ rules, so there is nothing to train.
 | `WorldSource`, `FoundPlace`, `WeatherHour`, `Headline` | The interface of anything that knows the weather and the news, and what it returns | `WorldService`; the real one is `OnlineWorld` |
 | `WebReader`, `SearchResult` | The interface of anything that searches and reads the web | The agents; the real one is `OnlineWeb` |
 | `Machine`, `Vitals`, `GraphicsCard`, `FileEnd` | The interface of the computer that P.A.G.E runs on, and what it tells | `MachineService`; the real one is `LocalMachine` |
+| `FolderReader`, `FoundFile`, `FilePage` | The interface of anything that lists and reads folders, and what it returns. Another computer can become a second one | `FileService`; the real one is `LocalFolders` |
 | `Starter` | The interface of anything that starts a program | `ActionService`; the real one is `LocalStarter` |
 | `PageError` | An expected failure: a code for the log and a message for people | Everything |
 
@@ -1547,6 +1577,94 @@ small model does not always think of looking.
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `add_command` | Adds `page memory` to the registry | `register` |
+
+## Module: files
+
+Answers from the owner's own notes, documents, PDFs and project folders, and says where each answer comes
+from. It keeps a searchable copy of the text, so a question does not have to open every file.
+
+```mermaid
+flowchart TD
+  owner([owner, on the command line]) -- page files add --> folders[(files_folders)]
+  job[look: every 5 minutes] --> reader[FolderReader: new and changed files]
+  folders --> job
+  reader --> cut[cut: passages of up to 600 letters]
+  cut --> copy[(files_passages: a word index)]
+  question[what did I decide about pricing?] --> model
+  model -- pricing price cost --> search[files_search]
+  copy --> search
+  search -- best passages, each with file and line or page --> model
+  model --> answer["answer (notes/plan.md, line 5)"]
+  search -- the same places --> line[the line above the answer: Used files_search: ...]
+```
+
+The model chooses the words, the database finds the passages, and the model answers from them. The chat
+shows the places by itself, so they are there even if the model forgets them.
+
+| Tool | What it does | Example sentence | Access |
+| --- | --- | --- | --- |
+| `files_search` | Finds passages in all folders. A local model gets it with every question, because a question rarely mentions files | "what do my notes say about pricing" | read, private |
+| `files_read` | Reads on in a file that was found | None | read, private |
+| `files_search_shared` | The same, only in folders that cloud models may see | None | read |
+| `files_read_shared` | Reads on in one of those | None | read |
+| `files_folders` | Lists the folders | "which folders can you read" | read, private |
+
+- **Tables:** `files_folders`, `files_documents` (one row per file, to notice changes) and
+  `files_passages`, a full-text index of SQLite. It finds other forms of an English word and ignores accents,
+  but not other words for the same thing. The model is told to add those itself.
+- **Choosing folders** works only on the command line, so no model can widen what it sees.
+- **Private by default.** What is in a folder goes to a cloud model only after `page files cloud <name> yes`.
+- **A folder that cannot be reached** keeps its copy, and every answer from it says that it may be out of
+  date. A file that was deleted is forgotten at the next look.
+- **Only this computer.** It reads folders of the machine that P.A.G.E runs on. Another machine needs its own
+  `FolderReader`.
+- **Other modules it uses:** none. The files of the projects module are its own and are not searched.
+
+### `modules/files/models.py`: shapes
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `SearchFiles`, `ReadFile`, `NoInput` | The inputs of the tools | `tools`, `service` |
+| `AddFolder`, `ChosenFolder`, `FolderName` | The inputs of the command, and what a folder may be called | `cli`, `service` |
+| `Folder`, `FolderList` | A folder with its state, and all of them | `service`, `repository`, `tools` |
+| `Document`, `Passage` | What is known about a file, and one piece of its text | `service`, `repository`, `passages` |
+| `SearchResult`, `FoundPassage`, `FileText` | What the tools return, always with the source | `service`, `tools` |
+| `LookResult` | How many files one look read | `service`, `cli` |
+
+### `modules/files/passages.py`: cutting text
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `cut` | Cuts a file at headings and empty lines, and remembers heading, line and page | `service` |
+| `LONGEST_PASSAGE`, `MOST_PASSAGES` | 600 letters, and how many passages of one file are kept | This file |
+
+### `modules/files/service.py`: the logic
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `FileService` | `look` and `look_at` read what changed, `search` and `read` answer the tools, `search_shared` and `read_shared` do so for cloud models, `add_folder`, `share`, `remove`, `folders` and `unread` are for the command, `guidance` tells the model when to search and to name sources | `tools`, `cli`, `register` |
+| `Files` | The interface of where the copy is kept | `FileService` |
+| `Hit` | A passage that a search found, and where it is | `FileService`, `repository` |
+| `LONGEST_RESULT`, `MOST_PER_FILE` | How much text one result holds, and two passages per file at most | `FileService` |
+
+### `modules/files/repository.py`: the tables
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `SqliteFiles` | Reads and writes the three tables, and runs the search | `register` |
+
+### `modules/files/tools.py`: tools and sentences
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_tools` | Adds the tools and sentences above to the registry | `register` |
+| `describe_folders` | One line per folder | This file, `cli` |
+
+### `modules/files/cli.py`: the `page files` command
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_command` | Adds `page files` to the registry | `register` |
 
 ## Module: world
 

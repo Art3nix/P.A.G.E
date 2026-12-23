@@ -75,6 +75,8 @@ whether the text is still true, so reread the parts you touched.
   `Fetcher`, which refuses private addresses. Their one result is a draft.
 - P.A.G.E starts only programs from the owner's `actions.json`. No tool may add to it or change it, and a
   model chooses a name, never arguments.
+- P.A.G.E reads only folders that the owner added with `page files add`. No tool may add one, and cloud models
+  see one only if the owner allows it.
 - Private text never goes to a cloud model. Mark tools that return personal things with `private=True`,
   and guidance for personal conversations too. `core/chat.py` does the rest.
 - Only the owner's Discord user ID is allowed: in direct messages, when the bot is mentioned on the
