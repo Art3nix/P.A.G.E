@@ -1,0 +1,228 @@
+"""The projects tools, and the sentences that run them without a model."""
+
+from page.core.phrases import Phrase, Text
+from page.core.registry import Access, Registry, Tool
+from page.modules.projects.models import (
+    ArchiveProject,
+    ChosenFile,
+    ChosenProject,
+    ChosenTask,
+    CreateProject,
+    Delegate,
+    EditProject,
+    NoInput,
+    ProjectDetails,
+    ProjectList,
+    ReadFile,
+    RenameFile,
+    ReplaceFile,
+    SaveFile,
+    TaskList,
+    TaskStatus,
+    TaskView,
+)
+from page.modules.projects.service import ProjectService
+
+_REPLY_LINES = 5
+
+
+def add_tools(registry: Registry, service: ProjectService) -> None:
+    _add_project_tools(registry, service)
+    _add_file_tools(registry, service)
+    _add_agent_tools(registry, service)
+    _add_phrases(registry)
+
+
+def _add_project_tools(registry: Registry, service: ProjectService) -> None:
+    registry.add_tool(
+        Tool(
+            "projects_create",
+            "Start a project: a place for files and for agents that work on one idea.",
+            Access.ADD,
+            CreateProject,
+            service.create,
+        )
+    )
+    registry.add_tool(
+        Tool("projects_list", "List all projects.", Access.READ, NoInput, service.overview)
+    )
+    registry.add_tool(
+        Tool(
+            "projects_show",
+            "Show one project: its goal, its files and what agents did.",
+            Access.READ,
+            ChosenProject,
+            service.show,
+        )
+    )
+    registry.add_tool(
+        Tool(
+            "projects_edit",
+            "Change the name or the goal of a project.",
+            Access.NEEDS_APPROVAL,
+            EditProject,
+            service.edit,
+            service.describe_edit,
+        )
+    )
+    registry.add_tool(
+        Tool(
+            "projects_archive",
+            "Put a finished project aside, or bring it back. Cancels its open tasks.",
+            Access.ADD,
+            ArchiveProject,
+            service.archive,
+        )
+    )
+    registry.add_tool(
+        Tool(
+            "projects_delete",
+            "Delete a project with all its files for good.",
+            Access.NEEDS_APPROVAL,
+            ChosenProject,
+            service.delete,
+            service.describe_delete,
+        )
+    )
+
+
+def _add_file_tools(registry: Registry, service: ProjectService) -> None:
+    registry.add_tool(
+        Tool(
+            "projects_save_file",
+            "Save a new text file in a project, such as notes. Agents can read it.",
+            Access.ADD,
+            SaveFile,
+            service.save_file,
+        )
+    )
+    registry.add_tool(
+        Tool(
+            "projects_read_file", "Read a project's file.", Access.READ, ReadFile, service.read_file
+        )
+    )
+    registry.add_tool(
+        Tool(
+            "projects_replace_file",
+            "Replace the whole text of a file.",
+            Access.NEEDS_APPROVAL,
+            ReplaceFile,
+            service.replace_file,
+            service.describe_replace,
+        )
+    )
+    registry.add_tool(
+        Tool(
+            "projects_rename_file",
+            "Rename a file or move it to another folder of its project.",
+            Access.ADD,
+            RenameFile,
+            service.rename_file,
+        )
+    )
+    registry.add_tool(
+        Tool(
+            "projects_keep_file",
+            "Accept an agent's draft as a normal file. Only when the owner says so.",
+            Access.ADD,
+            ChosenFile,
+            service.keep_file,
+        )
+    )
+    registry.add_tool(
+        Tool(
+            "projects_delete_file",
+            "Delete a project's file for good.",
+            Access.NEEDS_APPROVAL,
+            ChosenFile,
+            service.delete_file,
+            service.describe_delete_file,
+        )
+    )
+
+
+def _add_agent_tools(registry: Registry, service: ProjectService) -> None:
+    registry.add_tool(
+        Tool(
+            "projects_delegate",
+            "Hand longer work, such as a business plan, to an agent in a project. If there is no"
+            " fitting project, create it first. The agent works in the background and writes a"
+            " draft; the owner gets a message when it is ready.",
+            Access.ADD,
+            Delegate,
+            service.delegate,
+        )
+    )
+    registry.add_tool(
+        Tool(
+            "projects_agents",
+            "Show what the agents are doing and did lately.",
+            Access.READ,
+            NoInput,
+            service.agents,
+        )
+    )
+    registry.add_tool(
+        Tool("projects_cancel", "Stop an agent's task.", Access.ADD, ChosenTask, service.cancel)
+    )
+
+
+def _add_phrases(registry: Registry) -> None:
+    """Only for looking. A sentence that starts something needs a model to be understood."""
+    registry.add_phrase(
+        Phrase(
+            "projects_list",
+            ("(list|show) [me] [all|my|the|all my] projects", "what [are my] projects do I have"),
+            _list,
+            "show my projects",
+        )
+    )
+    registry.add_phrase(
+        Phrase(
+            "projects_show",
+            ("(show|open) [me] [the|my] project {project}",),
+            _show,
+            "show project tea shop",
+            {"project": Text()},
+        )
+    )
+    registry.add_phrase(
+        Phrase(
+            "projects_agents",
+            ("what are (the|my) agents (doing|working on) [now|right now]", "[show] agent status"),
+            _agents,
+            "what are my agents doing",
+        )
+    )
+
+
+def _list(result: ProjectList) -> str:
+    names = [item.name for item in result.projects if not item.archived]
+    return f"Your projects: {', '.join(names)}." if names else "You have no open projects."
+
+
+def _show(project: ProjectDetails) -> str:
+    lines = [f"{project.name}: {project.goal or 'no goal written down'}"]
+    lines += [f"- {file.name}{' (draft)' if file.draft else ''}" for file in project.files]
+    if not project.files:
+        lines.append("No files yet.")
+    return "\n".join([*lines, *map(_task, project.tasks[:_REPLY_LINES])])
+
+
+def _agents(result: TaskList) -> str:
+    return "\n".join(map(_task, result.tasks[:_REPLY_LINES])) or "No agent has done anything yet."
+
+
+def _task(task: TaskView) -> str:
+    who = f"The {task.agent} in {task.project}"
+    match task.status:
+        case TaskStatus.WAITING:
+            return f"{who} is waiting. {task.step}".strip()
+        case TaskStatus.WORKING:
+            return f"{who} is working: {task.step.lower()}."
+        case TaskStatus.DONE:
+            return f"{who} finished {task.file or 'a file that is deleted now'}."
+        case TaskStatus.FAILED:
+            return f"{who} failed. {task.problem}"
+        case TaskStatus.CANCELLED:
+            return f"{who} was cancelled."
