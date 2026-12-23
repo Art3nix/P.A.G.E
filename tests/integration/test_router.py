@@ -290,8 +290,11 @@ def test_background_work_leaves_half_of_the_quota(world: World, clock: FakeClock
     assert model is not None
     question = [Message(Role.OWNER, "write a plan")]
     world.cloud.refusal = (429, quota("PerDay", 4))
-    with pytest.raises(PageError):
-        model.ask(question, [], Stop(), lambda _: None)
+    for _ in range(2):
+        # Refused by Google the first time, and by the router after that.
+        with pytest.raises(PageError) as refused:
+            model.ask(question, [], Stop(), lambda _: None)
+        assert refused.value.code == "model_quota"
     world.cloud.refusal = None
     clock.advance(timedelta(days=1))
     world.cloud.replies = [says("Plan."), says("Plan.")]

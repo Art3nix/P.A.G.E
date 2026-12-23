@@ -100,7 +100,7 @@ function showModels(models) {
   const parts = models.usage.map((item) => {
     const limit = item.limit === null ? "" : ` of ${item.limit}`;
     const until = item.blocked_until === null ? "" : `, used up until ${time(item.blocked_until)}`;
-    return `${item.model}: ${item.used}${limit} requests today${until}`;
+    return `${item.model}: ${item.used}${limit} ${item.used === 1 && !limit ? "request" : "requests"} today${until}`;
   });
   if (!models.local) {
     parts.unshift(models.cloud ? "No local model is set up" : "Typed commands only");
@@ -111,7 +111,7 @@ function showModels(models) {
 // Messages that P.A.G.E sent by itself, such as reminders. Reading one settles those before it.
 async function loadNotices() {
   const notices = await call("/api/notices");
-  $("notices").hidden = notices.length === 0;
+  $("messages").hidden = notices.length === 0;
   $("notices").replaceChildren(...notices.map((notice) => {
     const line = document.createElement("li");
     const text = document.createElement("span");
