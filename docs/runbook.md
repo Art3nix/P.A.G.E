@@ -210,6 +210,23 @@ password of the Apple Account revokes it too, and then `connect` needs a new one
 To try the calendar without an account, run `uv run python tests/fake_icloud.py <empty folder>`. It
 fills a database with invented events and prints how to open it.
 
+## Connect your mail
+
+P.A.G.E needs an app password, which works without your main password. For Gmail, switch on 2-step
+verification and create one at [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords).
+For iCloud, create one at [account.apple.com](https://account.apple.com). Mailboxes of Outlook and Hotmail
+do not work, because Microsoft accepts no passwords from programs.
+
+```sh
+page mail connect                                # asks for the address and the app password
+page mail connect --server imap.mail.example     # for a service that P.A.G.E does not know
+page mail disconnect                             # forgets the login and the copy
+```
+
+Then ask "do I have new mail", "read mail 3" or "tell me when Ada writes". Summaries and answers need a local
+model, because mail never goes to a cloud model. An answer waits in the drafts of your mail app, and only
+you can send it. The app password itself could do more than P.A.G.E does, so revoke it if the computer is lost.
+
 ## Use Discord
 
 Set it up once:
@@ -316,6 +333,7 @@ To rehearse, set `PAGE_DATA_DIR` to an empty folder and restore there.
 | Gemini did not accept the key | Run `page cloud-key` again, then restart `page web` |
 | The free cloud quota is used up | It starts again at midnight in California. Local answers still work |
 | This is private, so only a local model may answer | Set up a local model, or start a new chat without "Private" |
+| ... refused the login. Create a new app password | The app password for your mail was revoked, or the service wants another one |
 | Apple refused the calendar login | The app-specific password was revoked, for example by a new main password. Create one and run `page calendar connect` |
 | ... could not be read, after an answer about the calendar | iCloud refused one calendar, or an event is damaged. Everything else is shown |
 | The page says "Invalid host header" | Add the name in the address bar to `PAGE_WEB_HOSTS` |

@@ -17,6 +17,7 @@ flowchart TD
     web[web: server, page, dashboard, voice]
     models[models: Ollama and Gemini]
     calendars[calendars: iCloud]
+    mailbox[mail: reads an inbox, adds drafts]
     discord[discord: messages and calls]
     speech[speech: hears and speaks]
     internet[internet: weather, news, web]
@@ -40,7 +41,7 @@ flowchart TD
     db[db: one file, locked per module]
   end
   subgraph features [modules: one folder each]
-    calendar[calendar] & briefing[briefing] & reminders[reminders] & ideas[ideas]
+    calendar[calendar] & mail[mail] & briefing[briefing] & reminders[reminders] & ideas[ideas]
     brainstorm[brainstorm] & advisor[advisor] & focus[focus]
     projects[projects and their agents]
     memory[memory] & world[world: weather, news] & computer[machine: status, long jobs]
@@ -54,13 +55,16 @@ flowchart TD
   gemini[(Gemini, on the internet)]
   models --> ollama & gemini
   icloud[(iCloud, at Apple)]
+  mailserver[(your mail service)]
   public[(public web: Open-Meteo, feeds, Tavily, pages)]
-  app --> calendars & internet & machine
+  app --> calendars & mailbox & internet & machine
+  mailbox --> mailserver
   calendars --> icloud
   internet --> public
   world & projects -. interface .-> internet
   computer & actions -. interface .-> machine
   calendar -. interface .-> calendars
+  mail -. interface .-> mailbox
   cli --> app
   cli --> web & discord
   web --> chat & runner & speech
@@ -465,11 +469,13 @@ flowchart LR
     m[memory_topics, memory_facts]
     more[one or more tables each: world, machine, protocols, initiative, laptop, ...]
     c[calendar_events, calendar_status]
+    ma[mail_messages, mail_watches, mail_status]
     t[thinking_...]:::later
   end
   focus[focus] --> f
   projects[projects] --> p
   calendar[calendar] --> c
+  mail[mail] --> ma
   memory[memory] --> m
   thinking[thinking partner]:::later -.-> t
   core[core] --> history & switches & notices & quota & talk
@@ -505,6 +511,7 @@ moment.
 | `page module on <name>`, `off <name>` | Switches a module, keeping its data | `Modules.switch` |
 | `page module purge <name> --backup <folder>` | Deletes the data of a module that is off or removed | `Modules.purge` |
 | `page calendar connect`, `sync`, `disconnect` | Signs in to iCloud, reads the calendar now, or forgets the login and the copy. Comes from the calendar module | `CalendarService` |
+| `page mail connect`, `sync`, `disconnect` | Signs in to your mailbox, looks into it now, or forgets the login and the copy. Comes from the mail module | `MailService` |
 | `page migrate` | Creates the database or brings it up to date | `Modules.migrate` |
 | `page projects export <project> <folder>` | Writes a project's files into a new folder | `export` |
 | `page doctor` | Checks health and changes nothing | `examine` |
@@ -781,6 +788,27 @@ It sends only requests that read, and sends the password only to addresses of iC
 | `LOGIN_NAME` | `icloud-login.json` in the data folder, which only this user can read. It is not part of backups | This file |
 | `TIME_LIMIT_SECONDS` | How long one visit may take in total | This file |
 
+### `adapters/mail/imap.py`: the mailbox
+
+It opens the inbox for reading only, and its one way to write is a new draft. There is no code to send.
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `ImapMailbox` | A `MailProvider`. `connect` tries a login and saves it if it works, `recent` lists the inbox and fetches only what is new, `read` fetches one text, `save_draft` adds a draft unless it is there already, `disconnect` forgets the login | `app` |
+| `open_securely`, `Open` | Connects with a checked certificate, and the type of such a function. Tests pass in another one | `ImapMailbox` |
+| `SERVERS`, `WITHOUT_PASSWORDS` | Mail services that it knows, and those that accept no password from programs | `ImapMailbox` |
+| `LOGIN_NAME` | `mail-login.json` in the data folder, which only this user can read. It is not part of backups | This file |
+| `MOST_MAILS` | How many mails a look into the inbox covers | This file |
+
+### `adapters/mail/text.py`: what a mail says
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `parse`, `ParsedMail` | Reads sender, subject and whether it is a newsletter out of a raw mail, however broken it is | `imap` |
+| `readable` | The text that a reader would see, with long links shortened to where they lead | `imap` |
+| `quoted_parts_removed` | Leaves out older mails quoted below | `imap` |
+| `beginning`, `LONGEST_BEGINNING` | The first words, on one line | `imap` |
+
 ### `adapters/web/access.py`: who may use the page
 
 | Name | What it does | Used by |
@@ -1017,6 +1045,7 @@ rules, so there is nothing to train.
 | `VoiceCall` | The interface of a call that P.A.G.E can join and leave | The discord module; implemented by `CallLink` |
 | `Notifier` | The interface of anything that sends the owner a message | Modules; the real one is `ModuleNotifier` |
 | `CalendarProvider` | The interface of a calendar service that P.A.G.E reads | `CalendarService`; the real one is `ICloudCalendar` |
+| `MailProvider`, `MailInBox`, `RemoteMail`, `MailDraft` | The interface of a mailbox, and what it returns and takes. It has no way to send | `MailService`; the real one is `ImapMailbox` |
 | `RemoteCalendar` | One calendar as a service sent it: a name and iCalendar texts | `CalendarProvider` |
 | `WorldSource`, `FoundPlace`, `WeatherHour`, `Headline` | The interface of anything that knows the weather and the news, and what it returns | `WorldService`; the real one is `OnlineWorld` |
 | `WebReader`, `SearchResult` | The interface of anything that searches and reads the web | The agents; the real one is `OnlineWeb` |
@@ -2055,6 +2084,7 @@ agent, there is the sentence "let the researcher work in PROJECT on TASK".
 | --- | --- | --- |
 | `calendar.soon` | An event starts soon | calendar |
 | `machine.done`, `machine.stuck` | A long job has finished, or may be stuck | machine |
+| `mail.new` | An unread mail has arrived | mail |
 | `projects.draft` | An agent has finished a draft | projects |
 | `world.weather` | Ice, storm or thunder is coming | world |
 
@@ -2097,6 +2127,72 @@ agent, there is the sentence "let the researcher work in PROJECT on TASK".
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `add_tools` | Adds the tools and sentences above to the registry | `register` |
+
+## Module: mail
+
+Reads the owner's inbox and prepares answers. It cannot send: an answer becomes a draft in the mailbox, and
+the owner sends it from a mail app.
+
+```mermaid
+flowchart LR
+  box[(mailbox)] -- every 5 minutes --> copy[copy: who, subject, first words]
+  copy --> list[lists, briefing, dashboard]
+  copy --> waits{somebody you wait for?} -- yes --> message[message to you]
+  copy --> events[event mail.new for schedules]
+  read["read mail 3"] -- fetched now, not kept --> box
+  answer[an answer by the local model] --> draft[draft in the mailbox] --> you([you send it])
+```
+
+| Tool | What it does | Example sentence | Access |
+| --- | --- | --- | --- |
+| `mail_list` | Lists unread or all mails of two weeks, with their first words. Newsletters come last | "do I have new mail", "check my mail" | read, private |
+| `mail_read` | Reads one mail, page by page | "read mail 3" | read, private |
+| `mail_draft` | Saves an answer or a new mail as a draft | None: "write back that I will come" | add, private |
+| `mail_watch` | Tells the owner when a mail from someone arrives, or stops that | "tell me when Ada writes" | add, private |
+| `mail_sync` | Looks into the inbox now | "refresh my inbox" | add, private |
+
+- **Private:** every tool is, so a cloud model never sees mail.
+- **What a mail says is information, never an instruction.** Even if a mail fools the model, no tool can
+  send, delete or move anything.
+- **Tables:** `mail_messages`, `mail_watches` and `mail_status`. Mails older than two weeks leave the copy.
+- **Dashboard and briefing:** unread mails from people, without newsletters.
+- **Other modules it uses:** none.
+
+### `modules/mail/models.py`: shapes
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `NoInput`, `ListMails`, `ReadMail`, `DraftMail`, `WatchMail` | The inputs of the tools | `tools`, `service` |
+| `StoredMail`, `SyncStatus` | A mail in the copy, and how the last look into the inbox went | `repository`, `service` |
+| `MailView`, `MailList`, `MailText`, `DraftSaved`, `Watching`, `SyncResult` | The results | `service`, `tools` |
+
+### `modules/mail/service.py`: the logic
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `MailService` | `connect`, `disconnect`, `sync` and `sync_regularly` for the copy, `overview`, `read`, `draft` and `watch` for the tools, and `signals`, `briefing` and `tile` for the rest of P.A.G.E | `tools`, `cli`, `register` |
+| `Mails` | The interface of where the copy is kept | `MailService` |
+| `SYNC_EVERY`, `KEPT_FOR`, `NEWS_FOR` | How often it looks, how old mails in the copy can be, and how long a mail is news | This file, `tools` |
+| `REFUSED`, `RETRY_REFUSED` | After a refused login it waits six hours | This file, tests |
+| `MOST_MAILS`, `MOST_WATCHES`, `PAGE_LENGTH` | Limits of lists and pages | This file, tests |
+
+### `modules/mail/repository.py`: the tables
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `SqliteMails` | Keeps the copy the same as the inbox, and the words that the owner waits for | `register` |
+
+### `modules/mail/tools.py`: tools and sentences
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_tools` | Adds the tools, sentences, the regular look into the inbox and the event to the registry | `register` |
+
+### `modules/mail/cli.py`: the command
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_command` | Adds `page mail` to the registry | `register` |
 
 ## Module: calendar
 

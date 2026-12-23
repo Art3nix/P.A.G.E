@@ -191,6 +191,18 @@ These replace the remaining phases of the build guide.
   and its key does not open the chat.
 - **New optional dependency:** `pillow`, only for pictures of the screen.
 
+### Mail
+
+- **P.A.G.E cannot send mail at all.** It saves drafts, and the owner sends them from a mail app. A send tool
+  behind an approval was rejected: a mail from a stranger is the easiest way to fool a model, and one
+  careless click cannot be undone.
+- **IMAP with an app password,** as with the calendar. It works with most services and needs no registration
+  with Google. Microsoft no longer allows it, so Outlook mailboxes are left out.
+- **Only the beginning of each mail is stored,** for two weeks. The whole text is fetched when it is read.
+- **Mail is private.** Summaries need the local model.
+- **A mail is worth a message only if the owner waits for it.** Everything else shows in the briefing and
+  on the dashboard.
+
 ## Findings for later phases (checked December 2026)
 
 - **MCP Python SDK:** version 2 is current. `FastMCP` is now `MCPServer`, and older examples fail.

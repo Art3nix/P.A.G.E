@@ -1,6 +1,6 @@
 """Interfaces that services depend on. Adapters and tests provide the implementations."""
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -261,3 +261,66 @@ class LaptopDoor(Protocol):
         ...
 
     def finish(self, result: OrderResult) -> None: ...
+
+
+@dataclass(frozen=True)
+class RemoteMail:
+    """One mail as the mail service has it, with only the beginning of its text."""
+
+    id: str
+    sender: str
+    address: str
+    answer_to: str
+    """The address that an answer goes to. Usually the sender's."""
+    subject: str
+    message_id: str
+    received_at: datetime
+    newsletter: bool
+    """Whether it went to a mailing list, such as a newsletter."""
+    beginning: str
+
+
+@dataclass(frozen=True)
+class MailInBox:
+    id: str
+    unread: bool
+    mail: RemoteMail | None
+    """None if the caller knows it already."""
+
+
+@dataclass(frozen=True)
+class MailDraft:
+    to: str
+    subject: str
+    text: str
+    answers: str = ""
+    """The `message_id` of the mail that this answers."""
+
+
+class MailProvider(Protocol):
+    """A mailbox. P.A.G.E can read it and add drafts. Sending is missing here on purpose."""
+
+    @property
+    def connected(self) -> bool:
+        """Whether there is a saved login."""
+        ...
+
+    def connect(self, address: str, password: str, server: str) -> None:
+        """Try a login, and save it if it works. `server` may be "" for well-known services."""
+        ...
+
+    def disconnect(self) -> None:
+        """Forget the login."""
+        ...
+
+    def recent(self, since: datetime, known: Collection[str]) -> list[MailInBox]:
+        """What is in the inbox since then, or raise PageError. Marks nothing as read."""
+        ...
+
+    def read(self, mail_id: str) -> str:
+        """The text of one mail, without older mails quoted in it. Does not mark it as read."""
+        ...
+
+    def save_draft(self, draft: MailDraft) -> None:
+        """Put a draft into the mailbox. Saving the same one again is fine."""
+        ...
