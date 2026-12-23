@@ -7,7 +7,7 @@ replaceable interfaces.
 its dashboard. It remembers, speaks up when something matters, runs protocols such as "good night",
 watches the weather, the news, the computer and long jobs, and starts programs from your list, also on
 your laptop, whose screen it can look at. It catches
-ideas, answers from your notes and documents, reminds, briefs, brainstorms, gives advice, reads an iPhone calendar and your mail, and hands work in your
+ideas, answers from your notes and documents, reminds, briefs, brainstorms, gives advice, reads your mail and an iPhone calendar, which it changes when you approve, and hands work in your
 projects to agents that can read the web, alone or as a team that plans, works and reviews. Fixed sentences work without any model. For the rest, a local model through Ollama
 comes first, and Google's Gemini helps if you allow it. Private talk stays local. So far it was tested
 only with stand-ins for the models, iCloud, mail, Discord, the weather, the news and web search.

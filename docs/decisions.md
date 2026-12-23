@@ -125,9 +125,20 @@ These replace the Google calendar of the build guide's Phase 3.
 - **iCloud is read over CalDAV, with an app-specific password.** The other way, a public calendar
   link, lets anyone who has the link read the calendar. Apple's newer sign-in without a password works
   only in apps that support it with Apple.
-- **Reading only is enforced in the code.** Apple cannot limit an app-specific password to reading or to
-  calendars, so the adapter has no request that writes. The password is asked for in the terminal,
-  is kept in a file of its own, and goes only to addresses of iCloud.
+- **The limits are in the code.** Apple cannot limit an app-specific password to reading or to
+  calendars. So the adapter can change one event of a calendar and nothing else, and only the four
+  tools that need the owner's approval use that. The password is asked for in the terminal, is kept
+  in a file of its own, and goes only to addresses of iCloud.
+- **Every change is shown first, and exactly that is done.** This includes adding an event, as the
+  build guide asked. If the event or the time around it has changed since the preview, nothing
+  happens and the owner is told to ask again.
+- **A change touches as little as possible.** It starts from the event as iCloud has it now, and the
+  new text is read again before it is sent. If anything else would change, the event is left alone.
+- **Events with guests are left to the Calendar app.** Changing one could make iCloud write to other
+  people, and nobody has tried what it sends.
+- **Of a repeating event, one time is changed or deleted,** or the whole event is deleted. "From now
+  on" is left to the Calendar app.
+- **Without a named calendar, a new event goes to the one with the most events.** The preview names it.
 - **P.A.G.E keeps a copy and answers from it.** Each answer says how old the copy is.
 - **Events are private.** Cloud models never get them, so without a local model only typed
   sentences can ask about the calendar.

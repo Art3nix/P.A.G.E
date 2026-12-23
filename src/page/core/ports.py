@@ -25,18 +25,31 @@ class Notifier(Protocol):
 
 
 @dataclass(frozen=True)
+class RemoteObject:
+    """One entry of a calendar: an event with all of its repetitions."""
+
+    address: str
+    version: str
+    """Changes whenever the entry does, so that nobody overwrites what they have not seen."""
+    text: str
+    """iCalendar text, with the repetitions as rules."""
+
+
+@dataclass(frozen=True)
 class RemoteCalendar:
     """One calendar as a calendar service sent it."""
 
     name: str
-    objects: tuple[str, ...]
-    """iCalendar texts. Each holds one event, with its repetitions as rules."""
+    objects: tuple[RemoteObject, ...]
     readable: bool = True
     """False if the service lists this calendar but would not send its events."""
+    address: str = ""
+    """Ends with a slash. The addresses of its entries begin with it."""
+    writable: bool = False
 
 
 class CalendarProvider(Protocol):
-    """A calendar service that P.A.G.E reads and never changes."""
+    """A calendar service. It changes one entry at a time, and only if nobody else just did."""
 
     @property
     def connected(self) -> bool:
@@ -53,6 +66,21 @@ class CalendarProvider(Protocol):
 
     def fetch(self, start: datetime, end: datetime) -> Sequence[RemoteCalendar]:
         """Return every calendar with the events that touch this period, or raise PageError."""
+        ...
+
+    def read(self, address: str) -> RemoteObject | None:
+        """Return one entry as it is now, or None if it is gone."""
+        ...
+
+    def write(self, address: str, text: str, version: str | None) -> bool:
+        """Save an entry. Without a version, it must be new.
+
+        Returns False, and changes nothing, if the entry is not at that version any more.
+        """
+        ...
+
+    def delete(self, address: str, version: str) -> bool:
+        """Delete an entry with all its repetitions. False if it is not at that version any more."""
         ...
 
 

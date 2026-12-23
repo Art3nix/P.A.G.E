@@ -1,11 +1,11 @@
 """The calendar module through its tools, with an invented calendar service behind it."""
 
 import argparse
-from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from fake_calendar import FakeProvider
 from fakes import FakeClock, source
 
 from page.core.config import Settings
@@ -22,28 +22,6 @@ from page.modules.calendar.service import MOST_EVENTS, RETRY_REFUSED, SYNC_EVERY
 ZONE = "America/New_York"
 # Wednesday 9 January 2030, 09:00 in New York.
 NOW = datetime(2030, 1, 9, 14, tzinfo=UTC)
-
-
-class FakeProvider:
-    def __init__(self) -> None:
-        self.connected = True
-        self.problem: PageError | None = None
-        self.calendars = [RemoteCalendar("Home", ())]
-        self.fetches = 0
-
-    def connect(self, account: str, password: str) -> None:
-        del account, password
-        self.connected = True
-
-    def disconnect(self) -> None:
-        self.connected = False
-
-    def fetch(self, start: datetime, end: datetime) -> Sequence[RemoteCalendar]:
-        assert start < end
-        self.fetches += 1
-        if self.problem is not None:
-            raise self.problem
-        return self.calendars
 
 
 class Calendar:
@@ -64,7 +42,7 @@ class Calendar:
         return self.clock.now().timestamp()
 
     def load(self, *objects: str) -> None:
-        self.provider.calendars = [RemoteCalendar("Home", objects)]
+        self.provider.load(*objects)
         self.runner.run("calendar_sync", {})
 
     def show(self, which: str = "today", **arguments: object) -> EventList:
@@ -306,8 +284,9 @@ def test_a_failed_sync_keeps_the_old_copy_and_says_so(calendar: Calendar) -> Non
 
 
 def test_a_calendar_that_is_refused_is_named(calendar: Calendar) -> None:
+    calendar.provider.load(event(":20300109T200000Z", ":20300109T210000Z", "Dentist"))
     calendar.provider.calendars = [
-        RemoteCalendar("Home", (event(":20300109T200000Z", ":20300109T210000Z", "Dentist"),)),
+        *calendar.provider.calendars,
         RemoteCalendar("Shared", (), readable=False),
     ]
     calendar.runner.run("calendar_sync", {})
