@@ -75,6 +75,8 @@ whether the text is still true, so reread the parts you touched.
   `Fetcher`, which refuses private addresses. Their one result is a draft.
 - P.A.G.E starts only programs from the owner's `actions.json`. No tool may add to it or change it, and a
   model chooses a name, never arguments.
+- P.A.G.E reads only folders that the owner added with `page files add`. No tool may add one, and cloud models
+  see one only if the owner allows it.
 - The laptop has its own `actions.json`, and `page-laptop` enforces it there. Orders to the laptop only
   name an action or ask about the screen. Pictures of the screen never leave the laptop.
 - Private text never goes to a cloud model. Mark tools that return personal things with `private=True`,

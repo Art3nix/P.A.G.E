@@ -70,6 +70,17 @@ def _load_actions() -> Register:
     return register_with_starter
 
 
+def _load_files() -> Register:
+    """The files module, reading folders of this computer."""
+    from page.adapters.files.local import LocalFolders
+    from page.modules.files import register
+
+    def register_with_folders(registry: Registry) -> None:
+        register(registry, LocalFolders(registry.context.settings.data_dir))
+
+    return register_with_folders
+
+
 def _load_projects() -> Register:
     """The projects module, with agents that can read the web."""
     from page.adapters.internet.web import OnlineWeb
@@ -87,6 +98,7 @@ MODULES: tuple[ModuleSource, ...] = (
     ModuleSource("mail", _load_mail),
     installed("briefing"),
     installed("memory"),
+    ModuleSource("files", _load_files),
     ModuleSource("world", _load_world),
     ModuleSource("machine", _load_machine),
     ModuleSource("actions", _load_actions),

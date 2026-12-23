@@ -169,6 +169,20 @@ These replace the remaining phases of the build guide.
   in mind" and saved nothing.
 - **Agents may use 10 requests of the strong cloud model a day** until its real limit is known, then half of it.
 
+### Answers from files
+
+- **A copy with a word index, no embeddings.** SQLite can search text by itself, which needs no second model
+  and little memory. It misses other words for the same thing, so the model is asked to add them. If that
+  turns out too weak, embeddings can be added behind `Files` without changing the tools.
+- **The chat names the sources, not only the model.** A small model forgets to, or names the wrong one.
+- **Folders are private by default,** and the owner can allow cloud models to see one. Without a local model,
+  only typed sentences can search the others.
+- **Only the command line adds a folder,** like the list of programs, so a hidden instruction in a document
+  cannot open more of the disk.
+- **The copy is in the database,** so it is in backups too, and works while a disk is not connected.
+- **New dependency:** `pypdf`, to read PDFs. It is plain Python, and runs as a separate program with a time
+  limit. Scanned pages have no text, and reading them would need another model.
+
 ### Schedules
 
 - **A schedule runs one sentence that works without a model,** like a step of a protocol. A stored question

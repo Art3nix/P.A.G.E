@@ -34,7 +34,7 @@ from page.core.instant import MAX_SENTENCE, InstantRoute
 from page.core.logging import log_failure, logged_action
 from page.core.modules import Modules
 from page.core.provider import Message, Role, Stop, ToolCall, ToolSpec
-from page.core.registry import Access, Guidance, Tool
+from page.core.registry import Access, Guidance, Sourced, Tool
 from page.core.router import EXPLAINED, Mode, Reason, Route, Router
 from page.core.runner import ApprovalRequiredError, ToolRunner
 from page.core.toolbox import OPEN_TOOLS, Toolbox
@@ -512,7 +512,8 @@ class Chat:
             return True
         if len(text) > _MAX_TOOL_RESULT:
             text = f"{text[:_MAX_TOOL_RESULT]} ... (cut off)"
-        self._keep_result(turn, call, text, ran=True)
+        sources = result.sources() if isinstance(result, Sourced) else []
+        self._keep_result(turn, call, text, ran=True, sources=sources)
         return True
 
     def _open_tools(self, turn: _Turn, call: ToolCall) -> None:
@@ -534,14 +535,23 @@ class Chat:
             raise PageError("tool_unknown", f"There is no tool called {name}.")
         return tool
 
-    def _keep_result(self, turn: _Turn, call: ToolCall, text: str, *, ran: bool = False) -> None:
+    def _keep_result(
+        self,
+        turn: _Turn,
+        call: ToolCall,
+        text: str,
+        *,
+        ran: bool = False,
+        sources: Sequence[str] = (),
+    ) -> None:
         with self._lock:
             if ran:
                 self._changes += 1
             if self._is_current(turn):
                 self._history.append(Message(Role.TOOL, text, tool=call.name, private=turn.private))
                 # Shown to the owner, so that a claim without a tool behind it stands out.
-                self._say(Who.TOOL, f"{'Used' if ran else 'Could not use'} {call.name}")
+                places = f": {'; '.join(sources)}" if sources else ""
+                self._say(Who.TOOL, f"{'Used' if ran else 'Could not use'} {call.name}{places}")
 
     def _refuse(self, waiting: _Waiting) -> None:
         call = waiting.call
