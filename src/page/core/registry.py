@@ -20,6 +20,7 @@ from pydantic import BaseModel
 from page.core.config import Settings
 from page.core.db import Database
 from page.core.errors import PageError
+from page.core.failures import Failure
 from page.core.migrations import Migration, load_migrations
 from page.core.phrases import CompiledPhrase, Phrase, compile_phrase
 from page.core.ports import Clock, Notifier
@@ -208,6 +209,8 @@ class Context:
     """The instant route. Ask for it when it is needed: it starts after the modules."""
     back_up: Callable[[], str] = _no_backup
     """Copies the whole database into the backup folder, and returns the name of the copy."""
+    failures: Callable[[], list[Failure]] = list[Failure]
+    """What failed in this process since the last call. Only one module can use it."""
 
 
 @dataclass(frozen=True)

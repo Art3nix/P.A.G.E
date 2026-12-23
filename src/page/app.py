@@ -70,6 +70,17 @@ def _load_projects() -> Register:
     return register_with_web
 
 
+def _load_repair() -> Register:
+    """The repair module, reading P.A.G.E's own source code."""
+    from page.adapters.machine.own_code import InstalledCode
+    from page.modules.repair import register
+
+    def register_with_code(registry: Registry) -> None:
+        register(registry, InstalledCode())
+
+    return register_with_code
+
+
 # One line per module: the name of its folder in page/modules.
 MODULES: tuple[ModuleSource, ...] = (
     ModuleSource("calendar", _load_calendar),
@@ -85,6 +96,7 @@ MODULES: tuple[ModuleSource, ...] = (
     installed("protocols"),
     installed("initiative"),
     ModuleSource("projects", _load_projects),
+    ModuleSource("repair", _load_repair),
     installed("focus"),
     installed("discord"),
 )

@@ -44,6 +44,7 @@ flowchart TD
     memory[memory] & world[world: weather, news] & computer[machine: status, long jobs]
     actions[actions] & protocols[protocols] & initiative[initiative: speaks first]
     calls[discord: join or leave a call]
+    repair[repair: notes failures, drafts fixes]
   end
   file[(page.sqlite3)]
   ollama[(Ollama, a separate program)]
@@ -55,7 +56,7 @@ flowchart TD
   calendars --> icloud
   internet --> public
   world & projects -. interface .-> internet
-  computer & actions -. interface .-> machine
+  computer & actions & repair -. interface .-> machine
   calendar -. interface .-> calendars
   cli --> app
   cli --> web & discord
@@ -397,6 +398,7 @@ Modules never import each other. They meet in the core, which copes with any of 
 | send a message by itself | `context.notifier` | `Outbox` |
 | work regularly | `add_job` | `JobRunner` |
 | use a language model itself | `context.model` | The module |
+| learn what failed in this process | `context.failures` | One module, which is `repair` |
 
 ## The database
 
@@ -414,7 +416,7 @@ flowchart LR
     f[focus_sessions]
     p[projects_items, projects_files, projects_tasks, projects_roles]
     m[memory_topics, memory_facts]
-    more[one or more tables each: world, machine, protocols, initiative, ...]
+    more[one or more tables each: world, machine, protocols, initiative, repair, ...]
     c[calendar_events, calendar_status]
     t[thinking_...]:::later
   end
@@ -457,6 +459,7 @@ moment.
 | `page calendar connect`, `sync`, `disconnect` | Signs in to iCloud, reads the calendar now, or forgets the login and the copy. Comes from the calendar module | `CalendarService` |
 | `page migrate` | Creates the database or brings it up to date | `Modules.migrate` |
 | `page projects export <project> <folder>` | Writes a project's files into a new folder | `export` |
+| `page repair export <issue> <file>` | Writes a drafted fix as a patch, for review with Git | `export` |
 | `page doctor` | Checks health and changes nothing | `examine` |
 | `page backup <folder>` | Copies the live database into a new file | `back_up` |
 | `page restore <file>` | Restores a backup, never overwriting a database | `restore` |
@@ -676,6 +679,12 @@ for private use.
 | `LocalMachine` | A `Machine` that only looks: `vitals` for load, memory, disk, graphics cards and battery, `file_end` for the end of a log | `app` |
 | `LocalStarter` | A `Starter`. Runs one program with fixed arguments and without a shell, so nothing in them is interpreted | `app` |
 | `LONGEST_END`, `START_LIMIT_SECONDS` | How much of a log it reads, and how long a program may take | This file |
+
+### `adapters/machine/own_code.py`: P.A.G.E's own source code
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `InstalledCode` | An `OwnCode`. `files` returns the text of all code below `src/page` and, if P.A.G.E runs from a copy of the repository, the tests and three named documents. It never writes, and leaves out hidden files, links, settings and data | `app` |
 
 ### `adapters/calendars/icloud.py`: the iCloud calendar
 
@@ -899,9 +908,19 @@ rules, so there is nothing to train.
 | --- | --- | --- |
 | `configure_logging` | Sends every log line through the safe formatter | `cli` |
 | `logged_action` | Wraps an action and logs its duration, status and error code | `cli`, `runner`, `web` |
-| `log_failure` | Logs one failure that is not part of a running action | `core/modules.py`, `instant`, `web` |
+| `log_failure` | Logs one failure that is not part of a running action | `core/modules.py`, `chat`, `instant`, `web` |
 | `SafeFormatter` | Drops everything except the allowed fields | `configure_logging` |
-| `LOGGER_NAME` | The name of P.A.G.E's logger | This file |
+| `LOGGER_NAME` | The name of P.A.G.E's logger | This file, `core/failures.py` |
+| `IDENTIFIER` | The form that an action or code must have to be logged | This file, `core/failures.py` |
+
+### `core/failures.py`: what went wrong lately
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `Failure` | One failure: the action, the code, and the file, function and line in P.A.G.E where it happened. Never the text of the exception. `crashed` tells a crash from an expected error | `FailureWatch`, `repair` |
+| `FailureWatch` | Listens to the log. `attach` starts it, `emit` keeps one failure, `take` hands over what is new | `core/modules.py` |
+| `FAILURES` | The one list of this process. Modules get its `take` as `context.failures` | `core/modules.py` |
+| `MOST_KEPT` | 200 failures. The oldest drop out if nobody takes them | This file |
 
 ### `core/ports.py` and `core/errors.py`: shared agreements
 
@@ -917,6 +936,7 @@ rules, so there is nothing to train.
 | `WebReader`, `SearchResult` | The interface of anything that searches and reads the web | The agents; the real one is `OnlineWeb` |
 | `Machine`, `Vitals`, `GraphicsCard`, `FileEnd` | The interface of the computer that P.A.G.E runs on, and what it tells | `MachineService`; the real one is `LocalMachine` |
 | `Starter` | The interface of anything that starts a program | `ActionService`; the real one is `LocalStarter` |
+| `OwnCode` | The interface of P.A.G.E's own source code, to read only | `RepairWorker`; the real one is `InstalledCode` |
 | `PageError` | An expected failure: a code for the log and a message for people | Everything |
 
 ## Inside a module
@@ -1867,6 +1887,137 @@ flowchart TD
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `add_tools` | Adds the tools and sentences above to the registry | `register` |
+
+## Module: repair
+
+P.A.G.E notes its own failures and what it was asked for but cannot do. An agent then drafts a fix as a
+patch. **P.A.G.E never changes its own code:** the owner reads the patch, applies it on a branch, lets the
+tests run and merges it.
+
+```mermaid
+flowchart TD
+  log[anything that fails is logged] --> failures[core/failures: action, code, place]
+  failures -- every 30 seconds, or with a question --> issues[(repair_issues)]
+  asked[the owner wants something that no tool can do] --> missing[repair_missing] --> issues
+  issues -- one a day by itself, or when the owner asks --> worker[worker: one at a time]
+  worker --> agent[agent: searches, reads and edits a copy in memory]
+  code[own_code: the source files, read only] --> agent
+  agent -- patch and summary --> drafts[(repair_drafts)]
+  drafts --> review{the owner reviews}
+  review -- page repair export --> git[git apply on a branch, tests, pull request]
+  review --> ignored[ignored, or drafted again]
+```
+
+What counts as a problem:
+
+- **Every crash,** which is an exception that nobody expected.
+- **Trouble with models, from the third time on:** wrong tool arguments, no answer, or a promise without a
+  tool. Once can happen. More often it points at an unclear tool.
+- **Every wish** that a model reports, or that the owner types as "wish: ..." or on the Repair card.
+- Other expected errors, such as "no calendar is connected", are not problems.
+
+The same failure or wish is one issue with a count. If something comes back after it was marked as fixed, it
+is open again. What is ignored stays ignored.
+
+| Tool | What it does | Example sentence | Access |
+| --- | --- | --- | --- |
+| `repair_missing` | Notes something that P.A.G.E cannot do. Models get it with every question | "wish: read recipes aloud" | add |
+| `repair_list` | Lists the issues. Private wishes are only counted | "show your issues" | read |
+| `repair_list_private` | Lists the private wishes. Never for a cloud model | None | read |
+| `repair_show` | Shows an issue with its newest draft | "show issue 3" | read |
+| `repair_draft` | Lets the agent work on an issue, also again | "fix issue 3" | add |
+| `repair_close` | Marks an issue as fixed or ignored, or opens it again | None | add |
+| `repair_reword` | Replaces a private wish with a text that is not private | None | needs approval |
+
+These limits are in the code:
+
+- **Privacy.** A failure is kept as names from the code, never with the text of the exception. A wish from
+  a private conversation never reaches an agent, until the owner approves a new wording. An agent can use
+  a cloud model, and what it writes may end up in a public repository.
+- **The agent** has four tools: find, read, replace and create, all on a copy in memory. It cannot run
+  anything or reach the internet. It cannot change `CLAUDE.md` or an existing migration, and may touch at
+  most 12 files.
+- **Nobody has run a draft.** P.A.G.E only checks that Python can read it. The tests run where the owner
+  applies the patch.
+- **Files that keep P.A.G.E safe or private are named** above the draft, such as `core/runner.py` or a
+  line with `Access`, so that the owner looks twice.
+- **Quota.** It starts at most one draft a day by itself. If the cloud model has no quota left, the issue
+  waits and is tried again every hour. A local model is usually too small to read this much code.
+
+Other facts:
+
+- **Tables:** `repair_issues` and `repair_drafts`. Every draft is kept.
+- **It also adds** the jobs `repair_look` and `repair_work`, a "Repairs" section in the briefing, a "Repairs"
+  tile, a card on the web page (`panel.js`), the command `page repair`, and a message when a draft is ready.
+- **Several programs.** Each program collects its own failures. The web page does so all the time, the
+  Discord bot when it next asks a model. A command that has ended loses them.
+- **Other modules it uses:** none.
+
+### `modules/repair/models.py`: shapes
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `AddWish`, `WishText`, `LONGEST_WISH` | The input of `repair_missing`, and what a wish may look like | `tools`, `service` |
+| `ChosenIssue`, `CloseIssue`, `Reword`, `ListIssues`, `NoInput` | The inputs of the other tools | `tools`, `service` |
+| `Kind` | A failure or a wish | `Issue` |
+| `Status`, `CLOSED` | Where an issue stands, and which states are closed | Everything here |
+| `Outcome` | What the owner decided: fixed, ignored or reopened | `CloseIssue` |
+| `Issue`, `IssueList`, `Draft`, `IssueDetails` | The results. `IssueDetails` names the changed files and the sensitive ones | `service`, `panel.js` |
+
+### `modules/repair/service.py`: the logic
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `RepairService` | `collect` notes failures, `collect_quietly` does so when a model is asked, `choose` queues one issue a day. One method per tool: `add_wish`, `issues`, `private_wishes`, `show`, `want_draft`, `close`, `reword`. `briefing` and `tile` show what is open | `tools`, `cli`, `register` |
+| `Issues` | The interface of where issues and drafts are kept | `RepairService` |
+| `MODEL_TROUBLE`, `OFTEN` | The expected errors that count, and from which time on | `RepairService` |
+| `UNASKED_EVERY` | One day between drafts that nobody asked for | `RepairService` |
+| `MOST_LISTED` | How many issues one list shows | `RepairService` |
+
+### `modules/repair/agent.py`: drafts a fix
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `draft_fix` | Gives the agent one issue and lets it use its four tools until it writes a summary. Python that cannot be read goes back to it | `RepairWorker` |
+| `Fix` | The summary and the patch | `draft_fix`, `RepairWorker` |
+| `MAX_ROUNDS`, `MAX_MATERIAL`, `MAX_CHANGED` | How often it may ask the model, how much it may read, and how many files it may touch | This file |
+| `RULES_FILE` | `CLAUDE.md`, which it has to follow and cannot change | This file |
+
+### `modules/repair/patches.py`: the form of a draft
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `make_patch` | The difference between two sets of files, as `git apply` reads it | `draft_fix` |
+| `changed_files` | The files in a patch | `RepairService` |
+| `sensitive_files` | Those that need a closer look | `RepairService` |
+| `mistakes` | Finds Python that cannot be read, without running it | `draft_fix` |
+
+### `modules/repair/worker.py`: does the waiting work
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `RepairWorker` | `work` takes one issue, runs the agent, saves the draft and sends the message | The job `repair_work` |
+| `Queue` | What it needs from the database | `RepairWorker` |
+| `CLAIM_LASTS`, `MAX_ATTEMPTS`, `PAUSE` | When interrupted work is taken up again, how often, and how long to wait for the cloud model | This file |
+
+### `modules/repair/repository.py`: the tables
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `SqliteIssues` | Reads and writes both tables | `register` |
+
+### `modules/repair/tools.py`: tools and sentences
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_tools` | Adds the tools and sentences above to the registry | `register` |
+
+### `modules/repair/cli.py`: the export command
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_command` | Adds `page repair` to the registry | `register` |
+| `export` | Writes a draft into a new file and says how to review it | The command |
 
 ## Module: calendar
 

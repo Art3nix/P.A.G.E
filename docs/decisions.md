@@ -169,6 +169,19 @@ These replace the remaining phases of the build guide.
   in mind" and saved nothing.
 - **Agents may use 10 requests of the strong cloud model a day** until its real limit is known, then half of it.
 
+### Repairing itself
+
+- **P.A.G.E drafts fixes and never applies them.** A draft is a patch that the owner reviews with Git. It has no
+  access to GitHub, because that key could change the code that enforces its own limits.
+- **Drafts are not tested by P.A.G.E.** That would mean running code that a model wrote, next to the owner's
+  data. The tests run on the owner's branch instead.
+- **Failures are collected from the log,** which cannot carry private text. So a report lacks the message of
+  an exception, and the agent has to work from the place in the code.
+- **One draft a day without being asked,** so that the chat keeps its cloud quota.
+- **The agent is a loop of its own,** because modules never import each other. It may move to agents that
+  work in several steps once the core offers them.
+- **Wrong tool input is logged as `input_invalid`,** no longer as a crash.
+
 ## Findings for later phases (checked December 2026)
 
 - **MCP Python SDK:** version 2 is current. `FastMCP` is now `MCPServer`, and older examples fail.

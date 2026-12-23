@@ -437,6 +437,7 @@ class Chat:
                         if not turn.was_checked and turn.rounds < MAX_ROUNDS:
                             turn.claim, turn.was_checked = answer, True
                             continue
+                        log_failure("chat.claim", "empty_promise")
                         reply = f"{reply}\n\n{_NOT_DONE}"
                     if not route.cloud and not turn.private:
                         self._last = turn

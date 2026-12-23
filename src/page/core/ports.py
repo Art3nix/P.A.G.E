@@ -1,6 +1,6 @@
 """Interfaces that services depend on. Adapters and tests provide the implementations."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Protocol
@@ -196,4 +196,12 @@ class Starter(Protocol):
 
     def start(self, command: Sequence[str]) -> None:
         """Run it without a shell and wait for its end, or raise PageError if it fails."""
+        ...
+
+
+class OwnCode(Protocol):
+    """The source code of P.A.G.E itself. This only reads."""
+
+    def files(self) -> Mapping[str, str]:
+        """The text of every source file, by its path in the repository."""
         ...
