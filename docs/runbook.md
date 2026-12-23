@@ -47,6 +47,21 @@ assistant, write them in `instructions.md` in the data folder. Never put them in
 To try the chat without any model, run `uv run python tests/fake_ollama.py` and start `page web` with
 the settings that it prints. It reacts to a few words, such as "quick", "sessions" and "delete".
 
+## Projects and agents
+
+Agents need a model and work only while `page web` runs. Ask for something longer in the chat, such as
+a business plan, or use the Projects card. A message appears when the draft is ready.
+
+```sh
+page say "what are my agents doing"
+page projects export "tea shop" /path/to/new/folder    # copies the files out of the database
+```
+
+An agent uses the same model as the chat, so with a local model the chat is slower while one works.
+Cancel a task on the card or in the chat.
+
+`tests/fake_ollama.py` also plays this through: write "business plan" in the chat.
+
 ## Modules
 
 ```sh
