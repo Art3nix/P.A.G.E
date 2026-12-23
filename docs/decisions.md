@@ -169,6 +169,14 @@ These replace the remaining phases of the build guide.
   in mind" and saved nothing.
 - **Agents may use 10 requests of the strong cloud model a day** until its real limit is known, then half of it.
 
+### Schedules
+
+- **A schedule runs one sentence that works without a model,** like a step of a protocol. A stored question
+  for a model was rejected: it would use up the free quota unseen, and could come out differently each time.
+- **Events are the signals that modules send already,** given a name. So a schedule waits for something that
+  the owner is told about anyway, and no module needs new code to be waited for.
+- **A schedule runs in quiet hours too,** because the owner chose the time.
+
 ### Repairing itself
 
 - **P.A.G.E drafts fixes and never applies them.** A draft is a patch that the owner reviews with Git. It has no

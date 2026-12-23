@@ -59,6 +59,15 @@ P.A.G.E speaks up when something matters, but not between 22:00 and 7:30. Change
 23:00 to 8:00". "Leave me alone for 2 hours" and "you can talk again" work at any time. To end it for
 good, run `page module off initiative`.
 
+## Schedules
+
+"Run good morning every weekday at 7:30" lets P.A.G.E do that by itself, while `page web` runs. Any sentence
+that works without a model is fine, such as "run system status every monday at 9:00". For an agent, write
+"run let the researcher work in tea shop on new competitors every monday at 8:00".
+
+To wait for an event, ask a model: "whenever a long job finishes, make a backup". "Show my schedules" lists
+them, and "pause schedule 2" and "resume schedule 2" do what they say.
+
 ## Memory
 
 It remembers everyday things by itself and shows them on the dashboard for a day, with an Undo button.

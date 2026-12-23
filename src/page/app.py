@@ -95,6 +95,7 @@ MODULES: tuple[ModuleSource, ...] = (
     installed("advisor"),
     installed("protocols"),
     installed("initiative"),
+    installed("schedules"),
     ModuleSource("projects", _load_projects),
     ModuleSource("repair", _load_repair),
     installed("focus"),

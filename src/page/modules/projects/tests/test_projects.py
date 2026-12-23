@@ -662,9 +662,19 @@ def test_a_forgotten_draft_is_mentioned(desk: Desk) -> None:
     [tile] = desk.modules.tiles()
     assert (tile.rows[0].text, tile.rows[0].value) == ("Analyst in Tea shop", "waiting")
     desk.work()
-    assert desk.modules.signals() == []
+    [silent] = desk.modules.signals()
+    assert (silent.event, silent.silent) == ("projects.draft", True)
     desk.clock.advance(timedelta(days=3))
-    [signal] = desk.modules.signals()
+    [_, signal] = desk.modules.signals()
     assert "Business plan Tea shop.md in Tea shop is still waiting" in signal.text
     desk.run("keep_file", project="Tea shop", file="Business plan Tea shop.md")
-    assert desk.modules.signals() == []
+    assert desk.modules.signals() == [silent]
+
+
+def test_a_sentence_hands_work_to_an_agent(desk: Desk) -> None:
+    desk.create()
+    route = InstantRoute(desk.modules, ToolRunner(desk.modules))
+    answer = route.answer("let the researcher work in tea shop on prices, and on new competitors")
+    assert answer.text == "The researcher starts on it in Tea shop, as task 1."
+    [tile] = desk.modules.tiles()
+    assert tile.rows[0].detail == "prices, and on new competitors"

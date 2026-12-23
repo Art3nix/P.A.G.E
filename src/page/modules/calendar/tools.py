@@ -48,7 +48,7 @@ def add_tools(registry: Registry, service: CalendarService) -> None:
     )
     registry.add_job(Job("calendar_sync", service.sync_regularly, every=SYNC_EVERY))
     registry.add_section("Calendar", service.briefing)
-    registry.add_signals(service.signals)
+    registry.add_signals(service.signals, {"soon": "a calendar event starts soon"})
     registry.add_tile(service.tile)
     _add_phrases(registry)
 

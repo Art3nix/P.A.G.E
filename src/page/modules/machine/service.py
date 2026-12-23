@@ -127,11 +127,11 @@ class MachineService:
             if watch.finished_at is not None:
                 if now - watch.finished_at < _SHOW_FINISHED:
                     key = f"done-{watch.id}-{watch.finished_at.isoformat()}"
-                    found.append(Signal(key, f"{watch.name} has finished."))
+                    found.append(Signal(key, f"{watch.name} has finished.", event="done"))
             elif now - watch.changed_at > QUIET_AFTER:
                 key = f"quiet-{watch.id}-{watch.changed_at.isoformat()}"
                 text = f"{watch.name} may be stuck: {self._describe(watch, now).text}"
-                found.append(Signal(key, text))
+                found.append(Signal(key, text, event="stuck"))
         return found
 
     def tile(self) -> Tile:
