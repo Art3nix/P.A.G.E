@@ -56,6 +56,8 @@ def test_every_event_belongs_to_a_module(tmp_path: Path, clock: FakeClock) -> No
         "calendar.soon",
         "machine.done",
         "machine.stuck",
+        "mail.new",
         "projects.draft",
+        "projects.goal",
         "world.weather",
     }

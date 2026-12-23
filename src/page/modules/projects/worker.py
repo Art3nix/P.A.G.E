@@ -3,12 +3,15 @@
 The database says who works on what, not this process. The worker keeps signing in while it works,
 and stops as soon as the task is no longer its own: because the owner cancelled it, deleted the
 project, or the time is up. If P.A.G.E itself dies, the sign-ins end and the task is tried again.
+
+Before that, it looks at the larger goals. If nobody works on one, `team.py` says what comes next.
 """
 
 import re
 import time
 import uuid
-from datetime import datetime, timedelta
+from collections.abc import Sequence
+from datetime import date, datetime, timedelta
 from threading import Event, Thread
 from typing import Protocol
 from zoneinfo import ZoneInfo
@@ -19,7 +22,18 @@ from page.core.logging import log_failure, logged_action
 from page.core.ports import Clock, Notifier, WebReader
 from page.core.provider import ModelProvider, Stop
 from page.modules.projects.agents import BUILT_IN_ROLES, run_agent
-from page.modules.projects.models import Project, ProjectFile, Role, Task
+from page.modules.projects.models import (
+    Goal,
+    GoalStatus,
+    GoalTask,
+    Project,
+    ProjectFile,
+    Role,
+    Step,
+    Task,
+    TaskKind,
+)
+from page.modules.projects.team import EndGoal, Plan, Review, lead, next_move
 
 TIME_LIMIT_SECONDS = 30 * 60
 """How long one task may take. A small model on an ordinary processor is slow."""
@@ -63,6 +77,28 @@ class Tasks(Protocol):
 
     def roles(self) -> list[Role]: ...
 
+    def open_goals(self) -> list[Goal]: ...
+
+    def goal(self, goal_id: int) -> Goal | None: ...
+
+    def goal_tasks(self, goal_id: int) -> list[GoalTask]:
+        """Everything that was done for a goal, the first task first."""
+        ...
+
+    def add_goal_task(
+        self, goal: Goal, number: int, kind: TaskKind, agent: str, text: str, now: datetime
+    ) -> None:
+        """Queue the next task of a goal. The same `number` is added only once."""
+        ...
+
+    def end_goal(self, goal_id: int, status: GoalStatus, summary: str, now: datetime) -> None: ...
+
+    def hand_in(
+        self, task: Task, worker: str, steps: Sequence[Step], summary: str, now: datetime
+    ) -> None:
+        """Add steps to the plan of the task's goal and close the task, if it is still ours."""
+        ...
+
 
 class AgentWorker:
     def __init__(
@@ -90,6 +126,7 @@ class AgentWorker:
         """Do one waiting task from start to end, or return at once if there is none."""
         if self._model is None:
             return
+        self._move_goals_on()
         worker = uuid.uuid4().hex
         now = self._clock.now()
         task = self._tasks.claim(worker, now, now - _SILENT_AFTER, MAX_ATTEMPTS)
@@ -108,8 +145,25 @@ class AgentWorker:
             # The type only: exception text can contain private data.
             self._fail(task, worker, f"The agent failed ({type(error).__name__}). See the log.")
 
+    def _move_goals_on(self) -> None:
+        for goal in self._tasks.open_goals():
+            tasks = self._tasks.goal_tasks(goal.id)
+            move = next_move(goal, tasks)
+            now = self._clock.now()
+            if isinstance(move, EndGoal):
+                if move.status is not GoalStatus.CANCELLED:
+                    # First the message. If it stops in between, the key keeps it from doubling.
+                    text = _report(goal, tasks, move)
+                    self._notifier.send(text, f"projects.goal.{goal.id}")
+                self._tasks.end_goal(goal.id, move.status, move.summary, now)
+            elif move is not None:
+                self._tasks.add_goal_task(
+                    goal, len(tasks), move.kind, move.agent, move.instructions, now
+                )
+
     def _fail(self, task: Task, worker: str, problem: str) -> None:
-        if self._tasks.fail(task.id, worker, problem, self._clock.now()):
+        failed = self._tasks.fail(task.id, worker, problem, self._clock.now())
+        if failed and task.goal_id is None:
             self._tell(task, f"The {task.agent} could not finish task {task.id}: {problem}")
 
     def _tell(self, task: Task, text: str) -> None:
@@ -120,26 +174,57 @@ class AgentWorker:
         if project is None:
             return  # Deleted a moment ago, and the task with it.
         files = self._tasks.files(project.id)
+        goal = None if task.goal_id is None else self._tasks.goal(task.goal_id)
+        today = to_local(self._clock.now(), self._zone).date()
+        text = ""
         with _Watch(self._tasks, self._clock, task.id, worker, self._check_every) as watch:
             watch.end_after(self._time_limit)
-            text = run_agent(
-                self._role(task.agent),
-                task.instructions,
-                project,
-                files,
-                to_local(self._clock.now(), self._zone).date(),
-                model,
-                watch.stop,
-                watch.note,
-                self._web,
-            )
+            if goal is not None and task.kind is not TaskKind.WRITE:
+                self._lead(goal, task, worker, project, files, today, model, watch)
+            else:
+                text = run_agent(
+                    self._role(task.agent),
+                    task.instructions,
+                    project,
+                    files,
+                    today,
+                    model,
+                    watch.stop,
+                    watch.note,
+                    self._web,
+                    # The words of a step come from a model, so its links are not the owner's.
+                    None if goal is None else goal.text,
+                )
         if watch.timed_out:
             raise PageError("agent_slow", "The agent took too long and was stopped.")
-        if watch.stop.requested:
+        if watch.stop.requested or not text:
             return
         name = self._tasks.finish(task.id, worker, _title(text, task), text, self._clock.now())
-        if name is not None:
+        if name is not None and goal is None:
             self._tell(task, f"The {task.agent} finished a draft in {project.name}: {name}")
+
+    def _lead(
+        self,
+        goal: Goal,
+        task: Task,
+        worker: str,
+        project: Project,
+        files: Sequence[ProjectFile],
+        today: date,
+        model: ModelProvider,
+        watch: "_Watch",
+    ) -> None:
+        # The last one is this task itself.
+        done = self._tasks.goal_tasks(goal.id)[:-1]
+        result = lead(goal, task.kind, done, project, files, today, model, watch.stop, watch.note)
+        if result is None or watch.stop.requested:
+            return
+        if isinstance(result, Plan):
+            steps, summary = result.steps, ""
+        else:
+            steps = result.missing if isinstance(result, Review) else []
+            summary = result.summary
+        self._tasks.hand_in(task, worker, steps, summary, self._clock.now())
 
     def _role(self, name: str) -> Role:
         for role in (*BUILT_IN_ROLES, *self._tasks.roles()):
@@ -197,6 +282,14 @@ class _Watch:
             if not ours:
                 self.stop.request()
                 return
+
+
+def _report(goal: Goal, tasks: Sequence[GoalTask], end: EndGoal) -> str:
+    done = end.status is GoalStatus.DONE
+    title = " ".join(goal.text.split())[:120]
+    first = f"The team {'is done with' if done else 'gave up on'} “{title}” in {goal.project}."
+    drafts = [f"- {task.file}" for task in tasks if task.file is not None]
+    return "\n".join([first, end.summary, *(["Drafts:", *drafts] if drafts else [])])
 
 
 def _title(text: str, task: Task) -> str:

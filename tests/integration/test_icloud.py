@@ -2,9 +2,10 @@
 
 import argparse
 import stat
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 from fake_icloud import ACCOUNT, PASSWORD, FakeICloud, event, running
@@ -54,10 +55,10 @@ def test_it_finds_every_calendar_and_its_events(
     found = calendar.fetch(START, END)
     assert [item.name for item in found] == ["Home & family", "Work"]
     assert found[0].objects == ()
-    assert "SUMMARY:Dentist & more" in found[1].objects[0]
+    assert "SUMMARY:Dentist & more" in found[1].objects[0].text
 
 
-def test_it_only_ever_reads(server: FakeICloud, calendar: ICloudCalendar) -> None:
+def test_reading_changes_nothing(server: FakeICloud, calendar: ICloudCalendar) -> None:
     calendar.fetch(START, END)
     assert {method for method, _, _ in server.requests} == {"PROPFIND", "REPORT"}
 
@@ -79,6 +80,58 @@ def test_it_follows_a_redirect_but_not_forever(
     assert fails(calendar) == "calendar_unexpected"
 
 
+def code_of(change: Callable[[], bool]) -> str:
+    with pytest.raises(PageError) as caught:
+        change()
+    return caught.value.code
+
+
+def test_it_adds_changes_and_deletes_one_event(calendar: ICloudCalendar) -> None:
+    address = f"{calendar.fetch(START, END)[1].address}new.ics"
+    assert calendar.read(address) is None
+    assert calendar.write(address, DENTIST, None)
+    assert not calendar.write(address, DENTIST, None)
+    first = calendar.read(address)
+    assert first is not None
+    assert first.text.splitlines() == DENTIST.splitlines()
+    assert [item.address for item in calendar.fetch(START, END)[1].objects] == [address]
+
+    moved = DENTIST.replace("20300109", "20300110")
+    assert calendar.write(address, moved, first.version)
+    assert not calendar.write(address, DENTIST, first.version)
+    assert not calendar.delete(address, first.version)
+    second = calendar.read(address)
+    assert second is not None
+    assert "20300110" in second.text
+    assert calendar.delete(address, second.version)
+    assert not calendar.delete(address, second.version)
+    assert calendar.read(address) is None
+
+
+def test_it_knows_which_calendars_it_may_change(
+    server: FakeICloud, calendar: ICloudCalendar
+) -> None:
+    server.read_only.add("Work")
+    home, work = calendar.fetch(START, END)
+    assert (home.writable, work.writable) == (True, False)
+    assert code_of(lambda: calendar.write(f"{work.address}a.ics", DENTIST, None)) == (
+        "calendar_refused"
+    )
+
+
+def test_a_change_without_a_clear_answer_says_so(
+    server: FakeICloud, calendar: ICloudCalendar
+) -> None:
+    address = f"{calendar.fetch(START, END)[0].address}a.ics"
+    server.status[urlsplit(address).path] = 503
+    assert code_of(lambda: calendar.write(address, DENTIST, None)) == "calendar_unsure"
+    server.status[urlsplit(address).path] = 401
+    assert code_of(lambda: calendar.write(address, DENTIST, None)) == "calendar_login_refused"
+    assert code_of(lambda: calendar.write(address, DENTIST, "")) == "calendar_unexpected"
+    elsewhere = "https://icloud.com.example/a.ics"
+    assert code_of(lambda: calendar.write(elsewhere, DENTIST, None)) == "calendar_unexpected"
+
+
 @pytest.mark.parametrize(
     "elsewhere", ["https://icloud.com.example/x/", "http://p01-caldav.icloud.com/x/", "file:///x"]
 )
@@ -98,7 +151,10 @@ def test_one_refused_calendar_does_not_hide_the_others(
     server.calendars["Work"] = [DENTIST]
     server.status[server.path("Home & family")] = 403
     refused, work = calendar.fetch(START, END)
-    assert refused == RemoteCalendar("Home & family", (), readable=False)
+    path = server.path("Home & family").removeprefix("/")
+    assert refused == RemoteCalendar(
+        "Home & family", (), readable=False, address=f"{server.url}{path}", writable=True
+    )
     assert len(work.objects) == 1
 
 

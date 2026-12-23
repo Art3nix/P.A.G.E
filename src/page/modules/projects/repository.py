@@ -1,22 +1,32 @@
 """The only code that reads or writes the projects tables."""
 
 import sqlite3
+from collections.abc import Sequence
 from datetime import datetime
+
+from pydantic import TypeAdapter
 
 from page.core.clock import from_storage, to_storage
 from page.core.db import Database
 from page.modules.projects.models import (
     FileInfo,
+    Goal,
+    GoalStatus,
+    GoalTask,
+    GoalView,
     Project,
     ProjectFile,
     ProjectSummary,
     Role,
+    Step,
     Task,
+    TaskKind,
     TaskStatus,
     TaskView,
 )
 
 _SHOWN_INSTRUCTIONS = 200
+_STEPS = TypeAdapter(list[Step])
 _MINE = "id = ? AND worker = ? AND status = 'working'"
 
 
@@ -79,6 +89,11 @@ class SqliteProjects:
                 connection.execute(
                     "UPDATE projects_tasks SET status = 'cancelled', step = '',"
                     " finished_at = ? WHERE project_id = ? AND status IN ('waiting', 'working')",
+                    (to_storage(now), project_id),
+                )
+                connection.execute(
+                    "UPDATE projects_goals SET status = 'cancelled', finished_at = ?"
+                    " WHERE project_id = ? AND status = 'working'",
                     (to_storage(now), project_id),
                 )
 
@@ -212,7 +227,111 @@ class SqliteProjects:
                 (to_storage(now), task_id),
             )
 
+    # Goals
+
+    def add_goal(
+        self, project_id: int, goal: str, now: datetime, key: str | None, most_open: int
+    ) -> int | None:
+        with self._database.write() as connection:
+            earlier = _used(connection, "projects_goals", key)
+            if earlier is not None:
+                return earlier
+            [working] = connection.execute(
+                "SELECT count(*) FROM projects_goals WHERE status = 'working'"
+            ).fetchone()
+            if working >= most_open:
+                return None
+            return connection.execute(
+                "INSERT INTO projects_goals (project_id, goal, created_at, request_key)"
+                " VALUES (?, ?, ?, ?)",
+                (project_id, goal, to_storage(now), key),
+            ).lastrowid
+
+    def goal_views(
+        self, limit: int, project_id: int | None = None, *, working: bool = False
+    ) -> list[GoalView]:
+        with self._database.read() as connection:
+            rows = connection.execute(
+                f"{_GOALS} WHERE (? IS NULL OR goal.project_id = ?)"
+                " AND (? = 0 OR goal.status = 'working') ORDER BY goal.id DESC LIMIT ?",
+                (project_id, project_id, int(working), limit),
+            ).fetchall()
+            return [_goal_view(row, _goal_tasks(connection, row["id"])) for row in rows]
+
+    def goal_view(self, goal_id: int) -> GoalView | None:
+        with self._database.read() as connection:
+            row = connection.execute(f"{_GOALS} WHERE goal.id = ?", (goal_id,)).fetchone()
+            return None if row is None else _goal_view(row, _goal_tasks(connection, goal_id))
+
+    def cancel_goal(self, goal_id: int, now: datetime) -> None:
+        with self._database.write() as connection:
+            connection.execute(
+                "UPDATE projects_tasks SET status = 'cancelled', step = '', finished_at = ?"
+                " WHERE goal_id = ? AND status IN ('waiting', 'working')",
+                (to_storage(now), goal_id),
+            )
+            connection.execute(
+                "UPDATE projects_goals SET status = 'cancelled', finished_at = ?"
+                " WHERE id = ? AND status = 'working'",
+                (to_storage(now), goal_id),
+            )
+
     # What the worker needs
+
+    def open_goals(self) -> list[Goal]:
+        with self._database.read() as connection:
+            rows = connection.execute(f"{_GOALS} WHERE goal.status = 'working' ORDER BY goal.id")
+            return [_goal(row) for row in rows]
+
+    def goal(self, goal_id: int) -> Goal | None:
+        with self._database.read() as connection:
+            row = connection.execute(f"{_GOALS} WHERE goal.id = ?", (goal_id,)).fetchone()
+            return None if row is None else _goal(row)
+
+    def goal_tasks(self, goal_id: int) -> list[GoalTask]:
+        with self._database.read() as connection:
+            return _goal_tasks(connection, goal_id)
+
+    def add_goal_task(
+        self, goal: Goal, number: int, kind: TaskKind, agent: str, text: str, now: datetime
+    ) -> None:
+        with self._database.write() as connection:
+            connection.execute(
+                "INSERT INTO projects_tasks (project_id, agent, instructions, status, created_at,"
+                " request_key, goal_id, kind)"
+                " SELECT project_id, ?, ?, 'waiting', ?, ?, id, ? FROM projects_goals"
+                " WHERE id = ? AND status = 'working' ON CONFLICT (request_key) DO NOTHING",
+                (agent, text, to_storage(now), f"goal {goal.id} {number}", kind.value, goal.id),
+            )
+
+    def end_goal(self, goal_id: int, status: GoalStatus, summary: str, now: datetime) -> None:
+        with self._database.write() as connection:
+            connection.execute(
+                "UPDATE projects_goals SET status = ?, summary = ?, finished_at = ?"
+                " WHERE id = ? AND status = 'working'",
+                (status.value, summary, to_storage(now), goal_id),
+            )
+
+    def hand_in(
+        self, task: Task, worker: str, steps: Sequence[Step], summary: str, now: datetime
+    ) -> None:
+        """Add steps to the plan of the task's goal and close the task, in one go."""
+        with self._database.write() as connection:
+            closed = connection.execute(
+                "UPDATE projects_tasks SET status = 'done', step = '',"  # noqa: S608 - only fixed text
+                f" finished_at = ? WHERE {_MINE}",
+                (to_storage(now), task.id, worker),
+            )
+            if closed.rowcount == 0:
+                return
+            row = connection.execute(
+                "SELECT steps FROM projects_goals WHERE id = ?", (task.goal_id,)
+            ).fetchone()
+            planned = [*_STEPS.validate_json(row["steps"]), *steps]
+            connection.execute(
+                "UPDATE projects_goals SET steps = ?, summary = ? WHERE id = ?",
+                (_STEPS.dump_json(planned).decode(), summary, task.goal_id),
+            )
 
     def claim(
         self, worker: str, now: datetime, silent_since: datetime, max_attempts: int
@@ -253,6 +372,8 @@ class SqliteProjects:
                 agent=row["agent"],
                 instructions=row["instructions"],
                 attempts=row["attempts"],
+                kind=TaskKind(row["kind"]),
+                goal_id=row["goal_id"],
             )
 
     def sign_in(self, task_id: int, worker: str, step: str, now: datetime) -> bool:
@@ -315,6 +436,67 @@ class SqliteProjects:
             return [_task_view(row) for row in rows]
 
 
+_GOALS = (
+    "SELECT goal.*, item.name AS project, item.archived AS archived FROM projects_goals AS goal"
+    " JOIN projects_items AS item ON item.id = goal.project_id"
+)
+
+
+def _goal(row: sqlite3.Row) -> Goal:
+    return Goal(
+        id=row["id"],
+        project_id=row["project_id"],
+        project=row["project"],
+        archived=bool(row["archived"]),
+        text=row["goal"],
+        steps=_STEPS.validate_json(row["steps"]),
+        summary=row["summary"],
+    )
+
+
+def _goal_tasks(connection: sqlite3.Connection, goal_id: int) -> list[GoalTask]:
+    rows = connection.execute(
+        "SELECT task.*, file.name AS file FROM projects_tasks AS task"
+        " LEFT JOIN projects_files AS file ON file.id = task.file_id"
+        " WHERE task.goal_id = ? ORDER BY task.id",
+        (goal_id,),
+    )
+    return [
+        GoalTask(
+            kind=TaskKind(row["kind"]),
+            agent=row["agent"],
+            status=TaskStatus(row["status"]),
+            file=row["file"],
+            problem=row["problem"],
+        )
+        for row in rows
+    ]
+
+
+def _goal_view(row: sqlite3.Row, tasks: Sequence[GoalTask]) -> GoalView:
+    goal = _goal(row)
+    over = [task for task in tasks if task.kind is TaskKind.WRITE and task.status in _OVER]
+    return GoalView(
+        id=goal.id,
+        project=goal.project,
+        goal=_shortened(goal.text),
+        status=GoalStatus(row["status"]),
+        steps_done=len(over),
+        steps=len(goal.steps),
+        summary=goal.summary if row["status"] != GoalStatus.WORKING else "",
+        files=[task.file for task in tasks if task.file is not None],
+    )
+
+
+_OVER = {TaskStatus.DONE, TaskStatus.FAILED}
+
+
+def _shortened(text: str) -> str:
+    if len(text) <= _SHOWN_INSTRUCTIONS:
+        return text
+    return f"{text[:_SHOWN_INSTRUCTIONS]}..."
+
+
 def _used(connection: sqlite3.Connection, table: str, key: str | None) -> int | None:
     """The row that the same request made earlier, if any."""
     row = connection.execute(
@@ -358,14 +540,12 @@ def _file(row: sqlite3.Row) -> ProjectFile:
 
 
 def _task_view(row: sqlite3.Row) -> TaskView:
-    instructions: str = row["instructions"]
-    if len(instructions) > _SHOWN_INSTRUCTIONS:
-        instructions = f"{instructions[:_SHOWN_INSTRUCTIONS]}..."
     return TaskView(
         id=row["id"],
         project=row["project"],
         agent=row["agent"],
-        instructions=instructions,
+        kind=TaskKind(row["kind"]),
+        instructions=_shortened(row["instructions"]),
         status=TaskStatus(row["status"]),
         step=row["step"],
         problem=row["problem"],

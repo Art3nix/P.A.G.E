@@ -71,7 +71,8 @@ class InitiativeService:
             return
         text = "\n".join(signal.text for signal in chosen)
         # First the message, then the note. If it stops in between, the key keeps it from doubling.
-        self._notifier.send(text, " ".join(sorted(signal.key for signal in chosen)))
+        key = " ".join(sorted(signal.key for signal in chosen))
+        self._notifier.send(text, key, urgent=any(signal.urgent for signal in chosen))
         self._told.remember(chosen, now, now - REMEMBER)
 
     def be_quiet(self, request: BeQuiet) -> QuietView:

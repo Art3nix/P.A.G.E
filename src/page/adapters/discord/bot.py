@@ -12,6 +12,7 @@ import uuid
 from collections import deque
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
+from datetime import timedelta
 
 import aiohttp
 import discord
@@ -25,6 +26,7 @@ from page.core.errors import PageError
 from page.core.instant import InstantRoute
 from page.core.logging import log_failure, logged_action
 from page.core.modules import Modules, State
+from page.core.outbox import Notice
 from page.core.ports import Audio, Speech
 from page.core.router import Router
 from page.core.runner import ToolRunner
@@ -37,6 +39,13 @@ LOOK_SECONDS = 5
 ANSWER_SECONDS = 15 * 60
 """When it gives up on an answer. The model has shorter limits of its own."""
 CALL_SECONDS = 30
+RINGS = 3
+"""How many messages one call sends, unless the owner reacts sooner."""
+RING_SECONDS = 60
+FRESH = timedelta(minutes=15)
+"""An urgent message older than this is not worth a call any more."""
+KEYS_SECONDS = 5
+"""How long to wait in a new call until P.A.G.E can be heard."""
 _APPROVE, _REFUSE = "page:approve:", "page:refuse:"
 _NO_MENTIONS = discord.AllowedMentions.none()
 
@@ -104,11 +113,17 @@ class Bot(discord.Client):
         self._speech = speech
         self._owner_id = modules.settings.discord_owner_id
         self._server_id = modules.settings.discord_server_id
+        self._room_id = modules.settings.discord_call_room_id
         self._work: asyncio.Queue[_Question | _Decision] = asyncio.Queue()
         self._sounds: asyncio.Queue[Audio] = asyncio.Queue()
         self._seen: deque[int] = deque(maxlen=200)
         self._tasks: list[asyncio.Task[None]] = []
         self._busy = False
+        self._joining = asyncio.Lock()
+        self._to_say: list[Notice] = []
+        """Urgent messages to say as soon as the owner picks up."""
+        self._rings_left = 0
+        self._next_ring = 0.0
 
     # Connection
 
@@ -160,6 +175,7 @@ class Bot(discord.Client):
                 return
             text = text.replace(f"<@{me.id}>", "").replace(f"<@!{me.id}>", "")
         self._seen.append(message.id)
+        self._rings_left = 0  # The owner has seen it.
         text = text.strip()
         if not text:
             await self._send(message.channel, "I can only read text messages.")
@@ -265,7 +281,65 @@ class Bot(discord.Client):
                 # Discord drops a repeat with the same nonce, in case marking it failed.
                 await place.send(part, nonce=f"notice-{notice.id}-{index}", suppress_embeds=True)
             await asyncio.to_thread(self._modules.outbox.mark_delivered, CHANNEL, notice.id)
+            if notice.urgent and self._is_fresh(notice):
+                await self._call_owner(notice)
+        await self._ring()
         await asyncio.sleep(LOOK_SECONDS)
+
+    # Private calls. Discord lets no bot into a direct call, so a voice channel takes its place.
+
+    async def _call_owner(self, notice: Notice) -> None:
+        """Say something urgent in a call. It was written already, in case nobody picks up."""
+        if not self._room_id:
+            return
+        call = self._call()
+        if call is not None and self._owner_id in call.channel.voice_states:
+            await self._speak(notice.text)
+            return
+        self._to_say.append(notice)
+        room = self._room()
+        if room is None:
+            await self._send(
+                await self._owner(), "I can't find the call room. Check PAGE_DISCORD_CALL_ROOM_ID."
+            )
+        elif self._owner_id in room.voice_states or self._speech is None:
+            await self._pick_up()  # Without speech, this says what is missing.
+        else:
+            self._rings_left = RINGS
+            self._next_ring = 0
+
+    async def _ring(self) -> None:
+        """Send the next message of a call, when it is time."""
+        room = self._room()
+        if self._rings_left and room is not None and self.loop.time() >= self._next_ring:
+            self._rings_left -= 1
+            self._next_ring = self.loop.time() + RING_SECONDS
+            await self._send(await self._owner(), f"📞 I'm calling you. Join me: {room.jump_url}")
+
+    async def _pick_up(self) -> None:
+        """Join the owner, and say what the call is about."""
+        self._rings_left = 0
+        waiting, self._to_say = self._to_say, []
+        try:
+            await self.join_owner()
+        except PageError as error:
+            await self._send(await self._owner(), error.message)
+            return
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(KEYS_SECONDS):
+                while (call := self._call()) is not None and not call.can_be_heard():
+                    await asyncio.sleep(0.1)
+        news = [notice.text for notice in waiting if self._is_fresh(notice)]
+        await self._speak("\n".join(news) or "I'm listening.")
+
+    def _room(self) -> discord.VoiceChannel | None:
+        room = self.get_channel(self._room_id)
+        if isinstance(room, discord.VoiceChannel) and room.guild.id == self._server_id:
+            return room
+        return None
+
+    def _is_fresh(self, notice: Notice) -> bool:
+        return self._modules.clock.now() - notice.created_at < FRESH
 
     # The voice call
 
@@ -275,6 +349,10 @@ class Bot(discord.Client):
 
     async def join_owner(self) -> str:
         """Join the voice channel that the owner is in."""
+        async with self._joining:
+            return await self._join_owner()
+
+    async def _join_owner(self) -> str:
         if self._speech is None:
             raise PageError(
                 "speech_missing", "I can't hear or speak yet. Run `page discord --download-speech`."
@@ -312,8 +390,17 @@ class Bot(discord.Client):
             await client.disconnect(force=True)
 
     async def on_voice_state_update(
-        self, member: discord.Member, _: discord.VoiceState, __: discord.VoiceState
+        self, member: discord.Member, before: discord.VoiceState, after: discord.VoiceState
     ) -> None:
+        room = self._room()
+        if (
+            member.id == self._owner_id
+            and room is not None
+            and after.channel == room
+            and before.channel != room
+        ):
+            await self._pick_up()
+            return
         call = self._call()
         if call is None:
             return

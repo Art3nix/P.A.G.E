@@ -24,7 +24,7 @@ from page.core.failures import FAILURES
 from page.core.logging import log_failure
 from page.core.migrations import Migration, load_migrations, migrate, pending_migrations
 from page.core.outbox import Outbox
-from page.core.ports import Clock
+from page.core.ports import Clock, LaptopDoor
 from page.core.provider import ModelProvider
 from page.core.registry import (
     Command,
@@ -52,6 +52,7 @@ BUILT_IN_COMMANDS = frozenset(
         "discord",
         "doctor",
         "key",
+        "laptop-key",
         "migrate",
         "module",
         "restore",
@@ -140,6 +141,11 @@ class Modules:
             for module in self._all
             if module.state is State.ON and module.registry is not None
         ]
+
+    @property
+    def laptop(self) -> LaptopDoor | None:
+        """Where the owner's laptop asks for orders, if a working module has any."""
+        return next((registry.laptop for registry in self.active if registry.laptop), None)
 
     def tool(self, name: str) -> Tool[BaseModel]:
         """Find a tool by name, or raise the reason why it cannot be used."""

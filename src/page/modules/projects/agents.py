@@ -111,13 +111,17 @@ def run_agent(
     stop: Stop,
     on_step: Callable[[str], None],
     web: WebReader | None = None,
+    addresses: str | None = None,
 ) -> str:
-    """Do one task and return the document. After a stop the result means nothing."""
-    desk = _Desk(files, instructions, web, on_step)
+    """Do one task and return the document. After a stop the result means nothing.
+
+    `addresses` is the text whose links the agent may open, if that is not its instructions.
+    """
+    desk = Desk(files, instructions if addresses is None else addresses, web, on_step)
     rules = f"{_RULES}\n{_WEB if desk.reaches_the_web else _NO_WEB}"
     messages = [
         Message(Speaker.SYSTEM, f"{role.description}\n\n{rules}\n\nToday is {today.isoformat()}."),
-        Message(Speaker.OWNER, _briefing(instructions, project, files)),
+        Message(Speaker.OWNER, briefing(instructions, project, files)),
     ]
     rounds = MAX_ROUNDS_ON_THE_WEB if desk.reaches_the_web else MAX_ROUNDS
     for round_number in range(1, rounds + 1):
@@ -154,7 +158,7 @@ class _Budget:
         return piece, end if end < len(text) else None
 
 
-class _Desk:
+class Desk:
     """What an agent can reach: the files of its own project, and public web pages."""
 
     def __init__(
@@ -279,7 +283,8 @@ def _error(text: str) -> str:
     return json.dumps({"error": text})
 
 
-def _briefing(instructions: str, project: Project, files: Sequence[ProjectFile]) -> str:
+def briefing(instructions: str, project: Project, files: Sequence[ProjectFile]) -> str:
+    """What an agent is told about its task: the project, its goal and the names of its files."""
     listed = [
         f"- {file.name} ({len(file.text)} characters{', a draft' if file.draft else ''})"
         for file in files[:_MAX_LISTED]

@@ -15,6 +15,7 @@ from page.modules.projects.models import (
     AddRole,
     ArchiveProject,
     ChosenFile,
+    ChosenGoal,
     ChosenProject,
     ChosenRole,
     ChosenTask,
@@ -24,12 +25,15 @@ from page.modules.projects.models import (
     EditProject,
     FileInfo,
     FileText,
+    GoalStatus,
+    GoalView,
     NoInput,
     Project,
     ProjectDetails,
     ProjectFile,
     ProjectList,
     ProjectSummary,
+    Pursue,
     ReadFile,
     RenameFile,
     ReplaceFile,
@@ -43,9 +47,11 @@ from page.modules.projects.models import (
 MOST_OPEN_TASKS = 10
 """How many tasks may wait, so that a confused model cannot keep the agents busy for days."""
 MOST_ROLES = 50
+MOST_OPEN_GOALS = 3
 FORGOTTEN_AFTER = timedelta(days=2)
 """From here on, a draft that nobody has read is worth a word."""
 _SHOWN_TASKS = 10
+_SHOWN_GOALS = 3
 _LONGEST_READ = 50_000
 
 
@@ -119,6 +125,24 @@ class Store(Protocol):
     def task(self, task_id: int) -> TaskView | None: ...
 
     def cancel_task(self, task_id: int, now: datetime) -> None: ...
+
+    def add_goal(
+        self, project_id: int, goal: str, now: datetime, key: str | None, most_open: int
+    ) -> int | None:
+        """The new goal's id, or None if too many are open."""
+        ...
+
+    def goal_views(
+        self, limit: int, project_id: int | None = None, *, working: bool = False
+    ) -> list[GoalView]:
+        """The latest first. `working` leaves out those that are over."""
+        ...
+
+    def goal_view(self, goal_id: int) -> GoalView | None: ...
+
+    def cancel_goal(self, goal_id: int, now: datetime) -> None:
+        """Also cancels the task that an agent does for it now."""
+        ...
 
 
 class ProjectService:
@@ -260,8 +284,7 @@ class ProjectService:
         """Put a task in the queue. An agent takes it within seconds, if none is busy."""
         _refuse_private(request.private)
         project = self._open_project(request.project)
-        if not self._can_delegate:
-            raise PageError("projects_no_model", "Agents need a model, and none is set up.")
+        self._require_model()
         self._learn(request)
         task_id = self._store.add_task(
             project.id,
@@ -277,6 +300,27 @@ class ProjectService:
                 f"{MOST_OPEN_TASKS} tasks are waiting already. Cancel one or wait.",
             )
         return self._task(task_id)
+
+    def pursue(self, request: Pursue) -> GoalView:
+        """Give a goal to a team. It makes its own plan, and starts within seconds."""
+        _refuse_private(request.private)
+        project = self._open_project(request.project)
+        self._require_model()
+        goal_id = self._store.add_goal(
+            project.id, request.goal, self._clock.now(), request.request_key, MOST_OPEN_GOALS
+        )
+        if goal_id is None:
+            raise PageError(
+                "projects_too_many_goals",
+                f"Teams work on {MOST_OPEN_GOALS} goals already. Stop one or wait.",
+            )
+        return self._goal(goal_id)
+
+    def stop_goal(self, request: ChosenGoal) -> GoalView:
+        """End the work on a goal. What was written stays. One that is over stays as it is."""
+        self._goal(request.goal_id)
+        self._store.cancel_goal(request.goal_id, self._clock.now())
+        return self._goal(request.goal_id)
 
     def roles(self, request: NoInput) -> RoleList:
         """Every role that an agent can take. Any other can be described."""
@@ -315,9 +359,12 @@ class ProjectService:
         return f"Delete the role “{role.name}”: {role.description}"
 
     def agents(self, request: NoInput) -> TaskList:
-        """The latest tasks of all projects, newest first."""
+        """The latest tasks of all projects, newest first, and the goals that teams work on."""
         del request
-        return TaskList(tasks=self._store.tasks(_SHOWN_TASKS))
+        return TaskList(
+            tasks=self._store.tasks(_SHOWN_TASKS),
+            goals=self._store.goal_views(MOST_OPEN_GOALS, working=True),
+        )
 
     def cancel(self, request: ChosenTask) -> TaskView:
         """Stop a task. One that is already over stays as it is."""
@@ -348,6 +395,16 @@ class ProjectService:
             for task in tasks
             if task.finished_at is not None and task.file is not None
         ]
+        finished += [
+            Signal(
+                f"goal-{goal.id}",
+                f"The team is done with “{goal.goal}” in {goal.project}.",
+                event="goal",
+                silent=True,
+            )
+            for goal in self._store.goal_views(_SHOWN_TASKS)
+            if goal.status is GoalStatus.DONE
+        ]
         return finished + [
             Signal(
                 f"unread-{task.id}",
@@ -371,10 +428,29 @@ class ProjectService:
             for task in self._store.tasks(_SHOWN_TASKS)
             if task.finished_at is None
         ]
+        rows += [
+            Row(
+                f"Team in {goal.project}",
+                goal.goal[:120],
+                f"{goal.steps_done} of {goal.steps}" if goal.steps else "planning",
+                goal.steps_done / goal.steps if goal.steps else 0,
+            )
+            for goal in self._store.goal_views(MOST_OPEN_GOALS, working=True)
+        ]
         rows += [Row(line) for line in self.briefing()]
         return Tile("Agents", rows or [Row("All agents are free")])
 
     # Helpers
+
+    def _require_model(self) -> None:
+        if not self._can_delegate:
+            raise PageError("projects_no_model", "Agents need a model, and none is set up.")
+
+    def _goal(self, goal_id: int) -> GoalView:
+        goal = self._store.goal_view(goal_id)
+        if goal is None:
+            raise PageError("projects_goal_unknown", "There is no such goal.")
+        return goal
 
     def _learn(self, request: Delegate) -> None:
         """Make sure that the role exists, and keep a new one for the next time."""
@@ -405,6 +481,7 @@ class ProjectService:
             archived=project.archived,
             files=self._store.file_list(project.id),
             tasks=self._store.tasks(_SHOWN_TASKS, project.id),
+            goals=self._store.goal_views(_SHOWN_GOALS, project.id),
         )
 
     def _project(self, name: str, *, exact: bool = False) -> Project:

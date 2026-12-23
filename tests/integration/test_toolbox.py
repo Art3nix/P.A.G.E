@@ -70,6 +70,10 @@ def page(tmp_path: Path, clock: FakeClock) -> Generator[Everything]:
     [
         ("could you remind me to call Ada in twenty minutes or so", "reminders_add"),
         ("am I free on Friday afternoon?", "calendar_free"),
+        ("find two hours for the gym this week", "calendar_fit"),
+        ("dinner with Ada on Friday at seven", "calendar_add"),
+        ("move the dentist to Friday", "calendar_change"),
+        ("cancel the training tomorrow", "calendar_delete"),
         ("will I need an umbrella?", "world_weather"),
         ("have someone research how tea shops make money", "projects_delegate"),
         ("where is that thought about a floating tea house", "ideas_find"),
@@ -78,6 +82,10 @@ def page(tmp_path: Path, clock: FakeClock) -> Generator[Everything]:
         ("stop interrupting me for an hour", "initiative_quiet"),
         ("open the music app", "actions_run"),
         ("is the laptop getting too hot?", "machine_status"),
+        ("what does the error on my screen mean", "laptop_look"),
+        ("did the bank send me an email about the loan", "mail_list"),
+        ("write back that I will come on Friday, as an answer to the mail", "mail_draft"),
+        ("let a team of agents prepare the opening of my tea shop", "projects_pursue"),
         ("make me a routine for the evening", "protocols_save"),
         ("half an hour of concentrated work, go", "focus_start"),
         ("could you hop into the voice call", "discord_join"),
@@ -87,6 +95,8 @@ def page(tmp_path: Path, clock: FakeClock) -> Generator[Everything]:
         ("anything at all", "memory_save"),
         ("water the plants on the balcony", "repair_missing"),
         ("is there anything broken in you?", "repair_list"),
+        ("what did I decide about pricing?", "files_search"),
+        ("read me the rest of that document", "files_read"),
     ],
 )
 def test_the_right_tool_is_at_hand(page: Everything, question: str, tool: str) -> None:

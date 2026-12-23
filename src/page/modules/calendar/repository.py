@@ -6,35 +6,31 @@ from datetime import date, datetime
 
 from page.core.clock import from_storage, to_storage
 from page.core.db import Database
-from page.modules.calendar.models import Event, SyncStatus
+from page.modules.calendar.models import Event, Source, SyncStatus
 
 
 class SqliteEvents:
     def __init__(self, database: Database) -> None:
         self._database = database
 
-    def replace_all(self, events: Sequence[Event], status: SyncStatus) -> None:
+    def replace_all(
+        self, events: Sequence[Event], sources: Sequence[Source], status: SyncStatus
+    ) -> None:
         with self._database.write() as connection:
             connection.execute("DELETE FROM calendar_events")
+            _add_events(connection, events)
+            connection.execute("DELETE FROM calendar_sources")
             connection.executemany(
-                "INSERT INTO calendar_events"
-                " (calendar, title, place, busy, starts_at, ends_at, first_day, last_day)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                [
-                    (
-                        event.calendar,
-                        event.title,
-                        event.place,
-                        int(event.busy),
-                        _store_time(event.starts_at),
-                        _store_time(event.ends_at),
-                        _store_day(event.first_day),
-                        _store_day(event.last_day),
-                    )
-                    for event in events
-                ],
+                "INSERT OR REPLACE INTO calendar_sources (address, name, writable)"
+                " VALUES (?, ?, ?)",
+                [(source.address, source.name, int(source.writable)) for source in sources],
             )
             _save_status(connection, status)
+
+    def replace_one(self, address: str, events: Sequence[Event]) -> None:
+        with self._database.write() as connection:
+            connection.execute("DELETE FROM calendar_events WHERE address = ?", (address,))
+            _add_events(connection, events)
 
     def save_status(self, status: SyncStatus) -> None:
         with self._database.write() as connection:
@@ -43,7 +39,21 @@ class SqliteEvents:
     def clear(self) -> None:
         with self._database.write() as connection:
             connection.execute("DELETE FROM calendar_events")
+            connection.execute("DELETE FROM calendar_sources")
             connection.execute("DELETE FROM calendar_status")
+
+    def sources(self) -> list[Source]:
+        with self._database.read() as connection:
+            rows = connection.execute(
+                "SELECT calendar_sources.* FROM calendar_sources"
+                " LEFT JOIN calendar_events ON calendar_events.calendar = calendar_sources.name"
+                " GROUP BY calendar_sources.address"
+                " ORDER BY COUNT(calendar_events.id) DESC, calendar_sources.name"
+            )
+            return [
+                Source(address=row["address"], name=row["name"], writable=bool(row["writable"]))
+                for row in rows
+            ]
 
     def status(self) -> SyncStatus:
         with self._database.read() as connection:
@@ -81,6 +91,31 @@ class SqliteEvents:
             return [_event(row) for row in rows]
 
 
+def _add_events(connection: sqlite3.Connection, events: Sequence[Event]) -> None:
+    connection.executemany(
+        "INSERT INTO calendar_events"
+        " (calendar, title, place, busy, starts_at, ends_at, first_day, last_day, address,"
+        " occurrence, guests)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            (
+                event.calendar,
+                event.title,
+                event.place,
+                int(event.busy),
+                _store_time(event.starts_at),
+                _store_time(event.ends_at),
+                _store_day(event.first_day),
+                _store_day(event.last_day),
+                event.address,
+                event.occurrence,
+                int(event.guests),
+            )
+            for event in events
+        ],
+    )
+
+
 def _save_status(connection: sqlite3.Connection, status: SyncStatus) -> None:
     connection.execute(
         "INSERT OR REPLACE INTO calendar_status"
@@ -108,6 +143,9 @@ def _event(row: sqlite3.Row) -> Event:
         ends_at=_load_time(row["ends_at"]),
         first_day=_load_day(row["first_day"]),
         last_day=_load_day(row["last_day"]),
+        address=row["address"],
+        occurrence=row["occurrence"],
+        guests=bool(row["guests"]),
     )
 
 
