@@ -81,6 +81,7 @@ def page(tmp_path: Path, clock: FakeClock) -> Generator[Everything]:
         ("what does the error on my screen mean", "laptop_look"),
         ("did the bank send me an email about the loan", "mail_list"),
         ("write back that I will come on Friday, as an answer to the mail", "mail_draft"),
+        ("let a team of agents prepare the opening of my tea shop", "projects_pursue"),
         ("make me a routine for the evening", "protocols_save"),
         ("half an hour of concentrated work, go", "focus_start"),
         ("could you hop into the voice call", "discord_join"),

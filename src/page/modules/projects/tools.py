@@ -6,20 +6,25 @@ from page.modules.projects.models import (
     AddRole,
     ArchiveProject,
     ChosenFile,
+    ChosenGoal,
     ChosenProject,
     ChosenRole,
     ChosenTask,
     CreateProject,
     Delegate,
     EditProject,
+    GoalStatus,
+    GoalView,
     NoInput,
     ProjectDetails,
     ProjectList,
+    Pursue,
     ReadFile,
     RenameFile,
     ReplaceFile,
     RoleList,
     SaveFile,
+    TaskKind,
     TaskList,
     TaskStatus,
     TaskView,
@@ -159,6 +164,26 @@ def _add_agent_tools(registry: Registry, service: ProjectService) -> None:
     )
     registry.add_tool(
         Tool(
+            "projects_pursue",
+            "Give a larger goal to a team of agents in a project, such as preparing to open a shop."
+            " The team plans the steps, does them one after the other and reviews the result."
+            " That takes long, so use projects_delegate for a single document.",
+            Access.ADD,
+            Pursue,
+            service.pursue,
+        )
+    )
+    registry.add_tool(
+        Tool(
+            "projects_stop_goal",
+            "Stop a team. What it wrote so far stays.",
+            Access.ADD,
+            ChosenGoal,
+            service.stop_goal,
+        )
+    )
+    registry.add_tool(
+        Tool(
             "projects_agents",
             "Show what the agents are doing and did lately.",
             Access.READ,
@@ -233,7 +258,16 @@ def _add_phrases(registry: Registry) -> None:
             ("(let|have) the {agent} work (in|on) [project] {project} on {instructions}",),
             _delegated,
             "let the researcher work in tea shop on new competitors",
-            {"agent": Text(), "project": Text(), "instructions": Text()},
+            {"agent": Text(form="(?!team$).+"), "project": Text(), "instructions": Text()},
+        )
+    )
+    registry.add_phrase(
+        Phrase(
+            "projects_pursue",
+            ("(let|have) the team work (in|on) [project] {project} on {goal}",),
+            _pursued,
+            "let the team work in tea shop on a plan for the opening",
+            {"project": Text(), "goal": Text()},
         )
     )
     registry.add_phrase(
@@ -248,6 +282,10 @@ def _add_phrases(registry: Registry) -> None:
 
 def _delegated(task: TaskView) -> str:
     return f"The {task.agent} starts on it in {task.project}, as task {task.id}."
+
+
+def _pursued(goal: GoalView) -> str:
+    return f"The team in {goal.project} makes a plan now. I will tell you when it is done."
 
 
 def _roles(result: RoleList) -> str:
@@ -265,11 +303,28 @@ def _show(project: ProjectDetails) -> str:
     lines += [f"- {file.name}{' (draft)' if file.draft else ''}" for file in project.files]
     if not project.files:
         lines.append("No files yet.")
+    lines += map(_goal, project.goals)
     return "\n".join([*lines, *map(_task, project.tasks[:_REPLY_LINES])])
 
 
 def _agents(result: TaskList) -> str:
-    return "\n".join(map(_task, result.tasks[:_REPLY_LINES])) or "No agent has done anything yet."
+    lines = [*map(_goal, result.goals), *map(_task, result.tasks[:_REPLY_LINES])]
+    return "\n".join(lines) or "No agent has done anything yet."
+
+
+def _goal(goal: GoalView) -> str:
+    who = f"The team in {goal.project}"
+    match goal.status:
+        case GoalStatus.WORKING if goal.steps:
+            return f"{who} has done {goal.steps_done} of {goal.steps} steps: {goal.goal}"
+        case GoalStatus.WORKING:
+            return f"{who} is planning: {goal.goal}"
+        case GoalStatus.DONE:
+            return f"{who} is done with: {goal.goal}. {goal.summary}"
+        case GoalStatus.FAILED:
+            return f"{who} gave up on: {goal.goal}. {goal.summary}"
+        case GoalStatus.CANCELLED:
+            return f"{who} was stopped: {goal.goal}"
 
 
 def _task(task: TaskView) -> str:
@@ -280,6 +335,8 @@ def _task(task: TaskView) -> str:
         case TaskStatus.WORKING:
             return f"{who} is working: {task.step.lower()}."
         case TaskStatus.DONE:
+            if task.kind is not TaskKind.WRITE:
+                return f"{who} finished the {task.kind.value}."
             return f"{who} finished {task.file or 'a file that is deleted now'}."
         case TaskStatus.FAILED:
             return f"{who} failed. {task.problem}"
