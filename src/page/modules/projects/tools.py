@@ -227,6 +227,16 @@ def _add_phrases(registry: Registry) -> None:
         )
     )
     registry.add_phrase(
+        # Mostly for schedules, which need a sentence that works without a model.
+        Phrase(
+            "projects_delegate",
+            ("(let|have) the {agent} work (in|on) [project] {project} on {instructions}",),
+            _delegated,
+            "let the researcher work in tea shop on new competitors",
+            {"agent": Text(), "project": Text(), "instructions": Text()},
+        )
+    )
+    registry.add_phrase(
         Phrase(
             "projects_roles",
             ("(what|which) (roles|agents) (are there|do I have)", "(show|list) [my|the] roles"),
@@ -234,6 +244,10 @@ def _add_phrases(registry: Registry) -> None:
             "which roles are there",
         )
     )
+
+
+def _delegated(task: TaskView) -> str:
+    return f"The {task.agent} starts on it in {task.project}, as task {task.id}."
 
 
 def _roles(result: RoleList) -> str:

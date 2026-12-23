@@ -82,6 +82,8 @@ def page(tmp_path: Path, clock: FakeClock) -> Generator[Everything]:
         ("half an hour of concentrated work, go", "focus_start"),
         ("could you hop into the voice call", "discord_join"),
         ("what facts do you remember about my travels", "memory_index"),
+        ("run my good morning routine by yourself on weekdays at 7", "schedules_add"),
+        ("whenever a job is finished, make a backup", "schedules_add_trigger"),
         ("anything at all", "memory_save"),
     ],
 )

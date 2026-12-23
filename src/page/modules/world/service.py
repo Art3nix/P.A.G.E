@@ -201,7 +201,10 @@ class WorldService:
 
     def signals(self) -> list[Signal]:
         """Weather that the owner should know about before going out."""
-        return [Signal(f"{kind}-{day.isoformat()}", text) for kind, day, text in self._warnings()]
+        return [
+            Signal(f"{kind}-{day.isoformat()}", text, event="weather")
+            for kind, day, text in self._warnings()
+        ]
 
     def tile(self) -> Tile:
         rows: list[Row] = []

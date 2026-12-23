@@ -57,7 +57,7 @@ class InitiativeService:
 
     def look(self) -> None:
         """The job: say what is new, in one message."""
-        noticed = self._signals()
+        noticed = [signal for signal in self._signals() if not signal.silent]
         if not noticed:
             return
         known = self._told.known(signal.key for signal in noticed)
