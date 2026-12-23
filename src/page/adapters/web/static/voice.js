@@ -121,6 +121,7 @@ export class Voice {
     }, 50);
     this.playing = source;
     await new Promise((resolve) => {
+      this.finish = resolve; // The browser does not tell the end of a sound that `stop` cut off.
       source.onended = resolve;
       source.start();
     });
@@ -131,6 +132,7 @@ export class Voice {
 
   hush() {
     this.playing?.stop();
+    this.finish?.();
   }
 
   stop() {

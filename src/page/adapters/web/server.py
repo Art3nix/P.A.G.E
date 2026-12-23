@@ -18,8 +18,10 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from page.adapters.recognition.owner import SAMPLES, OwnerCheck
 from page.adapters.web.access import (
     COOKIE,
+    PHOTO,
     RECORDING,
     cookie_value,
     is_from_the_page,
@@ -28,7 +30,14 @@ from page.adapters.web.access import (
     is_the_laptop,
     sign_in_key,
 )
-from page.adapters.web.voice import LARGEST_RECORDING, LoadSpeech, WebVoice, latest_answer
+from page.adapters.web.voice import (
+    LARGEST_PHOTO,
+    LARGEST_RECORDING,
+    LoadSpeech,
+    WebVoice,
+    latest_answer,
+    recording,
+)
 from page.core.chat import MAX_MESSAGE, Chat
 from page.core.errors import PageError
 from page.core.instant import InstantRoute
@@ -74,6 +83,8 @@ _STATIC = {
                 "land.js",
                 "voice.js",
                 "microphone.js",
+                "camera.js",
+                "lesson.js",
             ),
             "text/css": ("page.css", "dashboard.css"),
             "font/woff2": (
@@ -91,6 +102,7 @@ _STATUS = {
     "not_found": 404,
     "not_signed_in": 401,
     "not_from_page": 403,
+    "not_recognised": 403,
     "too_large": 413,
     "timed_out": 504,
 }
@@ -134,7 +146,11 @@ class _Decision(_Body):
 
 
 def create_app(
-    modules: Modules, key: str, router: Router, load_speech: LoadSpeech | None = None
+    modules: Modules,
+    key: str,
+    router: Router,
+    load_speech: LoadSpeech | None = None,
+    owner: OwnerCheck | None = None,
 ) -> Starlette:
     """Build the web application. `key` is what the owner signs in with."""
     runner = ToolRunner(modules)
@@ -142,7 +158,7 @@ def create_app(
     transcript = StoredTranscript(modules.database, modules.clock, CHANNEL)
     chat = Chat(modules, runner, instant, router, transcript=transcript)
 
-    voice = WebVoice(load_speech)
+    voice = WebVoice(load_speech, owner)
 
     async def static(request: Request) -> Response:
         name, kind = _STATIC[request.url.path]
@@ -228,15 +244,18 @@ def create_app(
         return await _answer(work, VOICE_LIMIT_SECONDS)
 
     async def hear(request: Request) -> Response:
-        if request.headers["content-type"].partition(";")[0] != RECORDING:
+        """Take the sound. The last `photo` bytes are what the camera saw, if there is one."""
+        _expect(request, RECORDING)
+        rate = _number(request, "rate")
+        size = _number(request, "photo")
+        body = await _body(request, LARGEST_RECORDING + min(size, LARGEST_PHOTO))
+        if size > min(len(body), LARGEST_PHOTO):
             raise PageError("request_invalid", "The page sent something unexpected.")
-        recording = await _body(request, LARGEST_RECORDING)
-        rate = request.query_params.get("rate", "")
+        samples, photo = body[: len(body) - size], body[len(body) - size :]
         following = request.query_params.get("following") == "true"
 
         def work() -> object:
-            number = int(rate) if rate.isdecimal() and len(rate) < 6 else 0
-            return {"said": voice.hear(recording, number, following=following)}
+            return {"said": voice.hear(samples, rate, following=following, photo=photo)}
 
         return await _answer(work, VOICE_LIMIT_SECONDS)
 
@@ -255,6 +274,47 @@ def create_app(
             return voice.say(text)
 
         return Response(await _wait(work, VOICE_LIMIT_SECONDS), media_type="audio/wav")
+
+    def the_owner() -> OwnerCheck:
+        if owner is None:
+            raise PageError("recognition_missing", "I can't learn voices or faces here.")
+        return owner
+
+    async def knows(_: Request) -> Response:
+        def work() -> object:
+            known = the_owner().known()
+            return {"voice": bool(known.voice), "face": bool(known.faces), "samples": SAMPLES}
+
+        return await _answer(work)
+
+    async def learn_voice(request: Request) -> Response:
+        _expect(request, RECORDING)
+        samples = await _body(request, LARGEST_RECORDING)
+        rate = _number(request, "rate")
+        first = request.query_params.get("first") == "true"
+
+        def work() -> object:
+            return {"left": the_owner().learn_voice(recording(samples, rate), first=first)}
+
+        return await _answer(work, VOICE_LIMIT_SECONDS)
+
+    async def learn_face(request: Request) -> Response:
+        _expect(request, PHOTO)
+        photo = await _body(request, LARGEST_PHOTO)
+        first = request.query_params.get("first") == "true"
+
+        def work() -> object:
+            return {"left": the_owner().learn_face(photo, first=first)}
+
+        return await _answer(work, VOICE_LIMIT_SECONDS)
+
+    async def forget_owner(_: Request) -> Response:
+        def work() -> object:
+            with logged_action("owner.forget"):
+                the_owner().forget()
+            return {}
+
+        return await _answer(work)
 
     async def run_tool(request: Request) -> Response:
         body = await _read(request, _RunTool)
@@ -423,6 +483,10 @@ def create_app(
             route("/api/voice", wake_voice, "POST"),
             route("/api/voice/heard", hear, "POST"),
             route("/api/voice/speech", speak, "GET"),
+            route("/api/owner", knows, "GET"),
+            route("/api/owner/voice", learn_voice, "POST"),
+            route("/api/owner/face", learn_face, "POST"),
+            route("/api/owner/forget", forget_owner, "POST"),
             route("/api/chat", read_chat, "GET"),
             route("/api/chat", say, "POST"),
             route("/api/chat/approval", decide, "POST"),
@@ -450,9 +514,14 @@ def create_app(
     )
 
 
-def serve(modules: Modules, router: Router, load_speech: LoadSpeech | None = None) -> None:
+def serve(
+    modules: Modules,
+    router: Router,
+    load_speech: LoadSpeech | None = None,
+    owner: OwnerCheck | None = None,
+) -> None:
     """Run the web server until it is stopped."""
-    app = create_app(modules, sign_in_key(modules.settings.data_dir), router, load_speech)
+    app = create_app(modules, sign_in_key(modules.settings.data_dir), router, load_speech, owner)
     try:
         listener = socket.create_server((HOST, modules.settings.web_port))
     except OSError:
@@ -492,6 +561,16 @@ async def _read[Model: BaseModel](request: Request, model: type[Model]) -> Model
         return model.model_validate(json.loads(await _body(request, LARGEST_BODY)))
     except (ValidationError, ValueError, RecursionError):
         raise PageError("request_invalid", "The page sent something unexpected.") from None
+
+
+def _expect(request: Request, kind: str) -> None:
+    if request.headers["content-type"].partition(";")[0] != kind:
+        raise PageError("request_invalid", "The page sent something unexpected.")
+
+
+def _number(request: Request, name: str) -> int:
+    text = request.query_params.get(name, "")
+    return int(text) if text.isdecimal() and len(text) < 7 else 0
 
 
 async def _body(request: Request, largest: int) -> bytes:

@@ -20,6 +20,7 @@ flowchart TD
     mailbox[mail: reads an inbox, adds drafts]
     discord[discord: messages and calls]
     speech[speech: hears and speaks]
+    recognition[recognition: is it the owner?]
     internet[internet: weather, news, web]
     machine[machine: looks, starts programs]
     folders[files: reads folders and PDFs]
@@ -73,7 +74,7 @@ flowchart TD
   mail -. interface .-> mailbox
   cli --> app
   cli --> web & discord
-  web --> chat & runner & speech
+  web --> chat & runner & speech & recognition
   web -. passes on reports and results .-> laptop
   chat --> transcript
   transcript --> db
@@ -378,16 +379,19 @@ sequenceDiagram
   participant page as dashboard in the browser
   participant voice as adapters/web/voice
   participant speech as adapters/speech
+  participant owner as adapters/recognition
   participant chat as core/chat
   Owner->>page: "Voice"
   page->>voice: open the speech models
   Owner->>page: Page, system status.
   Note over page: a pause ends the sentence
-  page->>voice: the recording of this sentence
+  page->>voice: the recording of this sentence, with a photo if the camera is on
   voice->>speech: turn into text
   alt the name is missing
     voice-->>page: nothing, it was not meant for P.A.G.E
   else
+    voice->>owner: does this sound like the owner?
+    Note over voice,owner: if not, the page says so and nothing happens
     voice-->>page: "system status."
     page->>chat: the same as typing it
     page->>voice: read out the answer
@@ -399,11 +403,54 @@ sequenceDiagram
 
 - **Recordings go only to P.A.G.E's own machine,** are turned into text there and are not stored. Sentences
   without "Page" or "Hey Page" are dropped after that.
-- **Anyone near the microphone can speak.** P.A.G.E does not recognise voices, so switch the voice off when
-  others are around. Approvals always need a press of the button.
+- **Only the owner is answered,** once P.A.G.E has learned the owner's voice. Until then, anyone near the
+  microphone can speak to it. Approvals always need a press of the button. See the next section.
 - While it speaks, it does not listen, so that it does not hear itself. "Stop" ends the speech.
 - Browsers allow the microphone only on the machine itself (`127.0.0.1`) or over HTTPS.
 - Its own messages are read out too while the voice is on.
+
+## How P.A.G.E knows its owner
+
+"Know me" on the dashboard teaches it: five sentences read aloud, then five photos if the owner wants the
+camera to help. `adapters/recognition` turns each into a row of numbers, a *print*. Two prints of the same
+person point in nearly the same direction, and how nearly is the likeness, from -1 to 1.
+
+```mermaid
+flowchart TD
+  sentence[a sentence that was meant for P.A.G.E] --> learned{is a voice learned?}
+  learned -- no --> answer[answer]
+  learned -- yes --> camera{what does the camera see?}
+  camera -- "no camera, or no face learned" --> alone[needs a likeness of 0.42]
+  camera -- the owner --> view[needs only 0.33]
+  camera -- "nobody, or only others" --> away[needs 0.50]
+  alone & view & away --> enough{does the voice reach it?}
+  enough -- yes --> answer
+  enough -- no --> refuse[say so, and do nothing]
+```
+
+- **The voice decides, and the camera helps.** One or two words are often too little to tell a voice by. If
+  the owner is in view, less is enough. A face alone never lets a sentence through, so a stranger who
+  speaks next to the owner is refused.
+- **How well it works.** Measured on short clips from the public Speech Commands recordings, with three
+  random groups of 40 people:
+
+  | Length of the sentence | Owner refused, camera sees the owner / no camera / camera does not | A stranger let through, in the same order |
+  | --- | --- | --- |
+  | one word | 9% / 28% / 57% | 2.9% / 0.4% / under 0.1% |
+  | two words | 0.1% / 3% / 9% | 6.5% / 1.2% / 0.2% |
+  | three words | 0% / 0.4% / 1.4% | 8.6% / 2.0% / 0.4% |
+
+  Learning and testing used the same kind of recording, so another microphone or a cold will do worse. The
+  face model told 38 pairs of photos of the same person from 262 pairs of different people without a
+  mistake.
+- **It is not a lock.** A recording of the owner's voice can fool it, and so can a photo in front of the
+  camera. That is why speech still cannot approve anything, and why signing in still needs the key.
+- **What is kept:** only the prints, in `owner-prints.json` in the data folder. Only P.A.G.E's own user can
+  read it. It is not in the database, so not in backups, no tool or model can see it, and nothing about
+  other people is ever stored. Photos and recordings are measured on P.A.G.E's own machine and dropped.
+- **If the file is damaged** or a model is missing, spoken sentences are refused and not let through.
+- Typing is not checked, since the page needs the key. Discord is not either: it already tells P.A.G.E whose
+  account speaks.
 
 ## What P.A.G.E does without being asked
 
@@ -537,6 +584,7 @@ moment.
 | --- | --- | --- |
 | `page web` | Runs the web page, for this machine only | `serve` |
 | `page key` | Shows the sign-in key of the web page. `--new` replaces it | `sign_in_key` |
+| `page owner` | Shows whether P.A.G.E knows the owner's voice and face. `--download` fetches the models for it, `--forget` deletes what it learned | `OwnerCheck` |
 | `page laptop-key` | Shows the key that connects the laptop, and creates it. `--new` replaces it at once | `laptop_key` |
 | `page discord` | Answers on Discord until stopped. `--set-token` stores the bot token, `--download-speech` fetches the speech models | `serve` |
 | `page cloud-key` | Stores the key for Gemini | `save_key` |
@@ -605,7 +653,10 @@ It listens on this machine only. Reaching it from another device needs a private
 | `GET /`, `/dashboard` and the files in `static/` | The two pages themselves. The only part that needs no sign-in, apart from signing in | |
 | `GET /api/dashboard` | The tiles of all modules, the names that run something, the latest messages and whether there is a voice | `Modules.tiles`, `InstantRoute.shortcuts` |
 | `POST /api/voice` | Opens the speech models | `WebVoice.wake` |
-| `POST /api/voice/heard` | Takes the recording of one sentence and returns its words, or nothing if it was not for P.A.G.E | `WebVoice.hear` |
+| `POST /api/voice/heard` | Takes the recording of one sentence and returns its words, or nothing if it was not for P.A.G.E. A photo may follow the sound; `?photo=` is its size. Answers 403 if somebody else spoke | `WebVoice.hear` |
+| `GET /api/owner` | Whether the owner's voice and face are known, and how many samples a lesson takes | `OwnerCheck.known` |
+| `POST /api/owner/voice`, `/api/owner/face` | Takes one sentence or one photo of a lesson, and returns how many are left | `OwnerCheck.learn_voice`, `learn_face` |
+| `POST /api/owner/forget` | Deletes the prints | `OwnerCheck.forget` |
 | `GET /api/voice/speech` | The latest answer as sound, or one of the messages with `?notice=` | `WebVoice.say` |
 | `POST /api/login`, `/api/logout` | Signs a browser in or out | `access.py` |
 | `GET /api/state` | The modules with their states, example sentences and the models | `Modules`, `InstantRoute`, `Router` |
@@ -634,16 +685,19 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 | `dashboard.html`, `dashboard.css`, `dashboard.js` | The dashboard: its structure, look and behaviour |
 | `globe.js`, `land.js` | Draws the globe and its rings, and where there is land (from Natural Earth, which is in the public domain) |
 | `voice.js`, `microphone.js` | Finds sentences in what the microphone hears, and plays answers |
+| `camera.js` | Takes photos with the camera |
+| `lesson.js` | The "Know me" window, which teaches P.A.G.E the owner's voice and face |
 | `saira-*.woff2`, `saira-LICENSE.txt` | The typeface Saira Semi Condensed and its open licence |
 
 ### `adapters/web/voice.py`: hearing and speaking for the browser
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `WebVoice` | `wake` opens the speech models at the first use, `hear` turns a recording into a sentence for P.A.G.E or nothing, `say` turns a text into a sound file | `create_app` |
+| `WebVoice` | `wake` opens the speech models at the first use, `hear` turns a recording into a sentence for P.A.G.E or nothing and refuses other people than the owner, `say` turns a text into a sound file | `create_app` |
 | `latest_answer` | What to read out after a question, also that an approval is waiting | `create_app` |
 | `LoadSpeech` | The type of the function that opens the speech models | `cli`, `create_app` |
-| `LARGEST_RECORDING` | The largest recording it accepts, about 25 seconds | `create_app` |
+| `recording` | Checks that what the page sent can be sound | `WebVoice`, `create_app` |
+| `LARGEST_RECORDING`, `LARGEST_PHOTO` | The largest recording it accepts, about 25 seconds, and the largest photo | `create_app` |
 
 ### `adapters/discord/bot.py`: the bot
 
@@ -715,11 +769,41 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 | `model_folder` | Where a model is, or the reason why it cannot be used | `LocalSpeech` |
 | `FOLDER` | `speech`: the folder for models in the data folder | This file |
 
-### `adapters/keys.py`: files with a key in them
+### `adapters/recognition/owner.py`: is it the owner?
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `save_secret`, `read_secret` | Store a key in a file that only this user can read, and refuse one that others can read | `gemini`, `internet/web`, `companion` |
+| `OwnerCheck` | `is_owner` judges one sentence. `learn_voice` and `learn_face` take the samples of a lesson, `known` reads what was learned, `forget` deletes it, `wake` opens the models early | `WebVoice`, `create_app`, `cli` |
+| `OwnerPrints`, `Print` | Everything that is kept: one print of the voice, and one per photo | `OwnerCheck` |
+| `Senses` | The interface of the models that measure voices and faces | `OwnerCheck`; implemented by `LocalSenses` |
+| `LoadSenses` | The type of the function that opens them | `cli`, `OwnerCheck` |
+| `VOICE_ALONE`, `VOICE_IN_VIEW`, `VOICE_OUT_OF_VIEW` | How alike a voice has to be without a camera, while the owner is in view, and while not | `OwnerCheck` |
+| `SAME_FACE` | How alike two faces of one person are at least | `OwnerCheck` |
+| `SAMPLES`, `SHORTEST_LESSON_SECONDS` | How many samples a lesson takes, and how long a sentence must be | `OwnerCheck`, `create_app` |
+| `FILE` | The name of the file with the prints | This file |
+
+### `adapters/recognition/local.py`: measuring voices and faces
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `LocalSenses` | Runs the models on this machine. `voice` cuts off the silence and measures who speaks, `faces` measures every face in a photo. The face models are opened at the first photo. Implements `Senses` | `cli` |
+
+### `adapters/recognition/models.py`: the recognition models
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `VOICE`, `FACE_FINDER`, `FACE` | The three models: WeSpeaker for voices, YuNet to find faces and SFace to compare them | `LocalSenses`, `download_models` |
+| `RecognitionModel` | Where a model comes from, and the checksum of the tested file | This file |
+| `download_models` | Fetches what is missing, and refuses a file that is not the tested one | `cli` |
+| `model_file` | Where a model is, or the reason why it cannot be used | `LocalSenses` |
+| `FOLDER` | `recognition`: the folder for these models in the data folder | This file |
+
+### `adapters/keys.py`: files that only P.A.G.E's user can read
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `save_secret`, `read_secret` | Store a key in a private file, and read it | `gemini`, `internet/web`, `companion` |
+| `write_private`, `read_private` | Write any text to a file that only this user can read, and refuse to read one that others can read | `OwnerCheck`, this file |
 | `is_open_to_others` | Whether other users could read a file. On Windows the folder of the user is closed anyway, so nothing is checked there | This file, `discord/access` |
 
 ### `adapters/models/stream.py`: reading an answer as it is written
@@ -890,6 +974,7 @@ It opens the inbox for reading only, and its one way to write is a new draft. Th
 | `laptop_key`, `replace_laptop_key` | The same two for the laptop's own key. A new one counts at once | `cli` |
 | `is_the_laptop` | Whether a request has the laptop's key. Always no until there is one | `create_app` |
 | `COOKIE`, `KEY_NAME`, `LAPTOP_KEY_NAME` | The names of the cookie and of the key files | `create_app`, this file |
+| `PHOTO` | What the page calls a photo, `image/jpeg` | `create_app`, this file |
 | `RECORDING` | The type of content of a recording, which a foreign website cannot send unnoticed | `create_app` |
 
 ### `core/modules.py`: loads the modules

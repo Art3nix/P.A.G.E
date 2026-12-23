@@ -22,7 +22,9 @@
       <span id="date"></span>
       <span id="doing" role="status"></span>
       <span id="models"></span>
+      <span id="watching" hidden>camera on</span>
       <label class="check"><input id="private" type="checkbox"> Private</label>
+      <button type="button" id="know" class="link" hidden>Know me</button>
       <a href="/">All settings</a>
       <span id="clock"></span>
     </header>
@@ -56,5 +58,21 @@
     <div class="column" id="world"></div>
     <footer id="shortcuts"></footer>
   </main>
+  <dialog id="lesson" aria-labelledby="lesson-title">
+    <h2 id="lesson-title">Know me</h2>
+    <p id="lesson-text" aria-live="polite"></p>
+    <video id="lesson-video" hidden></video>
+    <p id="lesson-line" aria-live="polite"></p>
+    <p id="lesson-problem" class="hot" role="alert"></p>
+    <button type="button" id="take-photo" hidden>Take the photo</button>
+    <div id="lesson-choices" hidden>
+      <button type="button" id="learn-voice">Learn my voice</button>
+      <button type="button" id="learn-face">Learn my face too</button>
+      <button type="button" id="forget">Forget me</button>
+    </div>
+    <p class="dim">I keep only measurements of your voice and face, on the machine I run on. Recordings
+      and photos are not kept.</p>
+    <button type="button" id="lesson-close">Close</button>
+  </dialog>
 </body>
 </html>

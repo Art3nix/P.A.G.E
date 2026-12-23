@@ -55,6 +55,7 @@ BUILT_IN_COMMANDS = frozenset(
         "laptop-key",
         "migrate",
         "module",
+        "owner",
         "restore",
         "say",
         "search-key",

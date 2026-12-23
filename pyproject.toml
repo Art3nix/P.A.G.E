@@ -21,6 +21,7 @@ discord = ["discord.py[voice]>=2.7.1,<2.8"]
 # Version 2 cannot use the voice that P.A.G.E speaks with. The core has to be named, because the lock
 # file misses that sherpa-onnx needs exactly the same version of it.
 speech = ["numpy>=2", "sherpa-onnx==1.13.8", "sherpa-onnx-core==1.13.8"]
+face = ["numpy>=2", "opencv-python-headless>=5.1"]
 # For `page-laptop`: takes a picture of the screen.
 laptop = ["pillow>=12"]
 
@@ -34,7 +35,7 @@ page-laptop-hidden = "page.adapters.laptop.companion:main"
 
 [dependency-groups]
 dev = [
-    "page-assistant[discord,laptop,speech]",
+    "page-assistant[discord,face,laptop,speech]",
     "httpx2>=2.18",
     "pyright>=1.1.414",
     "pytest>=9.0",

@@ -11,9 +11,10 @@ from pydantic import BaseModel
 from starlette.testclient import TestClient
 
 from page.adapters.models.ollama import OllamaProvider
+from page.adapters.recognition.owner import SAMPLES, OwnerCheck, Print
 from page.adapters.web import server
 from page.adapters.web.server import LARGEST_BODY, create_app
-from page.adapters.web.voice import LARGEST_RECORDING, latest_answer
+from page.adapters.web.voice import LARGEST_PHOTO, LARGEST_RECORDING, latest_answer
 from page.app import MODULES
 from page.core.chat import Approval, ChatView
 from page.core.config import Settings
@@ -336,6 +337,72 @@ def test_voice_needs_the_owner_and_the_models(visitor: TestClient, owner: TestCl
     owner.post("/api/logout", json={})
     assert visitor.get("/api/voice/speech").status_code == 401
     assert visitor.post("/api/voice", json={}).status_code == 401
+
+
+class FakeSenses:
+    """Tells voices apart by their first letter, and photos by their first byte."""
+
+    def voice(self, audio: Audio) -> Print:
+        return (1.0, 0.0) if audio.samples.startswith(b"P") else (0.0, 1.0)
+
+    def faces(self, photo: bytes) -> list[Print]:
+        return [(1.0, 0.0) if photo.startswith(b"P") else (0.0, 1.0)]
+
+
+@pytest.fixture
+def known(tmp_path: Path, clock: FakeClock, speech: FakeSpeech) -> TestClient:
+    """A page that can learn who its owner is."""
+    modules = Modules(Settings(data_dir=tmp_path / "data"), clock, MODULES)
+    modules.migrate()
+    check = OwnerCheck(tmp_path / "data", FakeSenses)
+    app = create_app(modules, KEY, Router(modules.database, clock), lambda: speech, check)
+    client = TestClient(app, base_url=HOME)
+    client.post("/api/login", json={"key": KEY})
+    return client
+
+
+def test_only_the_owner_is_answered_once_the_voice_is_known(known: TestClient) -> None:
+    assert hear(known, "page, system status.") == "system status."
+    recorded = {"Content-Type": "audio/l16"}
+    for number in range(SAMPLES):
+        path = f"/api/owner/voice?rate=8000&first={'true' if number == 0 else 'false'}"
+        answer = known.post(path, content=b"P " * 32000, headers=recorded)
+        assert answer.json() == {"left": SAMPLES - 1 - number}
+    assert known.get("/api/owner").json() == {"voice": True, "face": False, "samples": SAMPLES}
+
+    assert hear(known, "Page, system status.") == "system status."
+    # Talk that was not meant for P.A.G.E is nobody's business, whoever it came from.
+    assert hear(known, "is anybody there?") is None
+    refused = known.post(
+        "/api/voice/heard?rate=16000", content=b"page, system status.", headers=recorded
+    )
+    assert (refused.status_code, refused.json()["code"]) == (403, "not_recognised")
+
+    for number in range(SAMPLES):
+        path = f"/api/owner/face?first={'true' if number == 0 else 'false'}"
+        answer = known.post(path, content=b"Photo", headers={"Content-Type": "image/jpeg"})
+        assert answer.json() == {"left": SAMPLES - 1 - number}
+    path = "/api/voice/heard?rate=16000&photo=5"
+    answer = known.post(path, content=b"Page, system status.Photo", headers=recorded)
+    assert answer.json() == {"said": "system status."}, "the photo is not part of the sound"
+
+    assert known.post("/api/owner/forget", json={}).status_code == 200
+    assert hear(known, "page, system status.") == "system status."
+
+
+def test_odd_photos_and_lessons(known: TestClient, owner: TestClient) -> None:
+    def send(path: str, content: bytes, kind: str) -> int:
+        return known.post(path, content=content, headers={"Content-Type": kind}).status_code
+
+    assert send("/api/voice/heard?rate=16000&photo=9", b"Page", "audio/l16") == 400
+    assert send("/api/owner/voice?rate=16000", b"ab", "image/jpeg") == 400
+    assert send("/api/owner/face", b"ab", "audio/l16") == 400
+    assert send("/api/owner/face", b"a" * (LARGEST_PHOTO + 1), "image/jpeg") == 413
+    assert owner.get("/api/owner").json()["code"] == "recognition_missing"
+    known.post("/api/logout", json={})
+    for path in ("voice", "face", "forget"):
+        assert known.post(f"/api/owner/{path}", json={}).status_code == 401
+    assert known.get("/api/owner").status_code == 401
 
 
 def test_an_approval_is_read_out_and_waits_for_a_click() -> None:

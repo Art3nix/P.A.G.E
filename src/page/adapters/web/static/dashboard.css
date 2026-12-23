@@ -135,6 +135,21 @@ button[aria-pressed=true] { background: var(--ice); color: #04191b; border-color
 :focus-visible { outline: 2px solid var(--ice); outline-offset: 2px; }
 footer { grid-area: foot; display: flex; flex-wrap: wrap; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; }
 footer button::first-letter { text-transform: uppercase; }
+button.link { min-height: 0; border: 0; padding: 0; color: var(--ice); text-decoration: underline; }
+#watching { color: var(--ice); }
+#lesson {
+  width: min(520px, calc(100vw - 32px));
+  background: var(--back);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  padding: 22px 24px;
+}
+#lesson::backdrop { background: rgb(0 0 0 / .6); }
+#lesson > * + * { margin-top: 14px; }
+#lesson p:empty { display: none; }
+#lesson-line { font-size: 21px; font-weight: 300; line-height: 1.35; }
+#lesson-video { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; transform: scaleX(-1); }
+#lesson-choices { display: flex; flex-wrap: wrap; gap: 8px; }
 #login { max-width: 22rem; margin: 0 auto; padding: 20vh 16px 0; display: grid; gap: 14px; }
 #login label { display: grid; gap: 6px; }
 @media (min-width: 1001px) {

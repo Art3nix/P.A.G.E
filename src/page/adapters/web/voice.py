@@ -3,7 +3,7 @@
 The browser records and plays. Recognising words and making speech happen here, on the owner's own
 hardware, so no recording leaves it. Only a sentence that starts with P.A.G.E's name counts, or one
 that follows an answer right away. A sentence can ask for anything that a typed one can, but it can
-never approve anything. P.A.G.E does not know voices: whoever is near the microphone can speak.
+never approve anything. Once the owner has taught P.A.G.E their voice, it answers to nobody else.
 """
 
 import io
@@ -11,6 +11,7 @@ import wave
 from collections.abc import Callable
 from threading import Lock
 
+from page.adapters.recognition.owner import OwnerCheck
 from page.adapters.speech.text import addressed, for_speech
 from page.core.chat import ChatView, Who
 from page.core.errors import PageError
@@ -18,15 +19,21 @@ from page.core.ports import Audio, Speech
 
 LARGEST_RECORDING = 1_000_000
 """About 25 seconds."""
+LARGEST_PHOTO = 100_000
+"""A photo of the camera, 640 pixels wide, has about 40,000 bytes."""
 _RATES = range(8000, 48001)
 
 type LoadSpeech = Callable[[], Speech]
 
 
 class WebVoice:
-    def __init__(self, load: LoadSpeech | None) -> None:
-        """`load` opens the speech models. That takes seconds and memory, so it waits for a use."""
+    def __init__(self, load: LoadSpeech | None, owner: OwnerCheck | None = None) -> None:
+        """`load` opens the speech models. That takes seconds and memory, so it waits for a use.
+
+        Without `owner`, everybody counts.
+        """
         self._load = load
+        self._owner = owner
         self._speech: Speech | None = None
         self._lock = Lock()
 
@@ -37,17 +44,22 @@ class WebVoice:
         with self._lock:
             if self._speech is None:
                 self._speech = self._load()
-            return self._speech
+        if self._owner is not None:
+            self._owner.wake()
+        return self._speech
 
-    def hear(self, samples: bytes, rate: int, *, following: bool) -> str | None:
+    def hear(self, samples: bytes, rate: int, *, following: bool, photo: bytes = b"") -> str | None:
         """What was said to P.A.G.E, without its name. None if it was not meant for it.
 
-        `following` means that P.A.G.E has just spoken, so that a reply needs no name.
+        `following` means that P.A.G.E has just spoken, so that a reply needs no name. `photo` is
+        what the camera saw. Raises PageError if somebody else spoke to P.A.G.E.
         """
-        if rate not in _RATES or not samples or len(samples) % 2:
-            raise PageError("request_invalid", "The page sent something unexpected.")
-        text = self.wake().transcribe(Audio(samples, rate))
-        return addressed(text, alone=following) if text else None
+        audio = recording(samples, rate)
+        text = self.wake().transcribe(audio)
+        said = addressed(text, alone=following) if text else None
+        if said is None or self._owner is None or self._owner.is_owner(audio, photo):
+            return said
+        raise PageError("not_recognised", "I did not recognise your voice, so I did nothing.")
 
     def say(self, text: str) -> bytes:
         """Speak a text, as the content of a WAV file."""
@@ -59,6 +71,13 @@ class WebVoice:
             out.setframerate(audio.rate)
             out.writeframes(audio.samples)
         return file.getvalue()
+
+
+def recording(samples: bytes, rate: int) -> Audio:
+    """What the page recorded, or PageError if it cannot be sound."""
+    if rate not in _RATES or not samples or len(samples) % 2:
+        raise PageError("request_invalid", "The page sent something unexpected.")
+    return Audio(samples, rate)
 
 
 def latest_answer(chat: ChatView) -> str:
