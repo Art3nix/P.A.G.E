@@ -47,6 +47,11 @@ changed and what the reviewer should check. You cannot run tests, so never say t
 no change to the code can help, change nothing and say why."""
 
 
+_NOTHING_CHANGED = """\
+(From P.A.G.E.) No file has changed yet. Describing a change does not make it. Make it now with \
+replace_text or create_file, then summarise. If no change to the code can help, answer why."""
+
+
 class _Arguments(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -91,6 +96,7 @@ def draft_fix(
         Message(Role.SYSTEM, "\n\n".join(filter(None, (_INSTRUCTIONS, rules)))),
         Message(Role.OWNER, _describe(issue, code)),
     ]
+    was_asked = False
     for round_number in range(1, MAX_ROUNDS + 1):
         on_step("Thinking")
         tools = bench.tools if round_number < MAX_ROUNDS else []
@@ -114,6 +120,11 @@ def draft_fix(
             continue
         if problems:
             raise PageError("repair_invalid", "The agent's code was not valid Python.")
+        if not bench.changed and not was_asked and round_number < MAX_ROUNDS:
+            # Small models describe a change and forget to make it.
+            was_asked = True
+            messages.append(Message(Role.OWNER, _NOTHING_CHANGED))
+            continue
         patch = make_patch(code, bench.files)
         if not patch:
             raise PageError(

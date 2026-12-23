@@ -436,6 +436,18 @@ def test_a_draft_stays_small_enough_to_read(tmp_path: Path, clock: FakeClock) ->
     assert len(shop.show().files) == MAX_CHANGED
 
 
+def test_a_change_that_was_only_described_is_asked_for(tmp_path: Path, clock: FakeClock) -> None:
+    model = FakeModel(says("I guarded the division."), FIX, says("Now I did."))
+    shop = Workshop(tmp_path, clock, model)
+    shop.wish()
+    shop.run("draft", issue_id=1)
+    shop.work()
+    assert "No file has changed yet" in model.asked[1][-1].text
+    draft = shop.show().draft
+    assert draft is not None
+    assert draft.summary == "Now I did."
+
+
 def test_invalid_python_goes_back_to_the_agent(tmp_path: Path, clock: FakeClock) -> None:
     spoil = uses("replace_text", file=SHOP, old="100 // cups", new="100 //")
     repair = uses("replace_text", file=SHOP, old="100 //", new="100")

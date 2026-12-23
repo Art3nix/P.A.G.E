@@ -1984,7 +1984,7 @@ Other facts:
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `draft_fix` | Gives the agent one issue and lets it use its four tools until it writes a summary. Python that cannot be read goes back to it | `RepairWorker` |
+| `draft_fix` | Gives the agent one issue and lets it use its four tools until it writes a summary. Python that cannot be read goes back to it, and so does a change that it only described | `RepairWorker` |
 | `Fix` | The summary and the patch | `draft_fix`, `RepairWorker` |
 | `MAX_ROUNDS`, `MAX_MATERIAL`, `MAX_CHANGED` | How often it may ask the model, how much it may read, and how many files it may touch | This file |
 | `RULES_FILE` | `CLAUDE.md`, which it has to follow and cannot change | This file |
