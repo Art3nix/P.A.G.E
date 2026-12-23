@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Protocol
 
 
@@ -144,4 +144,56 @@ class WebReader(Protocol):
 
     def read(self, url: str) -> str:
         """Return the text of a page, or raise PageError."""
+        ...
+
+
+@dataclass(frozen=True)
+class GraphicsCard:
+    name: str
+    load: float
+    """Between 0 and 1, like every share below."""
+    memory: float
+    temperature: float
+    """In degrees Celsius."""
+
+
+@dataclass(frozen=True)
+class Vitals:
+    """How the machine that P.A.G.E runs on is doing."""
+
+    processor: float
+    memory: float
+    disk: float
+    disk_free: int
+    """Bytes."""
+    running_for: timedelta
+    cards: tuple[GraphicsCard, ...] = ()
+    battery: float | None = None
+    """None if there is no battery."""
+    plugged_in: bool = True
+
+
+@dataclass(frozen=True)
+class FileEnd:
+    """The last part of a growing file, such as a log."""
+
+    text: str
+    changed_at: datetime
+
+
+class Machine(Protocol):
+    """The machine that P.A.G.E runs on. This only looks."""
+
+    def vitals(self) -> Vitals: ...
+
+    def file_end(self, path: str) -> FileEnd | None:
+        """Read the last part of a file, or return None if it is not there."""
+        ...
+
+
+class Starter(Protocol):
+    """Starts a program on this machine."""
+
+    def start(self, command: Sequence[str]) -> None:
+        """Run it without a shell and wait for its end, or raise PageError if it fails."""
         ...

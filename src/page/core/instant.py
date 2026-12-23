@@ -4,6 +4,7 @@ It runs a tool only if the whole sentence is a name that the owner chose, such a
 protocol, or matches a pattern of one tool. Anything else is left for a model by `core/chat.py`.
 """
 
+import re
 from collections.abc import Callable, Mapping
 
 from pydantic import BaseModel
@@ -84,7 +85,9 @@ class InstantRoute:
         self, sentence: str
     ) -> tuple[str, Callable[[BaseModel], str], dict[str, object]] | None:
         # The owner's own names come first: "good morning" may be a protocol.
-        named = self._usable().get(plain_name(sentence))
+        usable, wanted = self._usable(), plain_name(sentence)
+        ordered = _ORDER.fullmatch(wanted)
+        named = usable.get(wanted) or (usable.get(ordered[1]) if ordered else None)
         if named is not None:
             shortcut, source = named
             return shortcut.tool, source.reply, dict(shortcut.input)
@@ -99,6 +102,12 @@ class InstantRoute:
             return None
         phrase, arguments = max(matches, key=lambda match: len(match[1]))
         return phrase.tool, phrase.reply, arguments
+
+
+# "Run house party", "initiate the house party protocol".
+_ORDER = re.compile(
+    r"(?:(?:run|start|initiate|activate|execute|engage|begin) )?(?:the )?(.+?)(?: protocol)?"
+)
 
 
 def plain_name(text: str) -> str:
