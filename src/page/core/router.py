@@ -26,8 +26,11 @@ from page.core.redact import redact, redact_values
 
 QUOTA_ZONE = ZoneInfo("America/Los_Angeles")
 """Google starts a new day of quota at midnight there."""
-ASSUMED_DAILY_LIMIT = 100
-"""Used to hold back background work until the service has said what the real limit is."""
+ASSUMED_FAST_LIMIT = 200
+ASSUMED_STRONG_LIMIT = 20
+"""Requests a day. Used to hold back background work until the service has said what the real limit
+is. Google shows it only in the owner's account. In autumn 2026 people reported 20 for the strong
+model and 500 for the fast one."""
 _MODE = "model_mode"
 
 
@@ -225,7 +228,8 @@ class Router:
 
     def _has_spare(self, model: ModelProvider) -> bool:
         usage = self._usage(model)
-        return usage.used < (usage.limit or ASSUMED_DAILY_LIMIT) // 2
+        assumed = ASSUMED_STRONG_LIMIT if model is self._strong else ASSUMED_FAST_LIMIT
+        return usage.used < (usage.limit or assumed) // 2
 
     def _is_blocked(self, model: ModelProvider) -> bool:
         return self._usage(model).blocked_until is not None

@@ -166,7 +166,7 @@ class Modules:
                     log_failure("module.guidance", type(error).__name__)
                     continue
                 if guidance is not None:
-                    found.append(guidance)
+                    found.append(replace(guidance, module=registry.module))
         return found
 
     def sections(self) -> list[Section]:

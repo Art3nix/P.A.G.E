@@ -9,6 +9,10 @@ from page.modules.initiative.tools import add_tools
 
 
 def register(registry: Registry) -> None:
+    registry.set_topic(
+        "when P.A.G.E may speak without being asked",
+        "quiet silent silence disturb interrupt alone notify night",
+    )
     context = registry.context
     service = InitiativeService(
         SqliteTold(context.database),

@@ -10,6 +10,11 @@ from page.modules.world.tools import add_tools
 
 
 def register(registry: Registry, source: WorldSource) -> None:
+    registry.set_topic(
+        "weather and headlines",
+        "weather rain snow sun cold warm hot temperature umbrella forecast wind "
+        "news headline headlines happening outside",
+    )
     context = registry.context
     service = WorldService(
         source, SqliteWorld(context.database), context.clock, context.settings.zone

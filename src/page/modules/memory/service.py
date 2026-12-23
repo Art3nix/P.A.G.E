@@ -17,6 +17,7 @@ from typing import Protocol
 from page.core.errors import PageError
 from page.core.ports import Clock
 from page.core.registry import Button, Place, Row, Tile
+from page.core.words import stems
 from page.modules.memory.models import (
     ChosenFact,
     Deleted,
@@ -37,19 +38,6 @@ MOST_TOPICS = 40
 MOST_RECALLED = 5
 _LONGEST_RECALL = 1200
 _SHOWN_ROWS = 4
-_WORD = re.compile(r"[^\W_]{3,}")
-_COMMON = frozenset(
-    re.findall(
-        r"\w+",
-        """
-        about after again also and any are ask been but can could did does for from get give
-        had has have her him his how into its just know let like make may more most much need
-        new not now one our out please should show some tell than that the their them then
-        there these they thing things this today tomorrow use very want was way were what
-        when where which who why will with would yes yesterday you your
-        """,
-    )
-)
 # A net under the model's own judgement, not a replacement for it.
 _PERSONAL = re.compile(
     r"(?i)\b(?:password|passcode|pin code|salary|income|debts?|loan|mortgage|bank|iban|credit card|"
@@ -237,8 +225,8 @@ class MemoryService:
 
 def _matching(text: str, facts: Sequence[Fact]) -> list[Fact]:
     """The facts that share the most words with a text, best first. Rare words count more."""
-    wanted = _stems(text)
-    contents = [(fact, _stems(f"{fact.topic} {fact.text}")) for fact in facts]
+    wanted = stems(text)
+    contents = [(fact, stems(f"{fact.topic} {fact.text}")) for fact in facts]
     scored: list[tuple[float, Fact]] = []
     for fact, words in contents:
         score = sum(1 / sum(word in other for _, other in contents) for word in wanted & words)
@@ -246,18 +234,3 @@ def _matching(text: str, facts: Sequence[Fact]) -> list[Fact]:
             scored.append((score, fact))
     scored.sort(key=lambda item: (-item[0], -item[1].id))
     return [fact for _, fact in scored]
-
-
-def _stems(text: str) -> set[str]:
-    """The words that mean something, cut so that "running" and "runs" have a chance to meet."""
-    words = (word.casefold() for word in _WORD.findall(text))
-    return {_stem(word) for word in words if word not in _COMMON}
-
-
-def _stem(word: str) -> str:
-    for ending in ("ings", "ing", "ies", "ed", "es", "s"):
-        if word.endswith(ending) and len(word) - len(ending) >= 3:
-            word = word[: -len(ending)]
-            break
-    doubled = word[-2:-1] == word[-1:]
-    return word[:-1] if doubled or (len(word) > 3 and word[-1] in "ey") else word

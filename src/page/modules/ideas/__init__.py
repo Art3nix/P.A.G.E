@@ -9,6 +9,9 @@ from page.modules.ideas.tools import add_tools
 
 
 def register(registry: Registry) -> None:
+    registry.set_topic(
+        "a place for the owner's ideas", "idea ideas thought thoughts note notes write down jot"
+    )
     context = registry.context
     service = IdeaService(SqliteIdeas(context.database), context.clock, context.settings.zone)
     registry.add_migrations(files("page.modules.ideas") / "migrations")

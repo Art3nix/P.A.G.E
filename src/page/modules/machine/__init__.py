@@ -12,6 +12,11 @@ from page.modules.machine.tools import add_tools
 
 
 def register(registry: Registry, machine: Machine) -> None:
+    registry.set_topic(
+        "the computer's health, long calculations, backups",
+        "computer machine laptop server disk memory processor graphics battery "
+        "job jobs calculation simulation running backup",
+    )
     context = registry.context
     service = MachineService(
         machine,
