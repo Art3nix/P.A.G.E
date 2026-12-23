@@ -13,6 +13,8 @@ CREATE TABLE repair_issues (
     line INTEGER NOT NULL,
     -- A private wish never reaches an agent.
     private INTEGER NOT NULL CHECK (private IN (0, 1)),
+    -- Taken from what the owner said, word for word. The owner has to look at it before any agent.
+    own_words INTEGER NOT NULL CHECK (own_words IN (0, 1)),
     count INTEGER NOT NULL CHECK (count > 0),
     first_at TEXT NOT NULL,
     last_at TEXT NOT NULL,

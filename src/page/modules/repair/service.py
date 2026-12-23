@@ -10,6 +10,7 @@ from page.core.ports import Clock
 from page.core.registry import Button, Row, Tile
 from page.modules.repair.models import (
     CLOSED,
+    LONGEST_WISH,
     AddWish,
     ChosenIssue,
     CloseIssue,
@@ -45,7 +46,13 @@ class Issues(Protocol):
     def add_failures(self, failures: Sequence[Failure], now: datetime) -> None: ...
 
     def add_wish(
-        self, wish: str, private: bool, request_key: str | None, now: datetime
+        self,
+        wish: str,
+        now: datetime,
+        *,
+        private: bool,
+        request_key: str | None = None,
+        own_words: bool = False,
     ) -> Issue: ...
 
     def reword(self, issue_id: int, wish: str) -> None: ...
@@ -109,8 +116,20 @@ class RepairService:
 
     def add_wish(self, request: AddWish) -> Issue:
         return self._issues.add_wish(
-            request.wish, request.private, request.request_key, self._clock.now()
+            request.wish,
+            self._clock.now(),
+            private=request.private,
+            request_key=request.request_key,
         )
+
+    def note_refusal(self, question: str, private: bool) -> None:
+        """Keep what the owner asked when a model said that it cannot do that.
+
+        These are the owner's own words, so no agent gets them before the owner has seen them.
+        """
+        words = " ".join(question.split())[:LONGEST_WISH].strip()
+        if words:
+            self._issues.add_wish(words, self._clock.now(), private=private, own_words=True)
 
     def issues(self, request: ListIssues) -> IssueList:
         found = [item for item in self._issues.all() if (item.status in CLOSED) == request.closed]
@@ -157,14 +176,14 @@ class RepairService:
         return closed.model_copy(update={"title": "(private)"}) if closed.private else closed
 
     def reword(self, request: Reword) -> Issue:
-        self._private_wish(request)
+        self._rewordable(request)
         self._issues.reword(request.issue_id, request.wish)
         return self._choose(request)
 
     def describe_reword(self, request: Reword) -> str:
-        self._private_wish(request)
+        self._rewordable(request)
         return (
-            f"Replace private wish {request.issue_id} with “{request.wish}”. This text is no longer"
+            f"Replace wish {request.issue_id} with “{request.wish}”. This text is not"
             " private: a cloud model may get it, and it can end up in the code."
         )
 
@@ -192,9 +211,9 @@ class RepairService:
         ]
         return sorted(found, key=lambda item: item.status is not Status.DRAFTED)
 
-    def _private_wish(self, request: ChosenIssue) -> None:
-        if not self._find(request).private:
-            raise PageError("repair_not_private", "That is not a private wish.")
+    def _rewordable(self, request: ChosenIssue) -> None:
+        if self._find(request).kind is not Kind.WISH:
+            raise PageError("repair_not_a_wish", "Only a wish can be worded differently.")
 
     def _choose(self, request: ChosenIssue) -> Issue:
         issue = self._find(request)

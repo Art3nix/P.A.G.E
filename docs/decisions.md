@@ -177,6 +177,8 @@ These replace the remaining phases of the build guide.
   data. The tests run on the owner's branch instead.
 - **Failures are collected from the log,** which cannot carry private text. So a report lacks the message of
   an exception, and the agent has to work from the place in the code.
+- **"I cannot" is noticed in code,** with a pattern, because a small model never reported it with a tool in a
+  test. That keeps the owner's own words, so an agent gets them only after the owner has seen them.
 - **One draft a day without being asked,** so that the chat keeps its cloud quota.
 - **The agent is a loop of its own,** because modules never import each other. It may move to agents that
   work in several steps once the core offers them.

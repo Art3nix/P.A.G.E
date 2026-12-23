@@ -235,8 +235,24 @@ def test_the_owner_can_take_out_what_is_private(workshop: Open) -> None:
         shop.run("reword", **words)
     shop.run("reword", approved=True, **words)
     assert [item.title for item in shop.issues()] == ["Keep a list of teas"]
-    with pytest.raises(PageError, match="not a private wish"):
-        shop.run("reword", approved=True, **words)
+    shop.crash()
+    shop.look()
+    with pytest.raises(PageError, match="Only a wish"):
+        shop.run("reword", approved=True, issue_id=2, wish="Never crash")
+
+
+def test_the_owners_own_words_wait_for_the_owner(workshop: Open) -> None:
+    shop = workshop(FIX, says("Done."))
+    shop.modules.refused(f"  order {PRIVATE} ", private=False)
+    shop.modules.refused("a private question", private=True)
+    [issue] = shop.issues()
+    assert (issue.title, issue.own_words) == (f"order {PRIVATE}", True)
+    assert shop.run("list").private_wishes_not_shown == 1
+    shop.look()
+    assert shop.issues()[0].status is Status.OPEN
+    shop.run("reword", approved=True, issue_id=issue.id, wish="Order tea")
+    shop.look()
+    assert shop.issues()[0].status is Status.WAITING
 
 
 # Choosing what to work on

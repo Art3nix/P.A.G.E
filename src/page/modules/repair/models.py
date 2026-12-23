@@ -67,7 +67,7 @@ class CloseIssue(ChosenIssue):
 
 
 class Reword(ChosenIssue):
-    wish: WishText = Field(description="The same wish without anything private.")
+    wish: WishText = Field(description="The same wish without anything personal.")
 
 
 class ListIssues(_Request):
@@ -83,6 +83,8 @@ class Issue(BaseModel):
     first_at: datetime
     last_at: datetime
     private: bool = False
+    own_words: bool = False
+    """The owner's words as they were said. They wait for the owner before an agent gets them."""
     action: str = ""
     code: str = ""
     file: str = ""

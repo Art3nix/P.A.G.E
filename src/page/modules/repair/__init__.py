@@ -35,6 +35,7 @@ def register(registry: Registry, code: OwnCode) -> None:
     add_command(registry, service)
     registry.add_job(Job("repair_look", look, timedelta(seconds=30)))
     registry.add_job(Job("repair_work", worker.work, timedelta(seconds=15)))
+    registry.add_refusal(service.note_refusal)
     registry.add_recall(service.collect_quietly)
     registry.add_section("Repairs", service.briefing)
     registry.add_tile(service.tile)

@@ -390,6 +390,7 @@ Modules never import each other. They meet in the core, which copes with any of 
 | tell the chat model how to behave now | `add_guidance` | `Chat`, before every question to a model |
 | add to the briefing | `add_section` | Any module that asks `context.sections()` |
 | tell the chat model what is known about a question | `add_recall` | `Chat`, before every question to a model |
+| hear when a model said that it cannot do something | `add_refusal` | `Chat`, after such an answer |
 | show facts on the dashboard | `add_tile` | The dashboard |
 | notice something worth saying | `add_signals` | Any module that asks `context.signals()`, which is `initiative` |
 | let names chosen by the owner run its tools | `add_shortcuts` | `InstantRoute` and the dashboard |
@@ -714,7 +715,7 @@ It sends only requests that read, and sends the password only to addresses of iC
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `Modules` | Loads every module on its own and gives access to those that work. `all` lists them, `tool` and `command` find something by name, `migrate`, `switch` and `purge` change things, `leftovers` finds data of removed modules, `refresh` notices changes by another process, and `guidance`, `recall`, `sections`, `tiles`, `signals` and `shortcuts` collect what modules add. `back_up` makes a backup for them | Everything outside modules |
+| `Modules` | Loads every module on its own and gives access to those that work. `all` lists them, `tool` and `command` find something by name, `migrate`, `switch` and `purge` change things, `leftovers` finds data of removed modules, `refresh` notices changes by another process, and `guidance`, `recall`, `sections`, `tiles`, `signals` and `shortcuts` collect what modules add. `refused` tells them that a model could not do something, and `back_up` makes a backup for them | Everything outside modules |
 | `ModuleSource` | A module's name and how to import it | `app`, tests |
 | `installed` | The source of a module in `src/page/modules/` | `app` |
 | `Module` | One module with its state, its registry and the reason if it failed | `cli`, `web`, `doctor` |
@@ -727,8 +728,8 @@ It sends only requests that read, and sends the password only to addresses of iC
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `Registry` | Collects what one module adds: `add_migrations`, `add_tool`, `add_phrase`, `add_command`, `add_job`, `add_guidance`, `add_recall`, `add_section`, `add_tile`, `add_signals`, `add_shortcuts`, `set_topic` and `set_panel` | Modules, `Modules` |
-| `Context` | What a module builds its service from: settings, clock, a database locked to its tables, its notifier, all briefing sections and signals, the typed sentences, a way to make a backup, and a model if there is one | Modules |
+| `Registry` | Collects what one module adds: `add_migrations`, `add_tool`, `add_phrase`, `add_command`, `add_job`, `add_guidance`, `add_recall`, `add_refusal`, `add_section`, `add_tile`, `add_signals`, `add_shortcuts`, `set_topic` and `set_panel` | Modules, `Modules` |
+| `Context` | What a module builds its service from: settings, clock, a database locked to its tables, its notifier, all briefing sections and signals, the typed sentences, a way to make a backup, what failed lately, and a model if there is one | Modules |
 | `Guidance` | Instructions for the chat model, and whether the conversation needs a strong model or must stay private. `Modules` adds which module says so | Modules, `chat` |
 | `Section` | One module's part of the briefing | Modules |
 | `Tile`, `Row`, `Button`, `Place` | One module's part of the dashboard: rows of facts, perhaps with a button, on the side about the owner or about the world | Modules, `server` |
@@ -1898,7 +1899,8 @@ tests run and merges it.
 flowchart TD
   log[anything that fails is logged] --> failures[core/failures: action, code, place]
   failures -- every 30 seconds, or with a question --> issues[(repair_issues)]
-  asked[the owner wants something that no tool can do] --> missing[repair_missing] --> issues
+  asked[the owner wants something that no tool can do] --> missing[the model calls repair_missing] --> issues
+  asked --> refusal[chat: the model only says that it cannot] -- the owner's words --> issues
   issues -- one a day by itself, or when the owner asks --> worker[worker: one at a time]
   worker --> agent[agent: searches, reads and edits a copy in memory]
   code[own_code: the source files, read only] --> agent
@@ -1914,6 +1916,8 @@ What counts as a problem:
 - **Trouble with models, from the third time on:** wrong tool arguments, no answer, or a promise without a
   tool. Once can happen. More often it points at an unclear tool.
 - **Every wish** that a model reports, or that the owner types as "wish: ..." or on the Repair card.
+- **Every answer that says "I cannot",** if no tool ran for it. Small models say so honestly but forget to report
+  it. The code recognises this by a pattern, so now and then it notes something that is not missing.
 - Other expected errors, such as "no calendar is connected", are not problems.
 
 The same failure or wish is one issue with a count. If something comes back after it was marked as fixed, it
@@ -1927,13 +1931,15 @@ is open again. What is ignored stays ignored.
 | `repair_show` | Shows an issue with its newest draft | "show issue 3" | read |
 | `repair_draft` | Lets the agent work on an issue, also again | "fix issue 3" | add |
 | `repair_close` | Marks an issue as fixed or ignored, or opens it again | None | add |
-| `repair_reword` | Replaces a private wish with a text that is not private | None | needs approval |
+| `repair_reword` | Words a wish differently, without anything personal | None | needs approval |
 
 These limits are in the code:
 
 - **Privacy.** A failure is kept as names from the code, never with the text of the exception. A wish from
   a private conversation never reaches an agent, until the owner approves a new wording. An agent can use
   a cloud model, and what it writes may end up in a public repository.
+- **The owner's own words wait.** What P.A.G.E notes after an "I cannot" is what the owner said, word for word.
+  No agent gets it until the owner presses "Draft a fix" or words it differently.
 - **The agent** has four tools: find, read, replace and create, all on a copy in memory. It cannot run
   anything or reach the internet. It cannot change `CLAUDE.md` or an existing migration, and may touch at
   most 12 files.
@@ -1968,7 +1974,7 @@ Other facts:
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `RepairService` | `collect` notes failures, `collect_quietly` does so when a model is asked, `choose` queues one issue a day. One method per tool: `add_wish`, `issues`, `private_wishes`, `show`, `want_draft`, `close`, `reword`. `briefing` and `tile` show what is open | `tools`, `cli`, `register` |
+| `RepairService` | `collect` notes failures, `collect_quietly` does so when a model is asked, `note_refusal` keeps what a model could not do, `choose` queues one issue a day. One method per tool: `add_wish`, `issues`, `private_wishes`, `show`, `want_draft`, `close`, `reword`. `briefing` and `tile` show what is open | `tools`, `cli`, `register` |
 | `Issues` | The interface of where issues and drafts are kept | `RepairService` |
 | `MODEL_TROUBLE`, `OFTEN` | The expected errors that count, and from which time on | `RepairService` |
 | `UNASKED_EVERY` | One day between drafts that nobody asked for | `RepairService` |

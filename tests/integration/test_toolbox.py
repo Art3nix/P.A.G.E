@@ -221,3 +221,21 @@ def test_a_request_that_does_not_fit_is_explained(page: Everything) -> None:
     page.fake.status = 400
     refusal = [{"error": "request (9000 tokens) exceeds the available context size (8192 tokens)"}]
     assert "too long for the local model" in page.say("hello", refusal).lines[-1].text
+
+
+def test_a_refusal_is_noted_even_if_the_model_forgets(page: Everything) -> None:
+    page.say("order me a pizza", text("I cannot place orders on your behalf."))
+    page.say("what is the capital of Australia", text("Canberra."))
+    looks = call(("reminders_list", {}))
+    page.say("did I plan anything", looks, text("I don't have any reminders for you."))
+    issues = page.runner.run("repair_list", {}).model_dump()["issues"]
+    assert [(issue["title"], issue["own_words"]) for issue in issues] == [
+        ("order me a pizza", True)
+    ]
+
+
+def test_what_the_model_notes_itself_is_not_noted_twice(page: Everything) -> None:
+    notes = call(("repair_missing", {"wish": "Order food"}))
+    page.say("order me a pizza", notes, text("I cannot do that yet, but I noted it."))
+    issues = page.runner.run("repair_list", {}).model_dump()["issues"]
+    assert [issue["title"] for issue in issues] == ["Order food"]

@@ -199,6 +199,15 @@ class Modules:
                     found.append(text)
         return found
 
+    def refused(self, question: str, *, private: bool) -> None:
+        """Tell the working modules that a model could not do what the owner asked."""
+        for registry in self.active:
+            for function in registry.refusals:
+                try:
+                    function(question, private)
+                except Exception as error:
+                    log_failure("module.refused", type(error).__name__)
+
     def tiles(self) -> list[Tile]:
         """What the working modules show on the dashboard. One that fails says so."""
         found: list[Tile] = []

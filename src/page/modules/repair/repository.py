@@ -11,12 +11,13 @@ from page.modules.repair.models import Draft, Issue, Kind, Status
 
 _NOTE = """
     INSERT INTO repair_issues (kind, key, title, action, code, file, function, line, private,
-        count, first_at, last_at, request_key, status)
+        own_words, count, first_at, last_at, request_key, status)
     VALUES (:kind, :key, :title, :action, :code, :file, :function, :line, :private,
-        1, :now, :now, :request_key, 'open')
+        :own_words, 1, :now, :now, :request_key, 'open')
     ON CONFLICT (key) DO UPDATE SET
         count = count + 1, last_at = excluded.last_at, line = excluded.line,
         request_key = excluded.request_key,
+        own_words = min(own_words, excluded.own_words),
         status = CASE status WHEN 'fixed' THEN 'open' ELSE status END,
         unasked_at = CASE status WHEN 'fixed' THEN NULL ELSE unasked_at END
     RETURNING *
@@ -36,7 +37,15 @@ class SqliteIssues:
                 title = f"{item.action} failed with {item.code}"
                 _note(connection, Kind.FAILURE, key, title, now, failure=item)
 
-    def add_wish(self, wish: str, private: bool, request_key: str | None, now: datetime) -> Issue:
+    def add_wish(
+        self,
+        wish: str,
+        now: datetime,
+        *,
+        private: bool,
+        request_key: str | None = None,
+        own_words: bool = False,
+    ) -> Issue:
         # A private wish and the same one in the open stay apart.
         words = " ".join(wish.casefold().split()).strip(".!")
         key = f"private wish {words}" if private else f"wish {words}"
@@ -48,13 +57,21 @@ class SqliteIssues:
                 if row is not None:
                     return _issue(row)
             return _note(
-                connection, Kind.WISH, key, wish, now, private=private, request_key=request_key
+                connection,
+                Kind.WISH,
+                key,
+                wish,
+                now,
+                private=private,
+                own_words=own_words,
+                request_key=request_key,
             )
 
     def reword(self, issue_id: int, wish: str) -> None:
         with self._database.write() as connection:
             connection.execute(
-                "UPDATE repair_issues SET title = ?, private = 0, key = ? WHERE id = ?",
+                "UPDATE repair_issues SET title = ?, private = 0, own_words = 0, key = ?"
+                " WHERE id = ?",
                 (wish, f"reworded {issue_id}", issue_id),
             )
 
@@ -116,7 +133,7 @@ class SqliteIssues:
         with self._database.read() as connection:
             rows = connection.execute(
                 "SELECT * FROM repair_issues"
-                " WHERE status = 'open' AND private = 0 AND unasked_at IS NULL"
+                " WHERE status = 'open' AND private = 0 AND own_words = 0 AND unasked_at IS NULL"
                 " ORDER BY kind = 'wish', count DESC, id"
             )
             return [_issue(row) for row in rows]
@@ -198,6 +215,7 @@ def _note(
     *,
     failure: Failure | None = None,
     private: bool = False,
+    own_words: bool = False,
     request_key: str | None = None,
 ) -> Issue:
     """Add an issue, or count it once more."""
@@ -211,6 +229,7 @@ def _note(
         "function": failure.function if failure else "",
         "line": failure.line if failure else 0,
         "private": int(private),
+        "own_words": int(own_words),
         "now": to_storage(now),
         "request_key": request_key,
     }
@@ -227,6 +246,7 @@ def _issue(row: sqlite3.Row) -> Issue:
         first_at=from_storage(row["first_at"]),
         last_at=from_storage(row["last_at"]),
         private=bool(row["private"]),
+        own_words=bool(row["own_words"]),
         action=row["action"],
         code=row["code"],
         file=row["file"],

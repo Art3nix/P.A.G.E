@@ -241,6 +241,9 @@ class Registry:
     recalls: list[Callable[[str, bool], str]] = field(
         default_factory=list[Callable[[str, bool], str]]
     )
+    refusals: list[Callable[[str, bool], None]] = field(
+        default_factory=list[Callable[[str, bool], None]]
+    )
     tiles: list[Callable[[], Tile]] = field(default_factory=list[Callable[[], Tile]])
     signals: list[Callable[[], list[Signal]]] = field(
         default_factory=list[Callable[[], list[Signal]]]
@@ -299,6 +302,13 @@ class Registry:
         `function` gets the question, and whether private things may be used.
         """
         self.recalls.append(function)
+
+    def add_refusal(self, function: Callable[[str, bool], None]) -> None:
+        """Hear when a model said that it cannot do what the owner asked.
+
+        `function` gets the owner's words, and whether they are private.
+        """
+        self.refusals.append(function)
 
     def add_tile(self, function: Callable[[], Tile]) -> None:
         """Show facts on the dashboard. `function` is asked every few seconds, so be quick."""

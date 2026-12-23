@@ -77,7 +77,7 @@ def add_tools(registry: Registry, service: RepairService) -> None:
     registry.add_tool(
         Tool(
             "repair_reword",
-            "Replace a private wish with a text that is not private, so that it can be drafted.",
+            "Word a wish differently, without anything personal, so that it can be drafted.",
             Access.NEEDS_APPROVAL,
             Reword,
             service.reword,

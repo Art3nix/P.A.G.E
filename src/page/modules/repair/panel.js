@@ -58,6 +58,9 @@ export function mount(root, page) {
     const chosen = { issue_id: issue.id };
     if (issue.private) {
       line.append(button("Reword", () => reword(issue)));
+    } else if (issue.own_words && issue.status === "open") {
+      line.append(button("Reword", () => reword(issue)),
+        button("Draft a fix", () => act("repair_draft", chosen)));
     } else if (issue.status === "drafted") {
       line.append(button("Review", () => read(issue.id).catch(page.fail)));
     } else if (issue.status === "open" || issue.status === "failed") {
@@ -111,7 +114,7 @@ export function mount(root, page) {
     return true;
   }
 
-  // Puts the private wish into the field, so that the owner can take out what is private.
+  // Puts a wish into the field, so that the owner can take out what is private.
   function reword(issue) {
     const field = part("wish").elements.wish;
     part("wish").dataset.issue = issue.id;

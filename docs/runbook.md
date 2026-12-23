@@ -163,7 +163,8 @@ until you apply a draft yourself. See them on the Repair card, or say "show your
 3. Check that it contains nothing personal, push it and open a pull request.
 4. After the update, press "Mark as fixed". If the problem comes back, the issue opens again.
 
-A wish from a private conversation is never drafted. Press "Reword" and take out what is private.
+A wish from a private conversation is never drafted. Press "Reword" and take out what is private. Do the same
+with requests that P.A.G.E noted in your own words, if they contain anything personal.
 
 To switch all of this off, run `page module off repair`.
 
