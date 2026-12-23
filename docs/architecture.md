@@ -14,7 +14,7 @@ flowchart TD
   subgraph adapters [adapters: the outside world]
     cli[cli: the page command]
     web[web: server and page]
-    models[models: Ollama]
+    models[models: Ollama and Gemini]
     discord[messages and calls]:::later
   end
   webpage --> web
@@ -22,32 +22,32 @@ flowchart TD
   subgraph core [core: shared building blocks]
     instant[instant: typed sentences]
     chat[chat: the conversation and its tool loop]
-    router[router: picks a model]:::later
+    router[router: picks a model]
     runner[runner: runs a tool]
     loader[modules: loads each module on its own]
     registry[registry: what one module offers]
     db[db: one file, locked per module]
   end
   subgraph features [modules: one folder each]
-    focus[focus]
-    thinking[thinking partner]:::later
+    briefing[briefing] & reminders[reminders] & ideas[ideas]
+    brainstorm[brainstorm] & advisor[advisor] & focus[focus]
   end
   file[(page.sqlite3)]
   ollama[(Ollama, a separate program)]
-  models --> ollama
+  gemini[(Gemini, on the internet)]
+  models --> ollama & gemini
   cli --> app
   cli --> web
   web --> chat & runner
   chat --> instant
   chat --> runner
-  chat --> models
-  chat -.-> router
+  chat --> router
+  router --> models
   instant --> runner
   runner --> loader
   app --> loader
-  loader --> focus
-  loader -.-> thinking
-  focus --> registry
+  loader --> features
+  features --> registry
   registry --> db
   db --> file
   classDef later stroke-dasharray: 5 5
@@ -108,7 +108,7 @@ sequenceDiagram
   actor Owner
   participant web as adapters/web/server
   participant chat as core/chat
-  participant model as adapters/models/ollama
+  participant model as core/router and a model
   participant runner as core/runner
   Owner->>web: kick off a quick 25 on tea
   web->>chat: send
@@ -141,6 +141,44 @@ The model only asks. These limits are in the code, not in the instructions to th
 
 The conversation is kept in memory only. It is gone after a restart, and it is never logged.
 
+## Which model answers
+
+The instant route comes first. For everything else, `core/router.py` makes a list of models to try:
+
+```mermaid
+flowchart TD
+  start[a question that no pattern matches] --> private{private?}
+  private -- yes --> local[local model only]
+  private -- no --> choice{the owner's switch}
+  choice -- Local only --> local
+  choice -- Cloud --> cloud[cloud model]
+  choice -- Auto --> strong{does a module need a strong model now?}
+  strong -- yes --> stronger[strong cloud model]
+  strong -- no --> first[local model]
+  first -- cannot answer --> cloud
+  stronger -- quota used up --> cloud
+  cloud -- quota used up --> local
+```
+
+"Cannot answer" means that Ollama is not reachable, took too long, failed, or twice asked for a tool
+in a wrong way. Every answer shows which model gave it and why, and the log records the same without
+any text. Under a local answer there is a button to ask the cloud model as well.
+
+**Private** means that text never goes to a cloud model, not even later. A question becomes private if
+
+- the owner ticked "Private",
+- a module says that the conversation is private (`Guidance.private`),
+- a tool marked `private` ran, also without a model, or
+- the model that answered had seen something private before.
+
+Then the question, the tool results and the answer are marked. Requests to a cloud model leave marked
+messages out, and leave out private tools. If no local model works, the owner gets an error instead of
+an answer. Two more things stay here: the owner's own `instructions.md` and the time zone. Passwords
+and keys are removed from everything that a cloud model gets, as far as `core/redact.py` knows them.
+
+A tool whose input has a field `private` is told when the conversation is private, so that a module can
+keep such an entry apart.
+
 ## How modules stay independent
 
 Every module is loaded on its own when P.A.G.E starts, and ends up in one of three states:
@@ -165,6 +203,34 @@ flowchart LR
 
 This protects against mistakes, not against hostile code: all modules run in one process.
 
+## What P.A.G.E does without being asked
+
+```mermaid
+flowchart LR
+  jobs[jobs: every few seconds] --> job[a job of a module, such as due reminders]
+  job --> notifier[notifier of that module]
+  notifier --> outbox[(outbox: core_notices)]
+  outbox --> page[web page]
+  outbox -.-> discord[Discord]:::later
+  classDef later stroke-dasharray: 5 5
+```
+
+A message is stored first and delivered later, so none is lost when no page is open. Each channel
+keeps its own place in the list. Jobs run only while `page web` runs.
+
+## How modules work together
+
+Modules never import each other. They meet in the core, which copes with any of them missing:
+
+| A module can | With | Who uses it |
+| --- | --- | --- |
+| offer actions | `add_tool` | The chat model, sentences and the page. A model can use tools of several modules in one answer |
+| tell the chat model how to behave now | `add_guidance` | `Chat`, before every question to a model |
+| add to the briefing | `add_section` | Any module that asks `context.sections()` |
+| send a message by itself | `context.notifier` | `Outbox` |
+| work regularly | `add_job` | `JobRunner` |
+| use a language model itself | `context.model` | The module |
+
 ## The database
 
 There is one file. Each module has its own tables in it, whose names start with the module's name,
@@ -175,12 +241,14 @@ flowchart LR
   subgraph file [page.sqlite3]
     history[schema_migrations: what was applied, per module]
     switches[core_modules: what is switched off]
+    quota[core_usage, core_limits, core_choices: cloud quota and the owner's switch]
+    notices[core_notices, core_cursors: messages and who got them]
     f[focus_sessions]
     t[thinking_...]:::later
   end
   focus[focus] --> f
   thinking[thinking partner]:::later -.-> t
-  core[core] --> history & switches
+  core[core] --> history & switches & notices & quota
   classDef later stroke-dasharray: 5 5
 ```
 
@@ -219,7 +287,8 @@ The [runbook](runbook.md) shows when to use them.
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `MODULES` | The installed modules, one line each | `cli` |
-| `build_provider` | Builds the model that the settings name, or none | `cli` |
+| `build_router` | Connects the models that are set up. Another cloud service is a change here and one new file | `cli` |
+| `check_models` | What `page doctor` says about the models | `cli` |
 
 ### `adapters/cli.py`: the `page` command
 
@@ -235,7 +304,8 @@ It listens on this machine only. Reaching it from another device needs a private
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `serve` | Opens the port and runs until stopped | `cli` |
-| `create_app` | Builds the web application from the modules, the sign-in key and the model | `serve`, tests |
+| `create_app` | Builds the web application from the modules, the sign-in key and the router | `serve`, tests |
+| `CHANNEL` | The name of the web page in the outbox | This file |
 | `HOST` | The only address it listens on, `127.0.0.1` | `serve`, `cli` |
 | `TIME_LIMIT_SECONDS` | How long the page waits for one answer | This file |
 | `LARGEST_BODY` | The largest request it accepts | This file |
@@ -244,11 +314,15 @@ It listens on this machine only. Reaching it from another device needs a private
 | --- | --- | --- |
 | `GET /`, `/page.js`, `/page.css` | The page itself. The only part that needs no sign-in, apart from signing in | |
 | `POST /api/login`, `/api/logout` | Signs a browser in or out | `access.py` |
-| `GET /api/state` | The modules with their states, example sentences and the model's name | `Modules`, `InstantRoute` |
+| `GET /api/state` | The modules with their states, example sentences and the models | `Modules`, `InstantRoute`, `Router` |
 | `GET /api/chat` | The conversation so far, and whether an answer is on its way | `Chat.view` |
 | `POST /api/chat` | Takes a message from the owner | `Chat.send` |
 | `POST /api/chat/approval` | Approves or refuses the call that is waiting | `Chat.decide` |
 | `POST /api/chat/stop`, `/api/chat/clear` | Ends the current answer, or forgets the conversation | `Chat` |
+| `POST /api/chat/private` | Makes the conversation private, or ends that | `Chat.set_private` |
+| `POST /api/chat/cloud` | Puts the last question to a cloud model too | `Chat.ask_cloud` |
+| `GET /api/models`, `POST /api/models` | Which models there are and the quota used today, and the switch Auto, Local or Cloud | `Router` |
+| `GET /api/notices`, `POST /api/notices` | Messages that were not read yet, and marking them as read | `Outbox` |
 | `POST /api/tools/<name>` | Runs one tool. Answers 409 with the exact effect if it needs approval | `ToolRunner` |
 | `POST /api/modules/<name>` | Switches a module on or off | `Modules` |
 | `GET /modules/<name>/panel.js` | The panel of a module that is on | `Registry.panel` |
@@ -258,12 +332,28 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 `run` (run a tool, asking for approval if needed), `say` (show a notice), `fail` (show an error) and
 `time` (show a time in the configured zone).
 
+### `adapters/models/stream.py`: reading an answer as it is written
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `Service` | Where a model service is. `lines` sends a question and yields the answer line by line, `get` fetches something small. Both turn network problems into short errors | `ollama`, `gemini` |
+| `CONNECT_SECONDS`, `TIME_LIMIT_SECONDS`, `LONGEST_LINE` | How long connecting and one answer may take, and the longest line | This file |
+
+### `adapters/models/gemini.py`: the cloud model
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `GeminiProvider` | Sends the conversation to Google's Gemini and passes the answer on as it arrives. Says whether a refusal is about the quota of the day or of the minute | `build_router` |
+| `save_key`, `read_key` | Keep the key in a file that only this user can read, and refuse one that others can read | `cli`, `app` |
+| `KEY_NAME` | The name of that file, `gemini-key` in the data folder | This file |
+| `SILENCE_SECONDS` | How long Gemini may say nothing | This file |
+
 ### `adapters/models/ollama.py`: the local model
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `OllamaProvider` | Sends the conversation to Ollama and passes the answer on as it arrives. Refuses models that Ollama would run in its own cloud | `build_provider` |
-| `SILENCE_SECONDS`, `TIME_LIMIT_SECONDS` | How long the model may say nothing, and how long one answer may take | This file |
+| `OllamaProvider` | Sends the conversation to Ollama and passes the answer on as it arrives. Refuses models that Ollama would run in its own cloud | `build_router` |
+| `SILENCE_SECONDS` | How long the model may say nothing | This file |
 | `CONTEXT_TOKENS` | How much text the model can take in at once | This file |
 
 ### `adapters/web/access.py`: who may use the page
@@ -282,7 +372,7 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `Modules` | Loads every module on its own and gives access to those that work. `all` lists them, `tool` and `command` find something by name, `migrate`, `switch` and `purge` change things, `leftovers` finds data of removed modules, and `refresh` notices changes by another process | Everything outside modules |
+| `Modules` | Loads every module on its own and gives access to those that work. `all` lists them, `tool` and `command` find something by name, `migrate`, `switch` and `purge` change things, `leftovers` finds data of removed modules, `refresh` notices changes by another process, and `guidance` and `sections` collect what modules add to the chat and the briefing | Everything outside modules |
 | `ModuleSource` | A module's name and how to import it | `app`, tests |
 | `installed` | The source of a module in `src/page/modules/` | `app` |
 | `Module` | One module with its state, its registry and the reason if it failed | `cli`, `web`, `doctor` |
@@ -295,13 +385,32 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `Registry` | Collects what one module adds: `add_migrations`, `add_tool`, `add_phrase`, `add_command`, `add_job` and `set_panel` | Modules, `Modules` |
-| `Context` | Settings, clock and a database locked to the module, to build its service from | Modules |
-| `Tool` | An action: input model, handler, access level, and what it would do if it needs approval | Modules, `runner` |
+| `Registry` | Collects what one module adds: `add_migrations`, `add_tool`, `add_phrase`, `add_command`, `add_job`, `add_guidance`, `add_section` and `set_panel` | Modules, `Modules` |
+| `Context` | What a module builds its service from: settings, clock, a database locked to its tables, its notifier, all briefing sections, and a model if there is one | Modules |
+| `Guidance` | Instructions for the chat model, and whether the conversation needs a strong model or must stay private | Modules, `chat` |
+| `Section` | One module's part of the briefing | Modules |
+| `Tool` | An action: input model, handler, access level, what it would do if it needs approval, and whether it is private | Modules, `runner` |
 | `Access` | `READ`, `ADD` or `NEEDS_APPROVAL`: whether the owner must approve a call | `Tool`, `runner` |
 | `Command` | A subcommand of `page` | Modules, `cli` |
-| `Job` | Work for the scheduler, which comes later | Modules |
+| `Job` | Regular work, and how often to look for it | Modules, `jobs` |
 | `Register` | The type of a module's `register` function | `core/modules.py` |
+
+### `core/jobs.py`: regular work
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `JobRunner` | Starts every job that is due, each in its own thread, and never twice at once | `serve` |
+| `TICK_SECONDS` | How often it looks | This file |
+| `Launch`, `in_thread` | How a job is started. Tests run it at once instead | `JobRunner` |
+
+### `core/outbox.py`: messages that P.A.G.E sends by itself
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `Outbox` | `add` stores a message once per key, `undelivered` lists what a channel has not delivered, and `mark_delivered` remembers its place | `web`, later Discord |
+| `Notice` | One such message | `Outbox`, channels |
+| `ModuleNotifier` | The `Notifier` that a module gets, which sends in its name | `core/modules.py` |
+| `FIRST_LOOK`, `LONGEST_NOTICE` | How far back a new channel looks, and the longest message | This file |
 
 ### `core/runner.py`: runs a tool
 
@@ -314,22 +423,42 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `Chat` | `send` takes a message and tries the instant route, then the model. `view` shows where things stand, `decide` answers an approval, `stop` and `clear` do what they say | `web`, `cli` |
+| `Chat` | `send` takes a message and tries the instant route, then the models that the router lists. `view` shows where things stand, `decide` answers an approval, `set_private` keeps what follows local, `ask_cloud` puts the last question to a cloud model too, `stop` and `clear` do what they say | `web`, `cli` |
 | `ChatView`, `Line`, `Who` | What the page shows: lines by the owner, the assistant, a tool or a problem | `web`, `cli` |
 | `Approval` | A call that waits for the owner, with its exact effect | `ChatView` |
 | `Start`, `in_background` | How the slow work is run: in a thread, or at once for `page say` and tests | `Chat` |
 | `INSTRUCTIONS_NAME` | `instructions.md` in the data folder: the owner's own instructions, added to the built-in ones | `Chat` |
-| `MAX_MESSAGE`, `MAX_HISTORY` | The longest message, and how much of the conversation the model sees | `Chat`, `web` |
+| `MAX_MESSAGE`, `MAX_HISTORY`, `MAX_CLOUD_HISTORY` | The longest message, and how much of the conversation a local and a cloud model see | `Chat`, `web` |
 | `MAX_ROUNDS`, `MAX_CALLS`, `MAX_INVALID_CALLS` | When a model that gets nowhere is stopped | `Chat` |
+
+### `core/router.py`: which model answers
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `Router` | `routes` lists the models to try, best first. `ask` asks one, counts the request and removes secrets. `mode` and `set_mode` are the owner's switch, `usage` is the quota used today, and `background` is a model for modules' own work, which gets at most half of the quota | `chat`, `web`, `cli`; modules through `Context.model` |
+| `Route` | One model to try, and why | `Router`, `chat` |
+| `Mode` | `AUTO`, `LOCAL` or `CLOUD` | `Router`, `web` |
+| `Reason`, `EXPLAINED` | Why a model was picked, for the log and in words | `Router`, `chat` |
+| `Usage` | One cloud model's use today, and its limit once the service has said it | `Router`, `web` |
+| `QUOTA_ZONE`, `ASSUMED_DAILY_LIMIT` | When a new day of quota starts, and the limit assumed for background work until it is known | This file |
+
+### `core/redact.py`: removes secrets
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `redact` | Replaces what looks like a password or key | `Router` |
+| `redact_values` | The same inside the arguments of a tool call | `Router` |
+| `REMOVED` | What stands there instead | This file |
 
 ### `core/provider.py`: what a model must be able to do
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `ModelProvider` | The interface of every model: a `label`, and `ask`, which returns the next message | `chat`; implemented in `adapters/models/` |
+| `ModelProvider` | The interface of every model: a `label`, and `ask`, which returns the next message | `Router`; implemented in `adapters/models/` |
 | `Message`, `Role` | One message of the conversation, and who wrote it | `chat`, models |
 | `ToolCall` | A model's wish to run a tool | `chat`, models |
 | `ToolSpec` | A tool as described to a model | `chat`, models |
+| `QuotaError` | Says that a service takes no more requests, and for how long | `gemini`, `Router` |
 | `Stop` | Ends an answer early, even while the model is silent | `chat`, models |
 
 ### `core/instant.py`: answers without a model
@@ -347,8 +476,8 @@ rules, so there is nothing to train.
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `Phrase` | A few patterns for one tool, how to word the answer, and an example | Modules |
-| `Number`, `Text` | What a slot such as `{minutes}` or `{task}` accepts | Modules |
+| `Phrase` | A few patterns for one tool, how to word the answer, and an example. `opening` is a fixed start such as "idea:" | Modules |
+| `Number`, `Text` | What a slot such as `{minutes}` or `{task}` accepts. `Text(form=...)` accepts only text of a certain form, such as a time | Modules |
 | `compile_phrase` | Checks the patterns and the example at startup | `Registry` |
 | `CompiledPhrase` | A phrase that is ready to match | `Registry`, `instant` |
 | `match_phrase` | Returns the tool arguments in a sentence, or nothing | `instant` |
@@ -416,7 +545,7 @@ rules, so there is nothing to train.
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `Clock` | The interface of anything that tells the time | Services, `migrations`, `backup` |
-| `Notifier` | The interface of anything that sends the owner a message | Services; a real one comes later |
+| `Notifier` | The interface of anything that sends the owner a message | Modules; the real one is `ModuleNotifier` |
 | `PageError` | An expected failure: a code for the log and a message for people | Everything |
 
 ## Inside a module
@@ -499,6 +628,287 @@ worked out when somebody looks. So a timer survives restarts and still ends at t
 | `SqliteSessions` | Reads and writes `focus_sessions`. A change is saved only if the session is still as it was read | `register` |
 
 ### `modules/focus/tools.py`: tools and sentences
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_tools` | Adds the tools and sentences above to the registry | `register` |
+
+## Module: briefing
+
+Answers "what should I do today" by putting together what every module adds. It needs no model, so it
+always works and invents nothing. A local model can use it too, and then suggest where to start.
+
+```mermaid
+flowchart LR
+  reminders[reminders] -- To do today --> sections[context.sections]
+  ideas[ideas] -- An idea to look at again --> sections
+  others[any other module] -- its own part --> sections
+  sections --> briefing[briefing]
+  briefing --> answer[answer in the chat]
+  briefing -- once a day --> notifier[notifier]
+```
+
+| Tool | What it does | Example sentence | Access |
+| --- | --- | --- | --- |
+| `briefing_now` | Everything that is on today | "what should I do today" | read, private |
+| `briefing_plan` | Sends it every day at a time | "brief me every day at 7:30" | add |
+| `briefing_stop` | Ends that | "stop the daily briefing" | add |
+
+- **Table:** `briefing_schedule`, with at most one row.
+- **Job:** `briefing_send`. If P.A.G.E was off at the planned time, it still sends up to four hours late.
+- **Other modules it uses:** none by name. A part that fails says so, and the rest still comes.
+
+### `modules/briefing/models.py`: shapes
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `NoInput`, `PlanBriefing` | The inputs of the tools | `tools`, `service` |
+| `Briefing`, `Part`, `Plan` | The results | `service`, `tools` |
+| `Schedule` | When it is sent, and the last day it was | `service`, `repository` |
+
+### `modules/briefing/service.py`: the logic
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `BriefingService` | `now` collects the parts, `plan` and `stop` set the daily one, `send_daily` is the job | `tools`, `register` |
+| `as_text` | Words a briefing | `tools`, `BriefingService` |
+| `Schedules` | The interface of where the time is kept | `BriefingService` |
+| `STILL_USEFUL` | How late a briefing may still come | `BriefingService` |
+
+### `modules/briefing/repository.py`: the table
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `SqliteSchedule` | Reads and writes `briefing_schedule` | `register` |
+
+### `modules/briefing/tools.py`: tools and sentences
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_tools` | Adds the tools and sentences above to the registry | `register` |
+
+## Module: reminders
+
+Things to do, with or without a time, and a message when the time has come.
+
+```mermaid
+stateDiagram-v2
+  [*] --> waiting: add with a time
+  [*] --> listed: add without a time
+  waiting --> sent: the job sends a message
+  sent --> waiting: it repeats, or was moved
+  waiting --> done
+  sent --> done
+  listed --> done
+```
+
+| Tool | What it does | Example sentence | Access |
+| --- | --- | --- | --- |
+| `reminders_add` | Adds one, for a time, a repeat or neither | "remind me tomorrow at 9:30 to call Ada", "add buy tea to my list" | add |
+| `reminders_list` | Lists what is open | "show my reminders" | read |
+| `reminders_done` | Marks it as done. A repeating one moves on to its next time | "reminder 3 is done" | add |
+| `reminders_move` | Reminds later or at another time | "snooze reminder 3 for 10 minutes" | add |
+| `reminders_delete` | Deletes one | None, on purpose | needs approval |
+
+- **Table:** `reminders_items`.
+- **Job:** `reminders_send`, every 15 seconds. The key of a message is the reminder and its due time, so
+  each is sent once. After a pause of P.A.G.E, each late one comes once and says that it is late.
+- **Times:** stored in UTC. A repeating one also stores the owner's local time, so nine o'clock stays nine
+  o'clock when the clocks change. A time that the clocks skip comes an hour later.
+- **Sentences** cover only plain times. "Remind me to call Ada on Friday" goes to a model, because a pattern
+  would lose the day without saying so.
+- **Private ones** are listed as "(private)", unless the chat is private.
+- **Other modules it uses:** none. It adds two parts to the briefing.
+
+### `modules/reminders/models.py`: shapes
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `AddReminder`, `ListReminders`, `ChosenReminder`, `FinishReminder`, `MoveReminder` | The inputs of the tools | `tools`, `service` |
+| `ReminderView`, `ReminderList`, `Deleted` | The results, with times in the owner's time zone | `service`, `tools` |
+| `Reminder` | A reminder as stored | `service`, `repository` |
+| `Repeat` | `NEVER`, `DAILY`, `WEEKDAYS` or `WEEKLY` | All of the above |
+| `A_TIME` | The times that work without a model | `tools` |
+| `HIDDEN`, `MOST_LISTED` | What stands for a private text, and the longest list | `service` |
+
+### `modules/reminders/service.py`: the logic
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `ReminderService` | One method per tool: `add`, `show`, `finish`, `move` and `delete`. `send_due` is the job, `for_today` and `without_date` are the parts of the briefing | `tools`, `register` |
+| `Reminders` | The interface of where reminders are kept | `ReminderService` |
+| `LATE`, `MOST_WITHOUT_DATE` | When a message says that it is late, and how many undated things the briefing shows | `ReminderService` |
+
+### `modules/reminders/repository.py`: the table
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `SqliteReminders` | Reads and writes `reminders_items`. A change is saved only if the reminder is still as it was read | `register` |
+
+### `modules/reminders/tools.py`: tools and sentences
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_tools` | Adds the tools and sentences above to the registry | `register` |
+
+## Module: ideas
+
+Catches an idea in one sentence, word for word, and finds it again.
+
+| Tool | What it does | Example sentence | Access |
+| --- | --- | --- | --- |
+| `ideas_add` | Saves an idea | "idea: a tea club" | add |
+| `ideas_find` | Lists or searches ideas, and counts the private ones | "show my ideas about tea" | read |
+| `ideas_find_private` | The same for private ideas | "show my private ideas" | read, private |
+| `ideas_note` | Adds a thought to an idea | None, a model does it | add |
+| `ideas_set_aside` | Puts an idea away, or brings it back | None, a model does it | add |
+| `ideas_rewrite` | Replaces the text | None, on purpose | needs approval |
+| `ideas_delete` | Deletes an idea with its notes | None, on purpose | needs approval |
+
+- **Tables:** `ideas_items` and `ideas_notes`.
+- **Private ideas:** an idea from a private chat is private for good. A cloud model learns only how many
+  there are.
+- **Other modules it uses:** none. It adds one idea to the briefing that nobody touched for a week, another
+  one every day. A brainstorming session saves ideas here through the model.
+
+### `modules/ideas/models.py`: shapes
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `AddIdea`, `FindIdeas`, `ChosenIdea`, `AddNote`, `SetAside`, `RewriteIdea` | The inputs of the tools | `tools`, `service` |
+| `Idea`, `IdeaList`, `Deleted` | The results | `service`, `repository`, `tools` |
+| `IdeaText`, `ShortText` | Text within limits | The inputs |
+| `LONGEST_IDEA`, `MOST_IDEAS` | The longest text, and the longest list | This file, `service` |
+
+### `modules/ideas/service.py`: the logic
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `IdeaService` | One method per tool: `add`, `find`, `find_private`, `add_note`, `set_aside`, `rewrite` and `delete`. `worth_another_look` is the part of the briefing | `tools`, `register` |
+| `Ideas` | The interface of where ideas are kept | `IdeaService` |
+| `RESTS_FOR` | How long an idea rests before the briefing brings it back | `IdeaService` |
+
+### `modules/ideas/repository.py`: the tables
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `SqliteIdeas` | Reads and writes both tables | `register` |
+
+### `modules/ideas/tools.py`: tools and sentences
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_tools` | Adds the tools and sentences above to the registry | `register` |
+
+## Module: brainstorm
+
+A partner to think with. The chat's model does the thinking. This module tells it how to behave, asks for
+the strong model, and keeps the notes.
+
+```mermaid
+sequenceDiagram
+  actor Owner
+  participant chat as core/chat
+  participant module as brainstorm
+  participant model as strong cloud model
+  Owner->>chat: brainstorm about a tea club
+  chat->>module: brainstorm_start (no model needed)
+  Owner->>chat: it should be small
+  chat->>module: guidance?
+  module-->>chat: how to behave, the topic, the notes so far, strong model please
+  chat->>model: the conversation and that guidance
+  model->>module: brainstorm_note, ideas_add, brainstorm_finish
+  model-->>Owner: one question, or an honest opinion
+  Note over Owner,module: Days later, "continue session 1" brings the notes back
+```
+
+| Tool | What it does | Example sentence | Access |
+| --- | --- | --- | --- |
+| `brainstorm_start` | Starts a session | "brainstorm about a tea club" | add |
+| `brainstorm_continue` | Goes on with an earlier one | "continue session 2" | add |
+| `brainstorm_note` | Keeps one insight | None, the model does it | add |
+| `brainstorm_finish` | Ends it with a summary | None, the model writes it | add |
+| `brainstorm_pause` | Leaves it without a summary | "pause the brainstorming" | add |
+| `brainstorm_list` | Lists sessions | "show my brainstorming sessions" | read |
+| `brainstorm_delete` | Deletes one with its notes | None, on purpose | needs approval |
+
+- **Tables:** `brainstorm_sessions` and `brainstorm_notes`. The database allows one active session.
+- **End:** a session that nobody used for three hours is no longer active.
+- **Private:** a session from a private chat goes only to the local model, also when it is continued later.
+- **Other modules it uses:** none by name. If `ideas` is off, the model just has no tool to save ideas.
+
+### `modules/brainstorm/models.py`: shapes
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `StartSession`, `ListSessions`, `ChosenSession`, `AddNote`, `FinishSession` | The inputs of the tools | `tools`, `service` |
+| `SessionView`, `SessionList`, `Deleted` | The results | `service`, `tools` |
+| `Session` | A session as stored, with its notes | `service`, `repository` |
+| `HIDDEN` | What stands for the topic of a private session | `service` |
+
+### `modules/brainstorm/service.py`: the logic
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `BrainstormService` | One method per tool: `start`, `resume`, `add_note`, `finish`, `pause`, `show` and `delete`. `guidance` tells the chat model how to behave | `tools`, `register` |
+| `Sessions` | The interface of where sessions are kept | `BrainstormService` |
+| `RESTS_AFTER`, `MOST_LISTED` | When a session stops being active, and the longest list | `BrainstormService` |
+
+### `modules/brainstorm/repository.py`: the tables
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `SqliteSessions` | Reads and writes both tables | `register` |
+
+### `modules/brainstorm/tools.py`: tools and sentences
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `add_tools` | Adds the tools and sentences above to the registry | `register` |
+
+## Module: advisor
+
+Conversations about the owner's life. While one is open, everything in the chat is private, so only the
+local model answers, whatever the switch says. Without a local model there is no advice.
+
+| Tool | What it does | Example sentence | Access |
+| --- | --- | --- | --- |
+| `advisor_start` | Opens a talk | "I need some advice" | add, private |
+| `advisor_end` | Ends it | "end the talk with my advisor" | add, private |
+| `advisor_memory` | Lists what it remembers | "what does my advisor know about me" | read, private |
+| `advisor_remember` | Remembers a goal, a value or a fact | None, on purpose | needs approval, private |
+| `advisor_forget` | Forgets one | None, on purpose | needs approval, private |
+
+- **Tables:** `advisor_memories`, and `advisor_talk` with at most one row.
+- **Memory:** the owner approves each entry and sees it word for word first. Nothing else is kept.
+- **End:** a talk that rests for three hours is over.
+- **Limits:** it is told to say that it is no professional, and to point to real help in an emergency. How
+  well a small local model follows that has not been tested yet.
+- **Other modules it uses:** none.
+
+### `modules/advisor/models.py`: shapes
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `NoInput`, `Remember`, `Forget` | The inputs of the tools | `tools`, `service` |
+| `Memory`, `MemoryList`, `Talk`, `Forgotten` | The results | `service`, `repository`, `tools` |
+| `Kind` | `GOAL`, `VALUE` or `FACT` | `Remember`, `Memory` |
+
+### `modules/advisor/service.py`: the logic
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `AdvisorService` | One method per tool: `start`, `end`, `memory`, `remember` and `forget`. `guidance` tells the chat model how to behave and keeps the talk private | `tools`, `register` |
+| `Memories` | The interface of where the memory is kept | `AdvisorService` |
+| `ENDS_AFTER` | When a talk is over by itself | `AdvisorService` |
+
+### `modules/advisor/repository.py`: the tables
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `SqliteMemory` | Reads and writes both tables | `register` |
+
+### `modules/advisor/tools.py`: tools and sentences
 
 | Name | What it does | Used by |
 | --- | --- | --- |

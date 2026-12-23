@@ -23,4 +23,4 @@ class GreetingService:
 
     def announce(self) -> None:
         for greeting in self._greetings.all():
-            self._notifier.send(greeting.text)
+            self._notifier.send(greeting.text, greeting.created_at.isoformat())

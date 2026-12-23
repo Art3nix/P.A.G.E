@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 import sample
-from fakes import FakeClock
+from fakes import FakeClock, FakeNotifier
 from pydantic import BaseModel
 
 from page.core.config import Settings
@@ -18,7 +18,9 @@ class Nothing(BaseModel):
 
 @pytest.fixture
 def registry(tmp_path: Path, clock: FakeClock, database: Database) -> Registry:
-    return Registry("sample", Context(Settings(data_dir=tmp_path), clock, database))
+    return Registry(
+        "sample", Context(Settings(data_dir=tmp_path), clock, database, FakeNotifier(), list)
+    )
 
 
 def test_one_register_call_adds_everything(registry: Registry) -> None:

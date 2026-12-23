@@ -57,6 +57,31 @@ These replace Phase 1 of the build guide, which was an inbox.
 22. **No client library for Ollama.** Its interface is a few lines of JSON over HTTP, which Python
     can do itself.
 
+23. **P.A.G.E is an assistant to talk to.** The owner prefers modules that work through the chat over
+    modules with their own screen. This replaces phases 4 and later of the build guide.
+24. **Messages go through a stored outbox,** and each channel keeps its own place in it. A reminder is
+    not lost when no page is open, and a new channel needs no change to any module.
+25. **Modules contribute instead of calling each other.** Guidance for the chat, briefing sections and
+    tools all meet in the core, so any module can be missing.
+
+26. **Private marks stick to messages.** Hiding private tools from a cloud model is not enough: a local
+    answer can repeat what a private tool said. So the whole exchange is marked and left out later.
+27. **The owner's own instructions stay local,** because the free cloud service may use what it gets.
+    A cloud model gets only the built-in instructions and those of the modules.
+28. **The limits of the free quota are learned, not written down.** Google does not publish them, and
+    they change. A refusal names the limit and how long it lasts.
+29. **Two cloud models:** a light one with more free requests by default, and a stronger one where a
+    module asks for it. Both names are settings.
+
+30. **A tool with a `private` input learns whether the chat is private.** Ideas, reminders and
+    brainstorming sessions from a private chat are marked for good, and shown to a cloud model only as
+    "(private)" or as a number.
+31. **The advisor works only with a local model,** because it deals with the most personal things. It
+    remembers only what the owner approves, word for word.
+32. **The briefing is put together without a model,** so it cannot leave out or invent an appointment.
+33. **Sentences never drop a part they do not understand.** If a pattern would lose a date, there is no
+    pattern, and a model gets the sentence.
+
 ## Findings for later phases (checked December 2026)
 
 - **MCP Python SDK:** version 2 is current. `FastMCP` is now `MCPServer`, and older examples fail.

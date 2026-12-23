@@ -1,15 +1,17 @@
 """The `page` command."""
 
 import argparse
+import getpass
 import os
 import sys
 import uuid
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from page.adapters.models.gemini import save_key
 from page.adapters.web.access import replace_key, sign_in_key
 from page.adapters.web.server import HOST, serve
-from page.app import MODULES, build_provider
+from page.app import MODULES, build_router, check_models
 from page.core.backup import back_up, restore
 from page.core.chat import Chat, Who
 from page.core.clock import SystemClock
@@ -20,6 +22,7 @@ from page.core.instant import InstantRoute
 from page.core.logging import configure_logging, log_failure, logged_action
 from page.core.modules import Modules, ModuleSource
 from page.core.ports import Clock
+from page.core.router import Router
 from page.core.runner import ToolRunner
 
 
@@ -37,10 +40,12 @@ def run(
     try:
         settings = load_settings(environ)
         configure_logging(settings.log_level)
-        modules = Modules(settings, clock or SystemClock(), sources)
+        clock = clock or SystemClock()
+        router = build_router(settings, clock)
+        modules = Modules(settings, clock, sources, router.background)
         options = _build_parser(modules).parse_args(arguments)
         with logged_action(f"cli.{options.command}"):
-            return _dispatch(options, modules)
+            return _dispatch(options, modules, router)
     except PageError as error:
         _print_error(error.message)
     except Exception as error:
@@ -55,6 +60,7 @@ def _build_parser(modules: Modules) -> argparse.ArgumentParser:
     commands.add_parser("web", help="open the web page to this machine; runs until stopped")
     key = commands.add_parser("key", help="show the key for signing in to the web page")
     key.add_argument("--new", action="store_true", help="replace it, which signs everyone out")
+    commands.add_parser("cloud-key", help="save the key for the cloud model; asks for it")
     say = commands.add_parser("say", help="run a typed sentence, as on the web page")
     say.add_argument("words", nargs="+")
     commands.add_parser("doctor", help="check that everything is healthy; changes nothing")
@@ -86,19 +92,22 @@ def _add_module_parser(parser: argparse.ArgumentParser) -> None:
     purge.add_argument("--backup", type=Path, required=True, help="folder for the backup it makes")
 
 
-def _dispatch(options: argparse.Namespace, modules: Modules) -> int:
+def _dispatch(options: argparse.Namespace, modules: Modules, router: Router) -> int:
     match options.command:
         case "web":
             sign_in_key(modules.settings.data_dir)
             _print(f"Open http://{HOST}:{modules.settings.web_port} and sign in with `page key`.")
-            serve(modules, build_provider(modules.settings))
+            serve(modules, router)
         case "key":
             data_dir = modules.settings.data_dir
             _print(replace_key(data_dir) if options.new else sign_in_key(data_dir))
+        case "cloud-key":
+            save_key(modules.settings.data_dir, _ask_secret("Gemini key: "))
+            _print("Saved. Restart P.A.G.E to use it.")
         case "say":
-            return _say(" ".join(options.words), modules)
+            return _say(" ".join(options.words), modules, router)
         case "doctor":
-            checks = examine(modules)
+            checks = [*examine(modules), *check_models(modules.settings)]
             for check in checks:
                 _print(f"{'ok  ' if check.ok else 'FAIL'}  {check.name}: {check.detail}")
             return 0 if all(check.ok for check in checks) else 1
@@ -116,14 +125,14 @@ def _dispatch(options: argparse.Namespace, modules: Modules) -> int:
     return 0
 
 
-def _say(text: str, modules: Modules) -> int:
+def _say(text: str, modules: Modules, router: Router) -> int:
     runner = ToolRunner(modules)
     # Without a page to come back to, the work happens here and now.
     chat = Chat(
         modules,
         runner,
         InstantRoute(modules, runner),
-        build_provider(modules.settings),
+        router,
         start=lambda work: work(),
     )
     chat.send(text, uuid.uuid4().hex)
@@ -176,6 +185,11 @@ def _purge(name: str, folder: Path, modules: Modules) -> None:
     _print(f"Backup written to {back_up(modules.database, folder, modules.clock)}")
     modules.purge(name)
     _print(f"All data of {name} is deleted.")
+
+
+def _ask_secret(prompt: str) -> str:
+    """Read a secret without showing it. Never take one as an argument: other users see those."""
+    return getpass.getpass(prompt) if sys.stdin.isatty() else sys.stdin.readline()
 
 
 def _print(text: str) -> None:

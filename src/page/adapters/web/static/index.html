@@ -28,12 +28,22 @@
     </form>
 
     <div id="app" hidden>
+      <section id="messages" class="card" aria-live="polite" hidden>
+        <h2>Messages</h2>
+        <ul id="notices" class="list"></ul>
+      </section>
       <section class="card">
         <div class="row spread">
           <h2>Chat</h2>
-          <span id="model" class="muted"></span>
+          <select id="mode" aria-label="Which model answers">
+            <option value="auto">Auto</option>
+            <option value="local">Local only</option>
+            <option value="cloud">Cloud</option>
+          </select>
+          <label class="check"><input id="private" type="checkbox"> Private</label>
           <button type="button" id="clear">New chat</button>
         </div>
+        <p id="usage" class="muted small"></p>
         <div id="talk" class="talk" aria-live="polite"></div>
         <div id="ask" class="ask" role="group" aria-label="Approval" hidden>
           <p id="ask-text"></p>
@@ -42,13 +52,17 @@
             <button type="button" id="ask-yes" class="danger">Approve</button>
           </div>
         </div>
+        <button type="button" id="ask-cloud" class="chip" hidden>Ask the cloud model</button>
         <form id="say" class="row">
           <input name="text" class="grow" maxlength="4000" autocomplete="off" required
             aria-label="Message">
           <button class="primary" id="send">Send</button>
           <button type="button" id="stop" hidden>Stop</button>
         </form>
-        <div id="examples" class="row"></div>
+        <details>
+          <summary>What works without a model</summary>
+          <div id="examples" class="row"></div>
+        </details>
       </section>
       <div id="panels"></div>
       <section class="card">
