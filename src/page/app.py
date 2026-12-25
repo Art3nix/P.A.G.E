@@ -150,8 +150,8 @@ def build_router(settings: Settings, clock: Clock) -> Router:
 
 
 def check_models(settings: Settings) -> list[Check]:
-    """What the doctor says about the models. It does not contact them."""
-    checks = [Check("local model", True, settings.ollama_model or "not set up")]
+    """What the doctor says about the models. It contacts Ollama, but no cloud service."""
+    checks = [_check_local_model(settings)]
     if not settings.cloud:
         return [*checks, Check("cloud model", True, "switched off")]
     try:
@@ -160,6 +160,21 @@ def check_models(settings: Settings) -> list[Check]:
         return [*checks, Check("cloud model", False, error.message)]
     models = f"{settings.gemini_fast_model} and {settings.gemini_strong_model}"
     return [*checks, Check("cloud model", True, models if key else "not set up")]
+
+
+def _check_local_model(settings: Settings) -> Check:
+    name, model = "local model", settings.ollama_model
+    if not model:
+        return Check(name, True, "not set up")
+    try:
+        OllamaProvider(settings.ollama_url, model).require_local_model()
+    except PageError as error:
+        advice = {
+            "model_unreachable": f" Is it running, and is {settings.ollama_url} its address?",
+            "model_missing": f" Run `ollama pull {model}`, or correct PAGE_OLLAMA_MODEL.",
+        }
+        return Check(name, False, error.message + advice.get(error.code, ""))
+    return Check(name, True, f"{model}, ready in Ollama")
 
 
 def with_call(call: VoiceCall, sources: Sequence[ModuleSource] = MODULES) -> list[ModuleSource]:
