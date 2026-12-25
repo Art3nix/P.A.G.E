@@ -410,7 +410,7 @@ sequenceDiagram
   without "Page" or "Hey Page" are dropped after that.
 - **Only the owner is answered,** once P.A.G.E has learned the owner's voice. Until then, anyone near the
   microphone can speak to it. Approvals always need a press of the button. See the next section.
-- **An answer is spoken sentence by sentence.** Making speech takes about a quarter of the time that it
+- **An answer is spoken sentence by sentence.** Making speech takes less than a tenth of the time that it
   lasts, so the first sentence plays while the others are still being made. Speaking starts only when the
   whole answer is written, because `Chat` may still correct a claim that something was done.
 - While it speaks, it does not listen, so that it does not hear itself. "Stop" ends the speech, and the
@@ -767,13 +767,23 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `LocalSpeech` | Runs both speech models on this machine: `transcribe` and `speak`. Implements `Speech` | `cli`, `Bot` |
+| `LocalSpeech` | Runs both speech models on this machine: `transcribe` and `speak`, in the `Voice` that it was given and through `soften`. Implements `Speech` | `cli`, `Bot` |
+
+### `adapters/speech/sound.py`: a pleasant voice
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `soften` | Takes the sharpness out of every "s" and lowers the hiss in the pauses. Takes about 20 milliseconds a sentence | `LocalSpeech` |
+| `Samples` | The type of a sound as numbers between -1 and 1 | This file |
 
 ### `adapters/speech/models.py`: the speech models
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `LISTENER`, `SPEAKER` | The two models: Moonshine for hearing English, and a Piper voice | `LocalSpeech`, `download_models` |
+| `LISTENER` | The model for hearing English, Moonshine | `LocalSpeech`, `cli` |
+| `VOICES` | The Piper voices that P.A.G.E can speak with, by name. To add one, add a line here, in `.env.example` and in the runbook | `find_voice` |
+| `find_voice` | Turns the setting `PAGE_VOICE` into a `Voice`, or lists the names if there is none | `cli` |
+| `Voice` | One voice: its model, and which person in it, because one model can hold several | `LocalSpeech`, `VOICES` |
 | `SpeechModel` | Where a model comes from, and the checksum of the tested file | This file |
 | `download_models` | Fetches what is missing, and refuses a file that is not the tested one | `cli` |
 | `model_folder` | Where a model is, or the reason why it cannot be used | `LocalSpeech` |
