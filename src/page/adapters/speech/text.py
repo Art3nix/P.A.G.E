@@ -68,7 +68,8 @@ def spoken_pieces(text: str) -> list[str]:
     """Cut what `for_speech` returned into sentences, so that the first can be heard at once.
 
     Making speech takes less than a tenth of the time that it lasts, so each piece is ready before
-    the one in front of it ends. A long first sentence is cut at a comma too, because nothing plays yet.
+    the one in front of it ends. A long first sentence is cut at a comma too, because nothing plays
+    yet.
     """
     pieces: list[str] = []
     start = 0
