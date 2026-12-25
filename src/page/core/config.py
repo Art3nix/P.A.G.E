@@ -35,6 +35,9 @@ class Settings(BaseModel):
     address: str = Field(default="", max_length=40, pattern=r"^[^\x00-\x1f]*$")
     """How P.A.G.E addresses the owner, such as "boss". Empty for no special address."""
 
+    voice: str = Field(default="clara", max_length=40)
+    """The name of the voice that P.A.G.E speaks with. `find_voice` knows them."""
+
     ollama_url: str = "http://127.0.0.1:11434"
     ollama_model: str = Field(default="", pattern=r"^[A-Za-z0-9._:/-]*$", max_length=200)
     """The model that Ollama runs. Without one, only typed commands work."""

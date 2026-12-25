@@ -7,7 +7,8 @@ from typing import Any
 
 import numpy as np
 
-from page.adapters.speech.models import LISTENER, SPEAKER, model_folder
+from page.adapters.speech.models import LISTENER, Voice, model_folder
+from page.adapters.speech.sound import soften
 from page.core.ports import Audio
 
 _THREADS = 2
@@ -19,9 +20,10 @@ _QUIET_BEFORE, _QUIET_AFTER = 0.2, 0.5
 class LocalSpeech:
     """Loads both models once, which takes about 400 MB of memory. Implements `Speech`."""
 
-    def __init__(self, data_dir: Path) -> None:
+    def __init__(self, data_dir: Path, voice: Voice) -> None:
         ears = model_folder(data_dir, LISTENER)
-        voice = model_folder(data_dir, SPEAKER)
+        mouth = model_folder(data_dir, voice.model)
+        self._person = voice.speaker
         sherpa: Any = import_module("sherpa_onnx")  # It has no type information.
         self._lock = Lock()
         self._listener: Any = sherpa.OfflineRecognizer.from_moonshine_v2(
@@ -31,9 +33,9 @@ class LocalSpeech:
             num_threads=_THREADS,
         )
         piper = sherpa.OfflineTtsVitsModelConfig(
-            model=str(voice / "en_US-ljspeech-medium.onnx"),
-            tokens=str(voice / "tokens.txt"),
-            data_dir=str(voice / "espeak-ng-data"),
+            model=str(mouth / voice.network),
+            tokens=str(mouth / "tokens.txt"),
+            data_dir=str(mouth / "espeak-ng-data"),
         )
         model = sherpa.OfflineTtsModelConfig(vits=piper, num_threads=_THREADS)
         self._speaker: Any = sherpa.OfflineTts(sherpa.OfflineTtsConfig(model=model))
@@ -51,6 +53,7 @@ class LocalSpeech:
 
     def speak(self, text: str) -> Audio:
         with self._lock:
-            made = self._speaker.generate(text)
-        samples = np.clip(np.array(made.samples, dtype=np.float32), -1, 1) * _LOUDEST
-        return Audio(samples.astype("<i2").tobytes(), int(made.sample_rate))
+            made = self._speaker.generate(text, sid=self._person)
+        rate = int(made.sample_rate)
+        samples = soften(np.array(made.samples, dtype=np.float32), rate)
+        return Audio((np.clip(samples, -1, 1) * _LOUDEST).astype("<i2").tobytes(), rate)

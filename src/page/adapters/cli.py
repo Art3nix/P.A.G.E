@@ -69,7 +69,7 @@ def _build_parser(modules: Modules) -> argparse.ArgumentParser:
     setup = discord.add_mutually_exclusive_group()
     setup.add_argument("--set-token", action="store_true", help="store the bot token, typed hidden")
     setup.add_argument(
-        "--download-speech", action="store_true", help="download the speech models, about 130 MB"
+        "--download-speech", action="store_true", help="download the speech models, up to 200 MB"
     )
     owner = commands.add_parser("owner", help="show whether P.A.G.E knows your voice and face")
     change = owner.add_mutually_exclusive_group()
@@ -172,10 +172,11 @@ def _discord(
     data_dir = modules.settings.data_dir
     if options.download_speech:
         # Optional parts are imported here, so that everything else works without them.
-        from page.adapters.speech.models import download_models
+        from page.adapters.speech.models import LISTENER, download_models, find_voice
 
+        voice = find_voice(modules.settings.voice)
         _print("Downloading. This can take a few minutes.")
-        download_models(data_dir)
+        download_models(data_dir, (LISTENER, voice.model))
         _print("P.A.G.E can hear and speak now.")
         return
     from page.adapters.discord.access import read_token, save_token
@@ -239,11 +240,12 @@ def _load_speech(modules: Modules) -> Speech | None:
 def _open_speech(modules: Modules) -> Speech:
     try:
         from page.adapters.speech.local import LocalSpeech
+        from page.adapters.speech.models import find_voice
     except ImportError:
         raise PageError(
             "not_installed", "To add a voice, run `uv sync --extra discord --extra speech`."
         ) from None
-    return LocalSpeech(modules.settings.data_dir)
+    return LocalSpeech(modules.settings.data_dir, find_voice(modules.settings.voice))
 
 
 def _say(text: str, modules: Modules, router: Router) -> int:
