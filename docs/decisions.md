@@ -184,9 +184,10 @@ These replace the remaining phases of the build guide.
   filter makes the "s" of that voice 7 decibels weaker and pauses 2 to 4 decibels quieter. A listening model
   understood the result about as well as before.
 - **The page speaks an answer sentence by sentence, but not before the whole answer is written.** On four
-  processor cores, with the voices used then, an answer of 400 characters took 5.5 seconds to turn into sound,
-  and its first sentence 0.5. Speaking while the model still writes would save a little more, but P.A.G.E could say "I've added it"
-  aloud before the check for promises without a tool has run.
+  processor cores, an answer of 400 characters took 5.5 seconds to turn into sound, and its first sentence
+  0.5. That was with the compressed voices; the ones used now need about a quarter of that. Speaking while the
+  model still writes would save a little more, but P.A.G.E could say "I've added it" aloud before the check for
+  promises without a tool has run.
 - **The weather comes from Open-Meteo,** which is free for private use without an account. It gets the
   coordinates of the place that the owner sets.
 - **P.A.G.E recognises its owner and nobody else.** The voice decides, and the camera only changes how sure

@@ -410,7 +410,7 @@ sequenceDiagram
   without "Page" or "Hey Page" are dropped after that.
 - **Only the owner is answered,** once P.A.G.E has learned the owner's voice. Until then, anyone near the
   microphone can speak to it. Approvals always need a press of the button. See the next section.
-- **An answer is spoken sentence by sentence.** Making speech takes about a quarter of the time that it
+- **An answer is spoken sentence by sentence.** Making speech takes less than a tenth of the time that it
   lasts, so the first sentence plays while the others are still being made. Speaking starts only when the
   whole answer is written, because `Chat` may still correct a claim that something was done.
 - While it speaks, it does not listen, so that it does not hear itself. "Stop" ends the speech, and the
