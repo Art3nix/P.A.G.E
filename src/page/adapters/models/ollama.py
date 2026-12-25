@@ -78,7 +78,7 @@ class OllamaProvider:
         stop: Stop,
         on_text: Callable[[str], None],
     ) -> Message:
-        self._require_local_model()
+        self.require_local_model()
         request = {
             "model": self._model,
             "messages": messages,
@@ -101,8 +101,11 @@ class OllamaProvider:
                 raise PageError("model_failed", "The model does not stop writing.")
         return Message(Role.MODEL, text, tuple(calls))
 
-    def _require_local_model(self) -> None:
-        """Ollama can also use its own cloud. Refuse that before sending any private text."""
+    def require_local_model(self) -> None:
+        """Raise PageError unless Ollama answers, has the model and runs it here.
+
+        Ollama can also use its own cloud. Refuse that before sending any private text.
+        """
         try:
             installed = _InstalledList.model_validate_json(self._service.get("/api/tags")).models
         except ValidationError:

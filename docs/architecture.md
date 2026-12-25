@@ -602,7 +602,7 @@ moment.
 | `page migrate` | Creates the database or brings it up to date | `Modules.migrate` |
 | `page projects export <project> <folder>` | Writes a project's files into a new folder | `export` |
 | `page repair export <issue> <file>` | Writes a drafted fix as a patch, for review with Git | `export` |
-| `page doctor` | Checks health and changes nothing | `examine` |
+| `page doctor` | Checks health and changes nothing | `examine`, `check_models` |
 | `page backup <folder>` | Copies the live database into a new file | `back_up` |
 | `page restore <file>` | Restores a backup, never overwriting a database | `restore` |
 
@@ -625,7 +625,7 @@ The [runbook](runbook.md) shows when to use them.
 | `MODULES` | The installed modules, one line each. The lines with a `_load_...` function also give the module its adapter, such as iCloud, the weather or this computer | `cli` |
 | `build_router` | Connects the models that are set up. Another cloud service is a change here and one new file | `cli` |
 | `with_call` | The same modules, but with a discord module that can really join a call | `cli` |
-| `check_models` | What `page doctor` says about the models | `cli` |
+| `check_models` | What `page doctor` says about the models. It asks Ollama whether it is running and has the model, without starting it. It does not contact the cloud | `cli` |
 
 ### `adapters/cli.py`: the `page` command
 
@@ -826,7 +826,7 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `OllamaProvider` | Sends the conversation to Ollama and passes the answer on as it arrives. Refuses models that Ollama would run in its own cloud. `look` asks about a picture | `build_router`, `Screen` |
+| `OllamaProvider` | Sends the conversation to Ollama and passes the answer on as it arrives. `require_local_model` checks, before every request, that Ollama is reachable, has the model and does not run it in its own cloud. `look` asks about a picture | `build_router`, `check_models`, `Screen` |
 | `SILENCE_SECONDS` | How long the model may say nothing | This file |
 | `CONTEXT_TOKENS` | How much text the model can take in at once. `LOCAL_ROOM` in `core/chat.py` must fit into it | This file, tests |
 

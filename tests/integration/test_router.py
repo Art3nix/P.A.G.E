@@ -357,6 +357,30 @@ def test_the_key_is_kept_in_a_private_file(tmp_path: Path, clock: FakeClock) -> 
     assert [check.ok for check in check_models(settings)] == [True, False]
 
 
+def test_the_doctor_asks_ollama_for_the_model(tmp_path: Path) -> None:
+    def check(url: str, model: str) -> tuple[bool, str]:
+        settings = Settings(data_dir=tmp_path, ollama_url=url, ollama_model=model)
+        found = check_models(settings)[0]
+        return found.ok, found.detail
+
+    local = FakeOllama(lambda _: text("hello"))
+    with running(local):
+        assert check(local.url, MODEL) == (True, f"{MODEL}, ready in Ollama")
+        ok, detail = check(local.url, "other:4b")
+        assert not ok
+        assert "`ollama pull other:4b`" in detail
+        local.models = [{"name": MODEL, "remote_host": "https://ollama.example"}]
+        ok, detail = check(local.url, MODEL)
+        assert not ok
+        assert "runs in a cloud" in detail
+        assert local.requests == []  # Asking does not start the model.
+    ok, detail = check(local.url, MODEL)  # Ollama has stopped.
+    assert not ok
+    assert "cannot be reached" in detail
+    assert local.url in detail
+    assert check(local.url, "") == (True, "not set up")
+
+
 def test_agents_leave_the_strong_model_alone_early(world: World, clock: FakeClock) -> None:
     # Its free limit is small, and unknown until Google refuses.
     router = Router(world.modules.database, clock, None, world.fast, world.strong)
