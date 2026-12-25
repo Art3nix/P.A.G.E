@@ -10,6 +10,7 @@ const $ = (id) => document.getElementById(id);
 const TILES_MS = 5000;
 const NOTICES_MS = 10000;
 const CHAT_MS = 500;
+const SPOKEN_CHAT_MS = 100; // While an answer will be spoken, a wait is noticed.
 const FOLLOWING_MS = 8000; // So long after an answer, a reply needs no "Page" in front.
 const LONG_ANSWER = 180;
 const globe = new Globe($("globe"));
@@ -184,7 +185,8 @@ let awaited = false; // Whether an answer should be spoken once it is there.
 
 function showChat(chat) {
   clearTimeout(polling);
-  if (chat.busy) polling = setTimeout(() => loadChat().catch(chatFailed), CHAT_MS);
+  const pause = voice && awaited ? SPOKEN_CHAT_MS : CHAT_MS;
+  if (chat.busy) polling = setTimeout(() => loadChat().catch(chatFailed), pause);
   busy = chat.busy;
   $("send").hidden = chat.busy;
   $("private").checked = chat.private;
@@ -293,8 +295,8 @@ async function speak(path) {
   speaking = true;
   setMood();
   try {
-    const sound = await send(path, {}, (response) => response.arrayBuffer());
-    await voice?.play(sound);
+    const answer = await send(path, {}, async (response) => response);
+    await voice?.play(answer);
     followUntil = performance.now() + FOLLOWING_MS;
   } catch (error) {
     if (error.code !== "not_found") throw error;

@@ -3,7 +3,13 @@
 import pytest
 
 from page.adapters.discord.text import LONGEST_MESSAGE, literally
-from page.adapters.speech.text import LONGEST_SPOKEN, addressed, for_speech, split_message
+from page.adapters.speech.text import (
+    LONGEST_SPOKEN,
+    addressed,
+    for_speech,
+    split_message,
+    spoken_pieces,
+)
 
 
 def test_long_text_is_split_without_losing_words() -> None:
@@ -42,6 +48,25 @@ def test_speech_leaves_out_formatting() -> None:
     shortened = for_speech("word " * 1000, "on the screen")
     assert len(shortened) < LONGEST_SPOKEN + 50
     assert shortened.endswith("The rest is on the screen.")
+
+
+@pytest.mark.parametrize(
+    "pieces",
+    [
+        [],
+        ["Done."],
+        ["Done. The tea is on the list.", "Anything else that you need?", "3.5 litres."],
+        ["You see Dr. Novak at 2 p.m. Bring the form.", "She said “hurry up!”", "Shall I go on?"],
+        [
+            "Between the two calls,",
+            f"there is{' very' * 30} little time.",
+            "So, eat early, please.",
+        ],
+        [f"There is{' very' * 30} little time, I am afraid."],
+    ],
+)
+def test_an_answer_is_spoken_in_sentences(pieces: list[str]) -> None:
+    assert spoken_pieces(" ".join(pieces)) == pieces
 
 
 def test_nothing_can_hide_in_an_approval() -> None:
