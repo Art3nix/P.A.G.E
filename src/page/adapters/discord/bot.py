@@ -45,7 +45,7 @@ RING_SECONDS = 60
 FRESH = timedelta(minutes=15)
 """An urgent message older than this is not worth a call any more."""
 KEYS_SECONDS = 5
-"""How long to wait in a new call until P.A.G.E can be heard."""
+"""How long to wait in a new call for the keys of its end-to-end encryption."""
 _APPROVE, _REFUSE = "page:approve:", "page:refuse:"
 _NO_MENTIONS = discord.AllowedMentions.none()
 
@@ -322,15 +322,14 @@ class Bot(discord.Client):
         waiting, self._to_say = self._to_say, []
         try:
             await self.join_owner()
-        except PageError as error:
-            await self._send(await self._owner(), error.message)
-            return
-        with contextlib.suppress(TimeoutError):
-            async with asyncio.timeout(KEYS_SECONDS):
-                while (call := self._call()) is not None and not call.can_be_heard():
-                    await asyncio.sleep(0.1)
-        news = [notice.text for notice in waiting if self._is_fresh(notice)]
-        await self._speak("\n".join(news) or "I'm listening.")
+            news = [notice.text for notice in waiting if self._is_fresh(notice)]
+            await self._speak("\n".join(news) or "I'm listening.")
+        except Exception as error:
+            # In a call that stays silent, the owner cannot know what is wrong. So write it.
+            log_failure("discord.call", type(error).__name__)
+            known = isinstance(error, PageError)
+            problem = error.message if known else f"The call failed ({type(error).__name__})."
+            await self._send(await self._owner(), problem)
 
     def _room(self) -> discord.VoiceChannel | None:
         room = self.get_channel(self._room_id)
@@ -357,6 +356,14 @@ class Bot(discord.Client):
             raise PageError(
                 "speech_missing", "I can't hear or speak yet. Run `page discord --download-speech`."
             )
+        try:
+            discord.opus.Encoder.get_opus_version()
+        except discord.opus.OpusNotLoaded:
+            raise PageError(
+                "opus_missing",
+                "I can't use sound: the Opus library is missing. On Ubuntu, run"
+                " `sudo apt install libopus0`, then restart me.",
+            ) from None
         server = self.get_guild(self._server_id)
         if server is None:
             raise PageError("server_missing", "I'm not on your Discord server. Check its ID.")
@@ -374,15 +381,30 @@ class Bot(discord.Client):
         if call is not None and call.channel.id == place.id:
             return place.name
         await self.leave_call()
+        ear = OwnerEar(self._owner_id, self._sounds.put_nowait, self._be_quiet)
         try:
-            call = await place.connect(cls=ListeningClient, timeout=CALL_SECONDS - 5)
+            call = await place.connect(
+                cls=lambda client, channel: ListeningClient(client, channel, ear),
+                timeout=CALL_SECONDS - KEYS_SECONDS - 5,
+            )
         except (discord.DiscordException, RuntimeError, OSError, TimeoutError) as error:
             log_failure("discord.join", type(error).__name__)
             raise PageError(
                 "call_failed",
                 "I could not join. I need permission to view, connect and speak there.",
             ) from None
-        call.listen(OwnerEar(self._owner_id, self._sounds.put_nowait, self._be_quiet))
+        call.listen()
+        try:
+            async with asyncio.timeout(KEYS_SECONDS):
+                while not call.has_keys():
+                    await asyncio.sleep(0.05)
+        except TimeoutError:
+            await self.leave_call()
+            raise PageError(
+                "call_not_encrypted",
+                "I left the call again: its encryption did not start, so we could not have heard"
+                " each other. Please try once more.",
+            ) from None
         return place.name
 
     async def leave_call(self) -> None:
@@ -421,7 +443,7 @@ class Bot(discord.Client):
 
     async def _tick(self) -> None:
         call = self._call()
-        if call is not None and call.ear is not None:
+        if call is not None:
             call.ear.tick()
         await asyncio.sleep(0.1)
 

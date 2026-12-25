@@ -1,7 +1,7 @@
 """A stand-in for Discord: its web interface, its event connection and a voice server.
 
 The real discord.py library connects to it, so the bot is tested without an account or a network.
-The voice server encrypts packets for the way to the server, but it cannot do end-to-end encryption.
+Calls are encrypted end to end with the real library, as Discord requires.
 """
 
 import asyncio
@@ -14,11 +14,13 @@ from typing import Any
 
 import nacl.secret
 from aiohttp import WSMsgType, web
+from fake_dave import FakeDave
 
 OWNER, STRANGER, BOT = 1001, 1002, 1003
 SERVER, TEXT, LOUNGE, OWNER_DM, STRANGER_DM = 2001, 2002, 2003, 3001, 3002
 OWNER_SOUND, STRANGER_SOUND, BOT_SOUND = 11, 12, 13
 KEY = bytes(range(32))
+SILENCE = b"\xf8\xff\xfe"
 TOKEN = "x" * 24 + ".fake01." + "y" * 30
 
 
@@ -51,7 +53,11 @@ class FakeDiscord:
         """What the bot sent, each with the channel it went to."""
         self.presses: list[dict[str, Any]] = []
         self.said = bytearray()
-        """The sound packets that the bot sent in a call, one after the other."""
+        """What the owner heard from the bot in a call: the pieces of sound, one after the other."""
+        self.introduces = False
+        """Whether it says whose packets are whose already while the bot connects."""
+        self.withholds_keys = False
+        self.dave: FakeDave | None = None
         self.failing = False
         self.in_call: dict[int, int] = {}
         self.port = 0
@@ -130,6 +136,9 @@ class FakeDiscord:
     def sound(self, frame: bytes, source: int) -> None:
         """One packet of somebody's voice reaches the bot."""
         assert self._bot_address is not None
+        assert self.dave is not None
+        # A stranger has another key, which the bot does not even need to know.
+        frame = self.dave.lock(frame) if source == OWNER_SOUND else b"?" * 80
         self._packets += 1
         self._sound.sendto(seal(frame, self._packets, source), self._bot_address)
 
@@ -234,11 +243,15 @@ class FakeDiscord:
         connection = web.WebSocketResponse()
         await connection.prepare(request)
         self._voice = connection
+        self.dave = FakeDave(LOUNGE, OWNER, BOT)
         await connection.send_json({"op": 8, "d": {"heartbeat_interval": 5000}})
         listening = asyncio.create_task(self._serve_sound())
         mode = "aead_xchacha20_poly1305_rtpsize"
         try:
             async for item in connection:
+                if item.type is WSMsgType.BINARY and item.data[0] == 26 and not self.withholds_keys:
+                    welcome = self.dave.welcome(item.data[1:])
+                    await connection.send_bytes(struct.pack(">HBH", 2, 30, 7) + welcome)
                 if item.type is not WSMsgType.TEXT:
                     continue
                 message = json.loads(item.data)
@@ -247,10 +260,15 @@ class FakeDiscord:
                     ready["port"] = self._sound.getsockname()[1]
                     await connection.send_json({"op": 2, "d": ready})
                 elif message["op"] == 1:
-                    data = {"mode": mode, "secret_key": list(KEY), "dave_protocol_version": 0}
+                    data = {"mode": mode, "secret_key": list(KEY), "dave_protocol_version": 1}
+                    if self.introduces:
+                        await self.announce(OWNER, OWNER_SOUND)
                     await connection.send_json({"op": 4, "d": data})
+                    await connection.send_bytes(struct.pack(">HB", 1, 25) + self.dave.sender())
                 elif message["op"] == 3:
                     await connection.send_json({"op": 6, "d": message["d"]})
+                elif message["op"] == 23:
+                    await connection.send_json({"op": 22, "d": message["d"]})
         finally:
             listening.cancel()
         return connection
@@ -267,7 +285,10 @@ class FakeDiscord:
                 struct.pack_into(">H", reply, 72, address[1])
                 self._sound.sendto(bytes(reply), address)
             else:
-                self.said += data
+                frame = unseal(data)
+                if frame != SILENCE:
+                    assert self.dave is not None
+                    self.said += self.dave.unlock(frame)
 
     def _message(self, number: int, channel: int, author: int, text: str) -> dict[str, Any]:
         lists = ("mentions", "mention_roles", "attachments", "embeds", "components")
@@ -325,6 +346,12 @@ def seal(frame: bytes, count: int, source: int, *, extension: bytes = b"", pad: 
     box = nacl.secret.Aead(KEY)
     sealed = box.encrypt(extension + frame + padding, header, counter.ljust(24, b"\0"))
     return header + sealed.ciphertext + counter
+
+
+def unseal(packet: bytes) -> bytes:
+    """Open a sound packet of the bot, as Discord does. Any end-to-end encryption stays."""
+    header, sealed, counter = packet[:12], packet[12:-4], packet[-4:]
+    return nacl.secret.Aead(KEY).decrypt(sealed, header, counter.ljust(24, b"\0"))
 
 
 @asynccontextmanager

@@ -437,6 +437,9 @@ To call P.A.G.E, enter the voice channel. It joins and says "I'm listening". To 
 write "call me": it sends you a link to the channel, up to three times. It does the same shortly before
 an event in your calendar. For no calls at all, remove `PAGE_DISCORD_CALL_ROOM_ID`.
 
+If P.A.G.E joins but stays silent, look at the direct messages: it writes there what is wrong. After every
+update, run the `uv sync` command from above again, because calls depend on exact versions of libraries.
+
 `page module off discord` disconnects the bot without stopping the program. Reminders come from
 `page web`, so keep that running too.
 

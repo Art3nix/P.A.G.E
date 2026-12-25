@@ -116,6 +116,9 @@ These replace Phase 1 of the build guide, which was an inbox.
   walks in on a call with friends.
 - **A call from P.A.G.E is a few messages with a link,** because a bot cannot make Discord ring. The
   urgent text itself is always written first, so nothing depends on picking up.
+- **`davey` stays below version 0.2.** It does the end-to-end encryption. From 0.2 on, new keys count only
+  after two calls that discord.py 2.7 does not make, so a call stays silent in both directions. The tests
+  use the real library on both sides of a call, with `cryptography` to play Discord's part.
 - **Urgent is a mark on the notice.** Whoever sends it decides, and each channel does what it can with it.
 
 ### Calendar

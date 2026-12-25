@@ -98,6 +98,8 @@ class OwnerEar:
 
     def packet(self, data: bytes, keys: Keys) -> None:
         """Take one packet from the network."""
+        if self._source is None:
+            self._source = self._recognise(data, keys)
         if self._source is None or not _is_sound(data, self._source):
             return
         sequence = int.from_bytes(data[2:4])
@@ -120,6 +122,20 @@ class OwnerEar:
         sentence = self._sentence
         if sentence is not None and self._now() - sentence.last >= PAUSE_SECONDS:
             self._finish(sentence)
+
+    def _recognise(self, data: bytes, keys: Keys) -> int | None:
+        """Find the owner's packets if Discord did not say which they are.
+
+        Everybody has an end-to-end key of their own, so only the owner's packets open with it.
+        """
+        source = int.from_bytes(data[8:12])
+        if keys.end_to_end is None or not _is_sound(data, source):
+            return None
+        try:
+            return source if _open(data, keys, self._owner_id) is not None else None
+        except Exception:
+            # Not worth a line in the log: this is what a packet of somebody else does.
+            return None
 
     def _add(self, frame: bytes) -> None:
         now = self._now()
@@ -153,22 +169,27 @@ class OwnerEar:
 class ListeningClient(discord.VoiceClient):
     """A voice connection that passes what it receives to an `OwnerEar`."""
 
-    ear: OwnerEar | None = None
+    def __init__(
+        self, client: discord.Client, channel: discord.abc.Connectable, ear: OwnerEar
+    ) -> None:
+        # Discord may say which packets are the owner's while the connection is still being made.
+        self.ear = ear
+        super().__init__(client, channel)
 
     def create_connection_state(self) -> VoiceConnectionState:
         return VoiceConnectionState(self, hook=self._on_event)
 
-    def listen(self, ear: OwnerEar) -> None:
-        self.ear = ear
+    def listen(self) -> None:
+        """Start to take sound. Only possible once connected."""
         self._connection.add_socket_listener(self._on_packet)
 
-    def can_be_heard(self) -> bool:
-        """Whether the end-to-end keys are agreed. Before that, others cannot play the sound."""
+    def has_keys(self) -> bool:
+        """Whether the end-to-end keys are agreed. Before that, nobody can hear the other."""
         return self._connection.dave_protocol_version == 0 or self._connection.can_encrypt
 
     async def _on_event(self, _: DiscordVoiceWebSocket, message: dict[str, object]) -> None:
         code, data = message.get("op"), message.get("d")
-        if self.ear is not None and isinstance(code, int) and isinstance(data, dict):
+        if isinstance(code, int) and isinstance(data, dict):
             self.ear.event(code, data)  # pyright: ignore[reportUnknownArgumentType]
 
     def _on_packet(self, data: bytes) -> None:
@@ -177,7 +198,7 @@ class ListeningClient(discord.VoiceClient):
 
     def _take(self, data: bytes) -> None:
         state = self._connection
-        if self.ear is None or state.mode != ENCRYPTION or not state.secret_key:
+        if state.mode != ENCRYPTION or not state.secret_key:
             return
         encrypted = state.dave_protocol_version > 0
         self.ear.packet(
