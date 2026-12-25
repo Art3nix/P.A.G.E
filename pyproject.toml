@@ -17,7 +17,9 @@ dependencies = [
 
 [project.optional-dependencies]
 # Receiving voice uses parts of discord.py that may change, so stay on the tested release line.
-discord = ["discord.py[voice]>=2.7.1,<2.8"]
+# The end-to-end encryption of calls is in davey. From version 0.2 on, it waits for calls that
+# discord.py 2.7 does not make, so nobody in a call can hear anybody.
+discord = ["discord.py[voice]>=2.7.1,<2.8", "davey>=0.1.7,<0.2"]
 # Version 2 cannot use the voice that P.A.G.E speaks with. The core has to be named, because the lock
 # file misses that sherpa-onnx needs exactly the same version of it.
 speech = ["numpy>=2", "sherpa-onnx==1.13.8", "sherpa-onnx-core==1.13.8"]
@@ -36,6 +38,7 @@ page-laptop-hidden = "page.adapters.laptop.companion:main"
 [dependency-groups]
 dev = [
     "page-assistant[discord,face,laptop,speech]",
+    "cryptography>=46",
     "httpx2>=2.18",
     "pyright>=1.1.414",
     "pytest>=9.0",

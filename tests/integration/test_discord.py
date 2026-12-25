@@ -97,9 +97,11 @@ class Talk:
         self.server.sent.clear()
         return taken
 
-    async def talk(self, person: int, source: int, seconds: float = 0.5) -> None:
+    async def talk(self, person: int, source: int, *, introduced: bool = False) -> None:
         """Somebody speaks for a moment in the call."""
-        await self.server.announce(person, source)
+        seconds = 0.5
+        if not introduced:
+            await self.server.announce(person, source)
         await asyncio.sleep(0.05)
         encoder = Encoder()
         sound = audioop.tostereo(tone(seconds, 48_000).samples, 2, 1, 1)
@@ -314,6 +316,61 @@ def test_a_call_with_the_owner(tmp_path: Path, clock: FakeClock) -> None:
             await server.move(OWNER, None)
             await talk.until(lambda: BOT not in server.in_call)
             await talk.until(lambda: talk.link.channel() is None)
+
+    run(work())
+
+
+@pytest.mark.parametrize("introduces", [True, False])
+def test_the_owner_is_heard_however_discord_introduces_them(
+    tmp_path: Path, clock: FakeClock, introduces: bool
+) -> None:
+    """Discord may say whose packets are whose while the bot connects, or not at all."""
+
+    async def work() -> None:
+        async with connected(tmp_path, clock, room=LOUNGE) as talk:
+            talk.server.introduces = introduces
+            await talk.server.move(OWNER, LOUNGE)
+            await talk.until(lambda: talk.speech.spoken == ["I'm listening."])
+            await talk.until(lambda: len(talk.server.said) > 1000)
+            await talk.talk(OWNER, OWNER_SOUND, introduced=True)
+            assert await talk.answers(2) == [
+                "> You said: how much time is left",
+                "No focus session is open.",
+            ]
+
+    run(work())
+
+
+def test_a_call_without_keys_is_reported(
+    tmp_path: Path, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(bot_module, "KEYS_SECONDS", 0.2)
+
+    async def work() -> None:
+        async with connected(tmp_path, clock, room=LOUNGE) as talk:
+            talk.server.withholds_keys = True
+            await talk.server.move(OWNER, LOUNGE)
+            [problem] = await talk.answers()
+            assert "encryption did not start" in problem
+            await talk.until(lambda: BOT not in talk.server.in_call)
+
+    run(work())
+
+
+def test_a_missing_sound_library_is_reported(
+    tmp_path: Path, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def missing() -> str:
+        raise discord.opus.OpusNotLoaded
+
+    monkeypatch.setattr(Encoder, "get_opus_version", missing)
+
+    async def work() -> None:
+        async with connected(tmp_path, clock, room=LOUNGE) as talk:
+            await talk.server.move(OWNER, LOUNGE)
+            [problem] = await talk.answers()
+            assert "libopus0" in problem
+            assert BOT not in talk.server.in_call
 
     run(work())
 

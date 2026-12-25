@@ -302,8 +302,11 @@ flowchart TD
   outbox[(outbox)] --> written
 ```
 
-- **Who is heard.** Only the owner, known by Discord user ID. The sound of others is dropped before it is
-  decrypted.
+- **Who is heard.** Only the owner, known by Discord user ID. Discord says which packets are whose. If it
+  has not said so yet, the owner's packets are the ones that open with the owner's end-to-end key. The
+  sound of others cannot be opened with it, and is dropped.
+- **Calls are encrypted end to end.** After joining, P.A.G.E waits a few seconds for the keys. Without
+  them nobody could hear the other, so it leaves again and writes what is wrong.
 - **What counts.** Every direct message, every mention on the owner's server, and in a call every
   sentence. With other people in the call, only sentences that start with "Page" or "Hey Page" count.
 - **Where answers go.** Written answers go where the question came from, so an answer to a mention can be
@@ -709,7 +712,7 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 | `is_on` | Whether the discord module is on | `serve`, `Bot` |
 | `CHANNEL` | `discord`: the name of the module, and of this channel in the outbox | This file |
 | `LOOK_SECONDS`, `ANSWER_SECONDS`, `CALL_SECONDS` | How often it looks for notices, and how long it waits for an answer and for a call | This file |
-| `RINGS`, `RING_SECONDS`, `FRESH`, `KEYS_SECONDS` | How often and how fast it rings, how long urgent news is worth a call, and how long it waits in a new call until the owner can hear it | This file |
+| `RINGS`, `RING_SECONDS`, `FRESH`, `KEYS_SECONDS` | How often and how fast it rings, how long urgent news is worth a call, and how long it waits in a new call for the encryption keys | This file |
 
 ### `adapters/discord/conversation.py`: one question, one answer
 
@@ -724,7 +727,7 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `OwnerEar` | Picks the owner's packets, decrypts them and cuts them into sentences. `event` learns which packets are the owner's, `packet` takes one, `tick` notices a pause | `Bot`, `ListeningClient` |
-| `ListeningClient` | discord.py's voice connection, which also passes on what it receives. `can_be_heard` tells whether the end-to-end keys are agreed | `Bot` |
+| `ListeningClient` | discord.py's voice connection, which also passes on what it receives. `listen` starts taking sound, and `has_keys` tells whether the end-to-end keys are agreed | `Bot` |
 | `CallSound` | Turns P.A.G.E's voice into the format of a call | `Bot` |
 | `Keys`, `EndToEnd` | The two keys that open a packet right now | `OwnerEar`, `ListeningClient` |
 | `PAUSE_SECONDS`, `SHORTEST_SECONDS`, `LONGEST_SECONDS` | When a sentence ends, and which are too short or too long | `OwnerEar` |

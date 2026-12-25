@@ -38,6 +38,11 @@ class Ear(OwnerEar):
         self.tick()
 
 
+class OwnerEarWithoutNames(Ear):
+    def event(self, code: int, data: dict[str, object]) -> None:
+        del code, data
+
+
 class FakeDave:
     """Marks a frame instead of encrypting it."""
 
@@ -127,6 +132,21 @@ def test_end_to_end_encryption_is_never_skipped() -> None:
     assert ear.sentences == []
     dave.broken = False
     talk(60)
+    assert [length(sentence) for sentence in ear.sentences] == [0.4]
+
+
+def test_the_owner_is_recognised_by_the_key_if_discord_does_not_introduce_them() -> None:
+    ear, dave = OwnerEarWithoutNames(), FakeDave()
+    dave.broken = True  # Somebody else's packets do not open with the owner's key.
+    ear.packet(seal(b"locked" + FRAME, 1, STRANGER_SOUND), Keys(KEY, dave))
+    dave.broken = False
+    ear.packet(seal(FRAME, 1, STRANGER_SOUND), OPEN)  # Without such keys, nobody is guessed.
+    ear.wait(1)
+    assert ear.starts == 0
+    for number in range(1, 21):
+        ear.time += 0.02
+        ear.packet(seal(b"locked" + FRAME, number, OWNER_SOUND), Keys(KEY, dave))
+    ear.wait(1)
     assert [length(sentence) for sentence in ear.sentences] == [0.4]
 
 
