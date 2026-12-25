@@ -6,16 +6,74 @@ defaults to `~/.local/share/page`.
 ## Set up or update
 
 ```sh
-uv sync --locked --no-dev
+git pull                                       # skip on first setup
+uv sync --locked --no-dev                      # with your extras, see below
 uv run --no-dev page backup /path/to/backups   # skip on first setup
 uv run --no-dev page migrate
 uv run --no-dev page doctor
 ```
 
+`uv sync` removes every extra that you do not name. If you use voice, Discord or face recognition, name them
+all each time:
+
+```sh
+uv sync --locked --no-dev --extra discord --extra speech --extra face
+```
+
+After an update, restart `page web` and `page discord`. Update a laptop the same way, with `--extra laptop` and
+without the `page` commands.
+
+Below, `page` is short for `uv run --no-dev page` in the folder of this repository.
+
 `migrate` handles every module separately. If one fails, the message names it, the others are still
 updated, and the exit code is 1.
 
 `doctor` changes nothing. It exits with 1 if any check fails, and says what to do.
+
+## Settings
+
+Every setting is explained in `.env.example`, and all of them are optional. P.A.G.E does not read the file by
+itself, so copy it to a place outside the repository and load it:
+
+```sh
+mkdir -p ~/.config
+cp .env.example ~/.config/page.env
+chmod 600 ~/.config/page.env
+```
+
+Remove the `#` only from lines that you fill in: some settings may not be empty. Put a value with spaces in
+quotes. Then add this line to `~/.bashrc` and open a new terminal:
+
+```sh
+set -a; . ~/.config/page.env; set +a
+```
+
+After a change, open a new terminal and restart `page web` and `page discord`. Keys and passwords are not
+settings. The commands that ask for them store them in the data folder.
+
+## Keep it running
+
+On a server with systemd, a service starts `page web` again after a crash or a restart. Write
+`/etc/systemd/system/page-web.service`:
+
+```ini
+[Unit]
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=your-user
+ExecStart=/path/to/repository/.venv/bin/page web
+EnvironmentFile=/home/your-user/.config/page.env
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Then run `sudo systemctl daemon-reload` and `sudo systemctl enable --now page-web`. After an update or a changed
+setting, run `sudo systemctl restart page-web`. `journalctl -u page-web` shows its log.
 
 ## Use the web page
 
@@ -169,10 +227,40 @@ Without a model, only typed commands work. To add one:
    `ollama pull <model>`.
 2. Set `OLLAMA_NO_CLOUD=1` for Ollama and restart it. P.A.G.E refuses Ollama's cloud models anyway;
    this makes sure of it.
-3. Set `PAGE_OLLAMA_MODEL` to the model's name, and restart `page web`.
+3. Set `PAGE_OLLAMA_MODEL` to the model's name as `ollama list` shows it, open a new terminal and restart
+   `page web`.
+4. Run `PAGE_CLOUD=false page say "how are you"`. Without `PAGE_CLOUD=false`, Gemini could answer and hide a
+   problem. On the web page, "Local only" does the same.
 
-`page say "how are you"` is a quick test from the terminal. To add your own instructions for the
+To add your own instructions for the
 assistant, write them in `instructions.md` in the data folder. Never put them in Git.
+
+### On Windows, with P.A.G.E in WSL
+
+Install Ollama inside WSL too. With the usual network settings of WSL, P.A.G.E there cannot reach an Ollama that
+runs on Windows at `127.0.0.1`. These steps have not been tried on a real machine yet:
+
+1. Quit Ollama in the Windows tray. With an NVIDIA card, `nvidia-smi` in WSL should list it.
+2. In WSL, install Ollama:
+
+   ```sh
+   sudo apt-get install -y zstd curl
+   curl -fsSL https://ollama.com/install.sh | sh
+   curl http://127.0.0.1:11434    # should say "Ollama is running"
+   ```
+
+   If it does not say so, run `ollama serve` in a second terminal and leave it open.
+3. Run `ollama pull qwen3.5:4b`, which is up to 4 GB and can use tools. Then go on with step 2 above.
+
+### On a laptop, with P.A.G.E on a server
+
+Leave `PAGE_OLLAMA_URL` as it is, and run this on the laptop while you want to use its model:
+
+```sh
+ssh -N -R 11434:127.0.0.1:11434 your-user@your-server
+```
+
+### Without a model
 
 To try the chat without any model, run `uv run python tests/fake_ollama.py` and start `page web` with
 the settings that it prints. It reacts to a few words, such as "quick", "sessions" and "delete".
@@ -331,15 +419,8 @@ Write or say "private on" to keep cloud models out of the conversation, and "pri
 It is off again after a restart. Discord itself can always read what is written there.
 
 Hearing and speaking needs about 400 MB of free memory. Without the `speech` extra or its download, the
-bot only reads and writes. To keep it running, use a systemd service next to the one for `page web`:
-
-```ini
-[Service]
-ExecStart=/path/to/page discord
-EnvironmentFile=/path/to/page.env
-Restart=always
-RestartSec=30
-```
+bot only reads and writes. To keep it running, add a second service like the one under "Keep it running",
+called `page-discord.service`, with `page discord` instead of `page web`.
 
 ### Private calls with P.A.G.E
 
@@ -392,6 +473,11 @@ separate `-wal` file. Backups contain private data and are not encrypted.
 3. Run `page restore /path/to/backups/page-<time>.sqlite3`.
 4. Run `page migrate`, then `page doctor`.
 
+A backup holds only the database. On a new machine, also set these up again, or copy them from the old data
+folder: `instructions.md`, `actions.json`, the keys and logins (`cloud-key`, `search-key`, `discord --set-token`,
+`calendar connect`, `mail connect`), the laptop's key, the speech and recognition models, and your voice and
+face. The settings file is not in the backup either.
+
 To rehearse, set `PAGE_DATA_DIR` to an empty folder and restore there.
 
 ## Problems
@@ -416,7 +502,9 @@ To rehearse, set `PAGE_DATA_DIR` to an empty folder and restore there.
 | Your laptop is not connected right now | Start `page-laptop` there. `page-laptop check` says what is wrong |
 | This is not the key from `page laptop-key` | Run `page-laptop connect` again with the current key |
 | Port ... is taken | `page web` is already running, or set another `PAGE_WEB_PORT` |
-| Ollama cannot be reached | Ollama is not running, or `PAGE_OLLAMA_URL` is wrong |
+| Invalid settings. PAGE_... | The line for that setting is empty, misspelled or has a wrong value. Correct it or put `#` in front |
+| Ollama refused the request (status 400) | Probably the model cannot use tools. Try another one |
+| Ollama cannot be reached | Ollama is not running, or `PAGE_OLLAMA_URL` is wrong. In WSL, see "Use a local model" |
 | Ollama does not have the model | Download it with `ollama pull`, or correct `PAGE_OLLAMA_MODEL` |
 | That is too long for the local model | Start a new chat, or shorten `instructions.md` |
 | (Nothing was saved or changed just now: no tool ran.) | The model claimed something that it did not do. Ask again, more directly |
