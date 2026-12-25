@@ -504,6 +504,7 @@ To rehearse, set `PAGE_DATA_DIR` to an empty folder and restore there.
 | Port ... is taken | `page web` is already running, or set another `PAGE_WEB_PORT` |
 | Invalid settings. PAGE_... | The line for that setting is empty, misspelled or has a wrong value. Correct it or put `#` in front |
 | Ollama refused the request (status 400) | Probably the model cannot use tools. Try another one |
+| The local model thinks for a long time before every answer | Some models, such as `qwen3:4b`, cannot turn that off. P.A.G.E hides the reasoning, but it still takes time. Use one that answers directly, such as `qwen3:4b-instruct` |
 | Ollama cannot be reached | Ollama is not running, or `PAGE_OLLAMA_URL` is wrong. In WSL, see "Use a local model" |
 | Ollama does not have the model | Download it with `ollama pull`, or correct `PAGE_OLLAMA_MODEL` |
 | That is too long for the local model | Start a new chat, or shorten `instructions.md` |

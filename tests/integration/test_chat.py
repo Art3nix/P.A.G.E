@@ -18,6 +18,7 @@ from page.core.config import Settings
 from page.core.errors import PageError
 from page.core.instant import InstantRoute
 from page.core.modules import Modules, installed
+from page.core.provider import Message, Role, Stop
 from page.core.router import Router
 from page.core.runner import ToolRunner
 
@@ -104,6 +105,40 @@ def test_a_loose_sentence_works_through_the_model(talk: Talk) -> None:
     assert [session["task"] for session in talk.sessions()] == ["tea"]
     assert [message["role"] for message in talk.heard()] == ["user", "assistant", "tool"]
     assert '"status":"running"' in str(talk.heard()[-1]["content"])
+
+
+def test_reasoning_is_neither_shown_nor_sent_back(talk: Talk) -> None:
+    # Some models think although they are asked not to, and Ollama leaves out the opening tag.
+    reasoning = ("The owner greets me. ", "Be brief.\n</th", "ink>\n\n")
+    view = talk.say("how are you", text(*reasoning, "Fully ", "operational."))
+    assert view.lines[-1].text == "Fully operational."
+    talk.say("and now", text(*reasoning), text("unused"))
+    assert "gave no answer" in talk.chat.view().lines[-1].text
+
+    talk.say(
+        "is a timer running at the moment",
+        [*text(*reasoning)[:-1], *call(("focus_status", {}))],
+        text("<think>\nIt runs.</think>It runs."),
+    )
+    assert talk.chat.view().lines[-1].text == "It runs."
+    assert "greets me" not in str(talk.fake.requests)
+    assert "think>" not in str(talk.fake.requests)
+
+
+def test_reasoning_never_shows_up_while_the_model_writes(talk: Talk) -> None:
+    provider = OllamaProvider(talk.fake.url, MODEL)
+
+    def shown(*pieces: str) -> list[str]:
+        talk.fake.brain = Script(text(*pieces))
+        seen: list[str] = []
+        question = [Message(Role.OWNER, "hello")]
+        answer = provider.ask(question, [], Stop(), seen.append)
+        assert "".join(seen) == answer.text
+        return seen
+
+    assert shown("Hmm.", "</think>", "\n\nGood ", "day.") == ["Good ", "day."]
+    assert shown("Good ", "day.") == ["Good day."]  # It could still have been reasoning.
+    assert shown("Good ", "day.") == ["Good ", "day."]
 
 
 def test_the_model_sees_only_the_tools_that_are_on(talk: Talk) -> None:
