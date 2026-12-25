@@ -89,7 +89,9 @@ These replace Phase 1 of the build guide, which was an inbox.
     call it needs to be called by name, and answers in writing.
 37. **Speech runs on P.A.G.E's own machine:** Moonshine listens and a Piper voice speaks, both through
     `sherpa-onnx`. That costs nothing, and no recording leaves the machine or is stored. In a test on
-    generated speech, a listening model four times as large was not clearly better.
+    generated speech, a listening model four times as large was not clearly better. Moonshine fails on more
+    than about 9 seconds, so longer speech is cut at its quietest moments. In four generated sentences of 11
+    to 15 seconds, with and without noise, 5 or 6 of 193 words came out wrong.
 38. **P.A.G.E reads voice packets itself.** discord.py cannot, the usual extension does not support the
     end-to-end encryption that Discord requires since March 2026, and Pycord's support for it is not
     released. It relies on inner parts of discord.py, so that library stays on version 2.7.

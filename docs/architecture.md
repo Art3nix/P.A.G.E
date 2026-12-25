@@ -291,7 +291,8 @@ flowchart TD
   voice -- no --> nothing
   owner -- yes --> queue[one queue]
   voice -- yes --> ear[voice: decrypt, and find sentences]
-  ear --> speech[speech: turn into text]
+  ear --> speech[speech: turn into text, long ones in pieces]
+  speech -- no words --> again[asks the owner to say it again]
   speech --> meant{meant for P.A.G.E?}
   meant -- no --> nothing
   meant -- yes --> queue
@@ -316,6 +317,8 @@ flowchart TD
 - **"Private on"** and "private off", written or spoken, do what the "Private" box does on the web page:
   cloud models are not asked. It is off again after a restart.
 - **"Stop"** ends the current answer at once. Starting to speak also silences P.A.G.E.
+- **No words in what it heard?** If the owner is alone in the call and spoke for 2 seconds or more, P.A.G.E
+  asks to hear it again. Shorter sounds are taken for a cough.
 - **Speech stays on this machine.** Discord itself can read every written message and answer, also
   those that never go to a cloud model.
 - **Messages written while the bot is not running are not answered later.** Reminders and other notices
@@ -389,8 +392,10 @@ sequenceDiagram
   Owner->>page: Page, system status.
   Note over page: a pause ends the sentence
   page->>voice: the recording of this sentence, with a photo if the camera is on
-  voice->>speech: turn into text
-  alt the name is missing
+  voice->>speech: turn into text, long recordings in pieces
+  alt there are no words
+    voice-->>page: "could not make out any words", if it was long or a reply was expected
+  else the name is missing
     voice-->>page: nothing, it was not meant for P.A.G.E
   else
     voice->>owner: does this sound like the owner?
@@ -408,6 +413,8 @@ sequenceDiagram
 
 - **Recordings go only to P.A.G.E's own machine,** are turned into text there and are not stored. Sentences
   without "Page" or "Hey Page" are dropped after that.
+- **Long sentences are heard in pieces.** The listening model fails on more than about 9 seconds, so
+  `short_pieces` cuts a longer recording where it is quietest, and `joined` puts the texts together again.
 - **Only the owner is answered,** once P.A.G.E has learned the owner's voice. Until then, anyone near the
   microphone can speak to it. Approvals always need a press of the button. See the next section.
 - **An answer is spoken sentence by sentence.** Making speech takes about a quarter of the time that it
@@ -702,7 +709,7 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `WebVoice` | `wake` opens the speech models at the first use, `hear` turns a recording into a sentence for P.A.G.E or nothing and refuses other people than the owner, `say` turns a text into sound files, one per sentence, each made when it is asked for | `create_app` |
+| `WebVoice` | `wake` opens the speech models at the first use, `hear` turns a recording into a sentence for P.A.G.E or nothing, says so if it found no words, and refuses other people than the owner, `say` turns a text into sound files, one per sentence, each made when it is asked for | `create_app` |
 | `latest_answer` | What to read out after a question, also that an approval is waiting | `create_app` |
 | `LoadSpeech` | The type of the function that opens the speech models | `cli`, `create_app` |
 | `recording` | Checks that what the page sent can be sound | `WebVoice`, `create_app` |
@@ -762,12 +769,22 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 | `spoken_pieces` | Cuts what `for_speech` returned into sentences, so that the first can be heard at once | `WebVoice` |
 | `split_message` | Cuts long text into several pieces | `Bot`, this file |
 | `LONGEST_SPOKEN` | How much of an answer is read out, in characters | This file |
+| `WORTH_ASKING_SECONDS` | How long a recording without words has to be before P.A.G.E asks to hear it again | `Bot`, `WebVoice` |
 
 ### `adapters/speech/local.py`: hearing and speaking
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `LocalSpeech` | Runs both speech models on this machine: `transcribe` and `speak`. Implements `Speech` | `cli`, `Bot` |
+| `LocalSpeech` | Runs both speech models on this machine: `transcribe` and `speak`. `transcribe` gives the model one piece of `short_pieces` after the other. Implements `Speech` | `cli`, `Bot` |
+
+### `adapters/speech/pieces.py`: cutting long recordings
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `short_pieces` | Cuts a recording into pieces that the listening model can take, each at the quietest moment of its last 3 seconds. Nothing is left out | `LocalSpeech` |
+| `joined` | One text from the texts of the pieces, without the full stops that the model adds at each cut | `LocalSpeech` |
+| `LONGEST_PIECE` | 8 seconds. The model fails on more than about 9, and its library then returns no text instead of an error | This file |
+| `Sound` | The type of a sound as numbers from -1 to 1 | `LocalSpeech`, this file |
 
 ### `adapters/speech/models.py`: the speech models
 

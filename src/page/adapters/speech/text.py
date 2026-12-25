@@ -3,6 +3,8 @@
 import re
 
 LONGEST_SPOKEN = 600
+WORTH_ASKING_SECONDS = 2.0
+"""A recording without words but this long was probably speech, not a cough or a door."""
 # Speech recognition also hears "Paige", "hay page" and "pay page".
 _GREETING = re.compile(
     r"^(?P<hey>(?:hey|hay|pay|hi|hello|ok|okay)[\s,]*)?(?:page|paige)\b(?P<pause>\s*[,.:!?]+)?\s*",
