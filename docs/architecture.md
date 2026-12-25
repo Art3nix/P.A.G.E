@@ -826,7 +826,7 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `OllamaProvider` | Sends the conversation to Ollama and passes the answer on as it arrives. `require_local_model` checks, before every request, that Ollama is reachable, has the model and does not run it in its own cloud. `look` asks about a picture | `build_router`, `check_models`, `Screen` |
+| `OllamaProvider` | Sends the conversation to Ollama and passes the answer on as it arrives. Cuts out the reasoning that some models write before their answer, so it is neither shown nor sent back to the model later. Until it has seen an answer without reasoning, it shows the text only once it is sure what belongs to the answer. `require_local_model` checks, before every request, that Ollama is reachable, has the model and does not run it in its own cloud. `look` asks about a picture | `build_router`, `check_models`, `Screen` |
 | `SILENCE_SECONDS` | How long the model may say nothing | This file |
 | `CONTEXT_TOKENS` | How much text the model can take in at once. `LOCAL_ROOM` in `core/chat.py` must fit into it | This file, tests |
 

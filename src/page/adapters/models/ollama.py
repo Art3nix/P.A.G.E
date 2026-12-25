@@ -14,6 +14,7 @@ SILENCE_SECONDS = 180
 CONTEXT_TOKENS = 8192
 _KEEP_LOADED = "30m"
 _LONGEST_ANSWER = 50_000
+_END_OF_REASONING = "</think>"
 
 
 class _Function(BaseModel):
@@ -49,6 +50,8 @@ class OllamaProvider:
     def __init__(self, url: str, model: str) -> None:
         self._service = Service("Ollama", url, _refusal)
         self._model = model if ":" in model else f"{model}:latest"
+        self._answers_directly = False
+        """Whether the last text came without reasoning, so that the next one can be shown live."""
 
     @property
     def label(self) -> str:
@@ -84,21 +87,34 @@ class OllamaProvider:
             "messages": messages,
             "tools": [_tool(tool) for tool in tools],
             "stream": True,
-            # Thinking makes a small model on an ordinary processor far too slow.
+            # Thinking makes a small model on an ordinary processor far too slow. Some models, such
+            # as qwen3:4b, think anyway, and then their reasoning comes as part of the text.
             "think": False,
             "keep_alive": _KEEP_LOADED,
             "options": {"num_ctx": CONTEXT_TOKENS},
         }
         text = ""
+        show_live, reasoned = self._answers_directly, False
         calls: list[ToolCall] = []
         for chunk in self._stream("/api/chat", request, stop):
-            if chunk.message.content:
-                text += chunk.message.content
-                on_text(chunk.message.content)
+            if new := chunk.message.content:
+                if not reasoned and _END_OF_REASONING in text + new:
+                    # The opening tag is often missing, so everything before this is reasoning.
+                    new = (text + new).partition(_END_OF_REASONING)[2]
+                    text, show_live, reasoned = "", True, True
+                if reasoned and not text:
+                    new = new.lstrip()
+                text += new
+                if show_live and new:
+                    on_text(new)
             for call in chunk.message.tool_calls or ():
                 calls.append(ToolCall(call.function.name, call.function.arguments))
             if len(text) > _LONGEST_ANSWER:
                 raise PageError("model_failed", "The model does not stop writing.")
+        if (text or reasoned) and not stop.requested:
+            self._answers_directly = not reasoned
+        if text and not show_live:
+            on_text(text)
         return Message(Role.MODEL, text, tuple(calls))
 
     def require_local_model(self) -> None:
