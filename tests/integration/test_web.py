@@ -311,6 +311,31 @@ def test_it_reads_out_the_latest_answer_and_its_own_messages(
     assert speech.spoken == ["Welcome back."]
 
 
+def test_a_long_answer_is_spoken_sentence_by_sentence(
+    talker: TestClient, speech: FakeSpeech, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    talker.post(
+        "/api/chat", json={"text": "say The kettle is on. The tea is ready now", "key": "1"}
+    )
+    sound = talker.get("/api/voice/speech").content
+    assert speech.spoken == ["The kettle is on. The tea is ready now."]
+
+    speech.spoken.clear()
+    text = "say The kettle is on already. The tea is ready now. Do sit down, please"
+    talker.post("/api/chat", json={"text": text, "key": "2"})
+    assert talker.get("/api/voice/speech").content == sound * 3, "one file for each sentence"
+    assert len(speech.spoken) == 3
+
+    def fail_later(text: str) -> Audio:
+        if text.startswith("The tea"):
+            raise RuntimeError
+        return Audio(b"\0\0" * 10, 22050)
+
+    monkeypatch.setattr(speech, "speak", fail_later)
+    answer = talker.get("/api/voice/speech")
+    assert (answer.status_code, answer.content) == (200, sound), "what was made is still played"
+
+
 @pytest.mark.parametrize(
     ("path", "content", "kind", "status"),
     [

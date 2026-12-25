@@ -73,13 +73,32 @@ export function toRecording(pieces, rate) {
   return { samples: samples.buffer, rate: Math.round(rate / step) };
 }
 
+// Cuts a stream of WAV files, one after the other, into the single files. Each tells its own length.
+export async function* soundFiles(reader) {
+  let bytes = new Uint8Array(0);
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return;
+    const more = new Uint8Array(bytes.length + value.length);
+    more.set(bytes);
+    more.set(value, bytes.length);
+    bytes = more;
+    while (bytes.length >= 8) {
+      const size = 8 + new DataView(bytes.buffer, bytes.byteOffset).getUint32(4, true);
+      if (bytes.length < size) break;
+      yield bytes.slice(0, size).buffer;
+      bytes = bytes.subarray(size);
+    }
+  }
+}
+
 export class Voice {
   // `onSentence` gets a recording. `onLevel` gets how loud P.A.G.E speaks, from 0 to 1.
   constructor(onSentence, onLevel) {
     this.onSentence = onSentence;
     this.onLevel = onLevel;
     this.deaf = false; // While P.A.G.E thinks or speaks, so that it does not hear itself.
-    this.playing = null;
+    this.finish = null; // Ends what is playing.
   }
 
   async start() {
@@ -106,32 +125,59 @@ export class Voice {
     this.deaf = deaf;
   }
 
-  // Plays the content of a sound file, and ends when it is over or was stopped.
-  async play(file) {
-    const source = this.sound.createBufferSource();
-    source.buffer = await this.sound.decodeAudioData(file);
-    const meter = this.sound.createAnalyser();
+  // Plays the sound files of an answer while they arrive, one right after the other. Ends when the
+  // last is over or `hush` was called.
+  async play(response) {
+    const { sound } = this;
+    const reader = response.body.getReader();
+    const sources = [];
+    let hushed = false;
+    const silence = new Promise((resolve) => {
+      this.finish = () => {
+        hushed = true;
+        reader.cancel().catch(() => {}); // The server then makes no more of it.
+        sources.forEach((source) => source.stop());
+        resolve(); // The browser does not tell the end of a sound that `stop` cut off.
+      };
+    });
+    const meter = sound.createAnalyser();
     meter.fftSize = 512;
-    source.connect(meter).connect(this.sound.destination);
+    meter.connect(sound.destination);
     const samples = new Float32Array(meter.fftSize);
     const timer = setInterval(() => {
       meter.getFloatTimeDomainData(samples);
       const power = samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length;
       this.onLevel(Math.min(1, Math.sqrt(power) * 5));
     }, 50);
-    this.playing = source;
-    await new Promise((resolve) => {
-      this.finish = resolve; // The browser does not tell the end of a sound that `stop` cut off.
-      source.onended = resolve;
-      source.start();
-    });
-    clearInterval(timer);
-    this.playing = null;
-    this.onLevel(0);
+    const playAll = async () => {
+      let end = 0; // When everything so far is over, on the clock of `sound`.
+      let over;
+      for await (const file of soundFiles(reader)) {
+        if (hushed) return;
+        const buffer = await sound.decodeAudioData(file);
+        if (hushed) return;
+        const source = sound.createBufferSource();
+        source.buffer = buffer;
+        source.connect(meter);
+        over = new Promise((resolve) => { source.onended = resolve; });
+        const start = Math.max(end, sound.currentTime);
+        source.start(start);
+        end = start + buffer.duration;
+        sources.push(source);
+      }
+      await over;
+    };
+    try {
+      await Promise.race([playAll(), silence]);
+    } finally {
+      clearInterval(timer);
+      meter.disconnect();
+      this.finish = null;
+      this.onLevel(0);
+    }
   }
 
   hush() {
-    this.playing?.stop();
     this.finish?.();
   }
 

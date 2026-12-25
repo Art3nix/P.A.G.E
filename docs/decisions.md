@@ -172,6 +172,10 @@ These replace the remaining phases of the build guide.
   no module needs drawing code. It loads nothing from the internet.
 - **Voice in the browser uses the models of the Discord bot.** The speech recognition of browsers would send
   recordings to their makers. Speech can never approve anything.
+- **The page speaks an answer sentence by sentence, but not before the whole answer is written.** On four
+  processor cores, an answer of 400 characters took 5.5 seconds to turn into sound, and its first sentence
+  0.5. Speaking while the model still writes would save a little more, but P.A.G.E could say "I've added it"
+  aloud before the check for promises without a tool has run.
 - **The weather comes from Open-Meteo,** which is free for private use without an account. It gets the
   coordinates of the place that the owner sets.
 - **P.A.G.E recognises its owner and nobody else.** The voice decides, and the camera only changes how sure

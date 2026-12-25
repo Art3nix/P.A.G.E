@@ -2,7 +2,7 @@
 
 import json
 import socket
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import closing, suppress
 from dataclasses import asdict
 from importlib.resources import files
@@ -15,7 +15,7 @@ from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 from page.adapters.recognition.owner import SAMPLES, OwnerCheck
@@ -260,20 +260,27 @@ def create_app(
         return await _answer(work, VOICE_LIMIT_SECONDS)
 
     async def speak(request: Request) -> Response:
-        """Read out the latest answer, or a message by its number. Never a text from outside."""
+        """Read out the latest answer, or a message by its number. Never a text from outside.
+
+        The answer is one WAV file per sentence, one after the other, each sent once it is made.
+        """
         notice = request.query_params.get("notice")
 
-        def work() -> bytes:
+        def work() -> tuple[bytes, Iterator[bytes]]:
             if notice is None:
                 text = latest_answer(chat.view())
             else:
                 waiting = modules.outbox.undelivered(CHANNEL)
                 text = next((item.text for item in waiting if str(item.id) == notice), "")
-            if not text:
+            sentences = voice.say(text)
+            first = next(sentences, b"")
+            if not first:
                 raise PageError("not_found", "There is nothing to say.")
-            return voice.say(text)
+            return first, sentences
 
-        return Response(await _wait(work, VOICE_LIMIT_SECONDS), media_type="audio/wav")
+        # The first sentence is made before the answer starts, so that a problem still has a status.
+        first, rest = await _wait(work, VOICE_LIMIT_SECONDS)
+        return StreamingResponse(_speech(first, rest), media_type="audio/wav")
 
     def the_owner() -> OwnerCheck:
         if owner is None:
@@ -584,6 +591,18 @@ async def _body(request: Request, largest: int) -> bytes:
 
 async def _answer(work: Callable[[], object], limit: float | None = None) -> Response:
     return JSONResponse(await _wait(work, TIME_LIMIT_SECONDS if limit is None else limit))
+
+
+async def _speech(first: bytes, rest: Iterator[bytes]) -> AsyncIterator[bytes]:
+    """Send sentence after sentence. If one fails, the speech ends: the text is on the screen."""
+    sentence = first
+    while sentence:
+        yield sentence
+        try:
+            sentence = await _wait(lambda: next(rest, b""), VOICE_LIMIT_SECONDS)
+        except Exception as error:
+            log_failure("web.speech", type(error).__name__)
+            return
 
 
 async def _wait[Result](work: Callable[[], Result], limit: float) -> Result:

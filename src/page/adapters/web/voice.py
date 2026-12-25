@@ -8,11 +8,11 @@ never approve anything. Once the owner has taught P.A.G.E their voice, it answer
 
 import io
 import wave
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from threading import Lock
 
 from page.adapters.recognition.owner import OwnerCheck
-from page.adapters.speech.text import addressed, for_speech
+from page.adapters.speech.text import addressed, for_speech, spoken_pieces
 from page.core.chat import ChatView, Who
 from page.core.errors import PageError
 from page.core.ports import Audio, Speech
@@ -61,16 +61,24 @@ class WebVoice:
             return said
         raise PageError("not_recognised", "I did not recognise your voice, so I did nothing.")
 
-    def say(self, text: str) -> bytes:
-        """Speak a text, as the content of a WAV file."""
-        audio = self.wake().speak(for_speech(text, "on the screen"))
-        file = io.BytesIO()
-        with wave.open(file, "wb") as out:
-            out.setnchannels(1)
-            out.setsampwidth(2)
-            out.setframerate(audio.rate)
-            out.writeframes(audio.samples)
-        return file.getvalue()
+    def say(self, text: str) -> Iterator[bytes]:
+        """Speak a text sentence by sentence. Each is the content of a WAV file.
+
+        A sentence is made when it is asked for, so whoever stops asking saves the work.
+        """
+        speech = self.wake()
+        for piece in spoken_pieces(for_speech(text, "on the screen")):
+            yield _wav(speech.speak(piece))
+
+
+def _wav(audio: Audio) -> bytes:
+    file = io.BytesIO()
+    with wave.open(file, "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(audio.rate)
+        out.writeframes(audio.samples)
+    return file.getvalue()
 
 
 def recording(samples: bytes, rate: int) -> Audio:

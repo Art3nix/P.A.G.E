@@ -395,8 +395,10 @@ sequenceDiagram
     voice-->>page: "system status."
     page->>chat: the same as typing it
     page->>voice: read out the answer
-    voice->>speech: turn into sound
-    voice-->>page: the sound
+    loop each sentence of the answer
+      voice->>speech: turn into sound
+      voice-->>page: the sound, which plays right after the one before
+    end
     Note over page: for 8 seconds a reply needs no name
   end
 ```
@@ -405,7 +407,11 @@ sequenceDiagram
   without "Page" or "Hey Page" are dropped after that.
 - **Only the owner is answered,** once P.A.G.E has learned the owner's voice. Until then, anyone near the
   microphone can speak to it. Approvals always need a press of the button. See the next section.
-- While it speaks, it does not listen, so that it does not hear itself. "Stop" ends the speech.
+- **An answer is spoken sentence by sentence.** Making speech takes about a quarter of the time that it
+  lasts, so the first sentence plays while the others are still being made. Speaking starts only when the
+  whole answer is written, because `Chat` may still correct a claim that something was done.
+- While it speaks, it does not listen, so that it does not hear itself. "Stop" ends the speech, and the
+  sentences that were not made yet are never made.
 - Browsers allow the microphone only on the machine itself (`127.0.0.1`) or over HTTPS.
 - Its own messages are read out too while the voice is on.
 
@@ -657,7 +663,7 @@ It listens on this machine only. Reaching it from another device needs a private
 | `GET /api/owner` | Whether the owner's voice and face are known, and how many samples a lesson takes | `OwnerCheck.known` |
 | `POST /api/owner/voice`, `/api/owner/face` | Takes one sentence or one photo of a lesson, and returns how many are left | `OwnerCheck.learn_voice`, `learn_face` |
 | `POST /api/owner/forget` | Deletes the prints | `OwnerCheck.forget` |
-| `GET /api/voice/speech` | The latest answer as sound, or one of the messages with `?notice=` | `WebVoice.say` |
+| `GET /api/voice/speech` | The latest answer as sound, or one of the messages with `?notice=`. One WAV file per sentence, one after the other, each sent as soon as it is made | `WebVoice.say` |
 | `POST /api/login`, `/api/logout` | Signs a browser in or out | `access.py` |
 | `GET /api/state` | The modules with their states, example sentences and the models | `Modules`, `InstantRoute`, `Router` |
 | `GET /api/chat` | The conversation so far, and whether an answer is on its way | `Chat.view` |
@@ -684,7 +690,7 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 | `connection.js` | Talks to the server. Both pages use it |
 | `dashboard.html`, `dashboard.css`, `dashboard.js` | The dashboard: its structure, look and behaviour |
 | `globe.js`, `land.js` | Draws the globe and its rings, and where there is land (from Natural Earth, which is in the public domain) |
-| `voice.js`, `microphone.js` | Finds sentences in what the microphone hears, and plays answers |
+| `voice.js`, `microphone.js` | Finds sentences in what the microphone hears, and plays the sentences of an answer while they arrive |
 | `camera.js` | Takes photos with the camera |
 | `lesson.js` | The "Know me" window, which teaches P.A.G.E the owner's voice and face |
 | `saira-*.woff2`, `saira-LICENSE.txt` | The typeface Saira Semi Condensed and its open licence |
@@ -693,7 +699,7 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `WebVoice` | `wake` opens the speech models at the first use, `hear` turns a recording into a sentence for P.A.G.E or nothing and refuses other people than the owner, `say` turns a text into a sound file | `create_app` |
+| `WebVoice` | `wake` opens the speech models at the first use, `hear` turns a recording into a sentence for P.A.G.E or nothing and refuses other people than the owner, `say` turns a text into sound files, one per sentence, each made when it is asked for | `create_app` |
 | `latest_answer` | What to read out after a question, also that an approval is waiting | `create_app` |
 | `LoadSpeech` | The type of the function that opens the speech models | `cli`, `create_app` |
 | `recording` | Checks that what the page sent can be sound | `WebVoice`, `create_app` |
@@ -750,6 +756,7 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 | --- | --- | --- |
 | `addressed` | Decides whether a sentence was meant for P.A.G.E, and removes its name | `Bot`, `WebVoice` |
 | `for_speech` | Leaves out what sounds bad, puts pauses between lines, and shortens long answers | `Bot`, `WebVoice` |
+| `spoken_pieces` | Cuts what `for_speech` returned into sentences, so that the first can be heard at once | `WebVoice` |
 | `split_message` | Cuts long text into several pieces | `Bot`, this file |
 | `LONGEST_SPOKEN` | How much of an answer is read out, in characters | This file |
 
