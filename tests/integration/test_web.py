@@ -295,7 +295,20 @@ def test_only_what_is_meant_for_page_counts(talker: TestClient) -> None:
     assert hear(talker, "Page, system status.") == "system status."
     assert hear(talker, "Hey Paige!") == ""
     assert hear(talker, "And tomorrow?", following="true") == "And tomorrow?"
-    assert hear(talker, " ", following="true") is None
+    assert hear(talker, "  ") is None, "a short noise is nobody's business"
+
+
+@pytest.mark.parametrize(("seconds", "following"), [(3, "false"), (1, "true")])
+def test_speech_without_words_is_not_met_with_silence(
+    talker: TestClient, seconds: int, following: str
+) -> None:
+    answer = talker.post(
+        f"/api/voice/heard?rate=8000&following={following}",
+        content=b"  " * 8000 * seconds,
+        headers={"Content-Type": "audio/l16"},
+    )
+    assert (answer.status_code, answer.json()["code"]) == (400, "not_understood")
+    assert "say it again" in answer.json()["message"]
 
 
 def test_it_reads_out_the_latest_answer_and_its_own_messages(
@@ -309,6 +322,36 @@ def test_it_reads_out_the_latest_answer_and_its_own_messages(
     talker.post("/api/tools/reminders_add", json={"input": {"text": "tea", "in_minutes": 1}})
     assert talker.get("/api/voice/speech?notice=1").status_code == 404
     assert speech.spoken == ["Welcome back."]
+
+
+def over(client: TestClient, words: str) -> object:
+    """What P.A.G.E makes of words that were said while it spoke."""
+    content = words.encode()
+    content += b" " * (len(content) % 2)
+    headers = {"Content-Type": "audio/l16"}
+    looked = client.post("/api/voice/interrupts?rate=16000", content=content, headers=headers)
+    heard = client.post("/api/voice/heard?rate=16000&over=true", content=content, headers=headers)
+    said = heard.json()["said"]
+    assert looked.json() == {"interrupts": said is not None}
+    return said
+
+
+def test_only_a_few_words_interrupt_it(talker: TestClient) -> None:
+    talker.post("/api/chat", json={"text": "say The kettle is on already, sir", "key": "1"})
+    talker.get("/api/voice/speech")
+    assert over(talker, "  ") is None
+    assert over(talker, "yes yes") is None
+    assert over(talker, "the kettle is on already") is None, "its own voice"
+    assert over(talker, "and what about tea") == "and what about tea"
+    assert over(talker, "Page, louder") == "louder"
+    assert over(talker, "stop") == over(talker, "Page?") == ""
+    # The end of a sentence that began while it spoke may be its own voice too.
+    after = "true&overlapped=true"
+    assert hear(talker, "the kettle is on already", following=after) is None
+    assert hear(talker, "already", following=after) == "already"
+    assert hear(talker, "the kettle is on already", following="true") is not None
+    message = {"text": "say Tea it is", "key": "2", "interrupts": True}
+    assert talker.post("/api/chat", json=message).status_code == 200
 
 
 def test_a_long_answer_is_spoken_sentence_by_sentence(
@@ -396,6 +439,9 @@ def test_only_the_owner_is_answered_once_the_voice_is_known(known: TestClient) -
     assert known.get("/api/owner").json() == {"voice": True, "face": False, "samples": SAMPLES}
 
     assert hear(known, "Page, system status.") == "system status."
+    assert over(known, "Page, make it louder") == "make it louder"
+    assert over(known, "hey page, make it louder") is None, "only the owner may interrupt"
+    assert over(known, "stop") == ""
     # Talk that was not meant for P.A.G.E is nobody's business, whoever it came from.
     assert hear(known, "is anybody there?") is None
     refused = known.post(

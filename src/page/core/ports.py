@@ -91,6 +91,10 @@ class Audio:
     samples: bytes
     rate: int
 
+    @property
+    def seconds(self) -> float:
+        return len(self.samples) / 2 / self.rate
+
 
 class Speech(Protocol):
     """Turns speech into text and back."""

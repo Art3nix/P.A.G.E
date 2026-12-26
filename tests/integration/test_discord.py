@@ -11,7 +11,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
 from contextlib import asynccontextmanager, contextmanager
 from datetime import timedelta
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 from typing import Any
 
 import discord
@@ -41,7 +41,8 @@ from page.adapters import cli
 from page.adapters.discord import bot as bot_module
 from page.adapters.discord.access import save_token
 from page.adapters.discord.bot import Bot, CallLink
-from page.adapters.discord.conversation import Conversation, run_now
+from page.adapters.discord.conversation import Answer, Conversation, run_now
+from page.adapters.discord.voice import ListeningClient
 from page.adapters.models.ollama import OllamaProvider
 from page.app import with_call
 from page.core.chat import Chat
@@ -56,17 +57,21 @@ from page.core.runner import ToolRunner
 
 class FakeSpeech:
     def __init__(self) -> None:
-        self.next = "how much time is left"
+        self.next: str | Exception = "how much time is left"
         self.heard: list[Audio] = []
         self.spoken: list[str] = []
+        self.lasts = 0.2
+        """How many seconds each answer takes to say."""
 
     def transcribe(self, audio: Audio) -> str:
         self.heard.append(audio)
+        if isinstance(self.next, Exception):
+            raise self.next
         return self.next
 
     def speak(self, text: str) -> Audio:
         self.spoken.append(text)
-        return tone(0.2, 24_000)
+        return tone(self.lasts, 24_000)
 
 
 def tone(seconds: float, rate: int) -> Audio:
@@ -81,6 +86,38 @@ class Talk:
         self.modules = modules
         self.speech = speech
         self.link = CallLink()
+        self.asked: list[tuple[str, bool]] = []
+        """What reached the chat, and whether it interrupted an answer."""
+        self.pauses = 0
+        self.plays = 0
+
+    def bot(self) -> Bot:
+        assert self.link.bot is not None
+        return self.link.bot
+
+    def call(self) -> ListeningClient:
+        call = self.bot().voice_clients[0]
+        assert isinstance(call, ListeningClient)
+        return call
+
+    def watch(self, monkeypatch: pytest.MonkeyPatch, conversation: Conversation) -> None:
+        ask, pause, play = conversation.ask, ListeningClient.pause, ListeningClient.play
+
+        def asked(text: str, key: str, *, interrupts: bool = False) -> Answer:
+            self.asked.append((text, interrupts))
+            return ask(text, key, interrupts=interrupts)
+
+        def paused(call: ListeningClient) -> None:
+            self.pauses += 1
+            pause(call)
+
+        def played(call: ListeningClient, source: discord.AudioSource, **options: Any) -> None:
+            self.plays += 1
+            play(call, source, **options)
+
+        monkeypatch.setattr(conversation, "ask", asked)
+        monkeypatch.setattr(ListeningClient, "pause", paused)
+        monkeypatch.setattr(ListeningClient, "play", played)
 
     def texts(self) -> list[str]:
         return [item["content"] for item in self.server.sent]
@@ -97,9 +134,10 @@ class Talk:
         self.server.sent.clear()
         return taken
 
-    async def talk(self, person: int, source: int, *, introduced: bool = False) -> None:
+    async def talk(
+        self, person: int, source: int, *, introduced: bool = False, seconds: float = 0.5
+    ) -> None:
         """Somebody speaks for a moment in the call."""
-        seconds = 0.5
         if not introduced:
             await self.server.announce(person, source)
         await asyncio.sleep(0.05)
@@ -138,12 +176,15 @@ async def connected(
         talk.link = link
         Route.BASE = server.url
         DiscordWebSocket.DEFAULT_GATEWAY = URL(f"{server.url.replace('http', 'ws')}/events")
-        async with Bot(modules, Conversation(modules, chat), speech) as bot:
-            link.bot = bot
-            task = asyncio.create_task(bot.start(TOKEN))
-            await talk.until(lambda: bot.is_ready() or task.done())
-            yield talk
-        await task
+        conversation = Conversation(modules, chat)
+        with pytest.MonkeyPatch.context() as patch:
+            talk.watch(patch, conversation)
+            async with Bot(modules, conversation, speech) as bot:
+                link.bot = bot
+                task = asyncio.create_task(bot.start(TOKEN))
+                await talk.until(lambda: bot.is_ready() or task.done())
+                yield talk
+            await task
 
 
 @pytest.fixture(autouse=True)
@@ -316,6 +357,155 @@ def test_a_call_with_the_owner(tmp_path: Path, clock: FakeClock) -> None:
             await server.move(OWNER, None)
             await talk.until(lambda: BOT not in server.in_call)
             await talk.until(lambda: talk.link.channel() is None)
+
+    run(work())
+
+
+def test_a_cough_does_not_stop_the_answer(tmp_path: Path, clock: FakeClock) -> None:
+    async def work() -> None:
+        async with connected(tmp_path, clock, room=LOUNGE) as talk:
+            server, speech = talk.server, talk.speech
+            speech.lasts = 3
+            await server.move(OWNER, LOUNGE)
+            await talk.until(lambda: server.said)
+            speech.next = "Yeah."
+            await talk.talk(OWNER, OWNER_SOUND)
+            await talk.until(lambda: speech.heard)
+            await asyncio.sleep(2.5)
+            # All of it was said, and nothing was asked.
+            assert speech.spoken == ["I'm listening."]
+            assert server.sent == []
+            assert talk.call().is_playing() is False
+            assert talk.pauses == 0
+
+    run(work())
+
+
+def test_a_few_words_stop_the_answer_and_are_answered(tmp_path: Path, clock: FakeClock) -> None:
+    async def work() -> None:
+        async with connected(tmp_path, clock, room=LOUNGE) as talk:
+            server, speech = talk.server, talk.speech
+            await server.move(OWNER, LOUNGE)
+            await talk.until(lambda: speech.spoken == ["I'm listening."])
+            speech.lasts = 10
+            await talk.talk(OWNER, OWNER_SOUND)
+            assert len(await talk.answers(2)) == 2
+            await talk.until(talk.call().is_playing)
+
+            speech.next = "and what about tomorrow"
+            speaking = asyncio.create_task(talk.talk(OWNER, OWNER_SOUND, seconds=3))
+            await talk.until(talk.call().is_paused)  # Before the sentence is over.
+            assert not speaking.done()
+            await speaking
+            written = await talk.answers(2)
+            assert written[0] == "> You said: and what about tomorrow"
+            assert talk.asked[-1] == ("and what about tomorrow", True)
+
+            # A plain "stop" is silence, and no question.
+            await talk.until(talk.call().is_playing)
+            server.sent.clear()
+            speech.next = "Stop."
+            await talk.talk(OWNER, OWNER_SOUND)
+            await talk.until(lambda: not talk.call().is_playing())
+            await asyncio.sleep(0.3)
+            assert server.sent == []
+            assert len(talk.asked) == 2
+
+    run(work())
+
+
+def test_what_turns_out_to_be_its_own_voice_leaves_nothing_out(
+    tmp_path: Path, clock: FakeClock
+) -> None:
+    async def work() -> None:
+        async with connected(tmp_path, clock, room=LOUNGE) as talk:
+            server, speech = talk.server, talk.speech
+            speech.lasts = 3
+            await server.move(OWNER, LOUNGE)
+            await talk.until(lambda: server.said)
+            speech.next = "some words it misheard"
+            speaking = asyncio.create_task(talk.talk(OWNER, OWNER_SOUND, seconds=3))
+            await talk.until(talk.call().is_paused)
+            speech.next = "I'm listening."
+            await speaking
+            await talk.until(talk.call().is_playing)
+            await talk.until(lambda: not talk.call().is_playing())
+            assert speech.spoken == ["I'm listening."]
+            assert server.sent == []
+
+    run(work())
+
+
+def test_it_does_not_answer_the_end_of_its_own_voice(tmp_path: Path, clock: FakeClock) -> None:
+    async def work() -> None:
+        async with connected(tmp_path, clock, room=LOUNGE) as talk:
+            server, speech = talk.server, talk.speech
+            await server.move(OWNER, LOUNGE)
+            await talk.until(lambda: server.said)
+            await talk.until(lambda: not talk.call().is_playing())
+            speech.next = "focus on tea for five minutes"
+            talk.bot()._saying = "Focus on tea for five minutes."  # pyright: ignore[reportPrivateUsage]
+            await talk.talk(OWNER, OWNER_SOUND)  # It began while the greeting was not quite over.
+            await talk.until(lambda: len(speech.heard) == 1)
+            await asyncio.sleep(0.2)
+            assert talk.asked == []
+            await asyncio.sleep(1)
+            await talk.talk(OWNER, OWNER_SOUND)
+            await talk.answers(2)
+            assert len(talk.asked) == 1
+
+    run(work())
+
+
+def test_who_goes_on_speaking_gets_one_answer_to_both(tmp_path: Path, clock: FakeClock) -> None:
+    """The owner adds something while P.A.G.E still thinks about the first sentence."""
+    more = Event()
+
+    def brain(request: Request) -> Reply:
+        if "and the plans" not in str(request["messages"][-1]):
+            more.wait(5)
+        return text("Both noted down for you.")
+
+    async def work(fake: FakeOllama) -> None:
+        async with connected(tmp_path, clock, OllamaProvider(fake.url, MODEL), room=LOUNGE) as talk:
+            server, speech = talk.server, talk.speech
+            await server.move(OWNER, LOUNGE)
+            await talk.until(lambda: speech.spoken == ["I'm listening."])
+            await asyncio.sleep(0.4)
+            speech.next = "what should I bring to the garden"
+            await talk.talk(OWNER, OWNER_SOUND)
+            await talk.until(lambda: len(talk.asked) == 1)
+            speech.next = "and the plans"
+            await talk.talk(OWNER, OWNER_SOUND)
+            await talk.until(lambda: "> You said: and the plans" in talk.texts())
+            more.set()
+            await talk.until(lambda: len(speech.spoken) == 3)
+            await asyncio.sleep(0.2)
+            assert talk.asked[-1] == ("and the plans", True)
+            assert "interrupted your answer" in str(fake.requests[-1]["messages"][0])
+            assert talk.plays == 2, "the greeting, and one answer"
+
+    with running_model(FakeOllama(brain)) as fake:
+        run(work(fake))
+
+
+def test_speech_without_words_is_not_met_with_silence(tmp_path: Path, clock: FakeClock) -> None:
+    async def work() -> None:
+        async with connected(tmp_path, clock, room=LOUNGE) as talk:
+            server, speech = talk.server, talk.speech
+            await server.move(OWNER, LOUNGE)
+            await talk.until(lambda: speech.spoken == ["I'm listening."])
+            speech.next = ""
+            await talk.talk(OWNER, OWNER_SOUND)  # Too short: it could be a cough.
+            await talk.until(lambda: len(speech.heard) == 1)
+            await talk.talk(OWNER, OWNER_SOUND, seconds=2.5)
+            await talk.until(lambda: len(speech.spoken) == 2)
+            assert "did not catch that" in speech.spoken[1]
+            speech.next = RuntimeError("a broken model")
+            await talk.talk(OWNER, OWNER_SOUND)
+            await talk.until(lambda: len(speech.spoken) == 3)
+            assert "could not listen" in speech.spoken[2]
+            assert server.sent == []
 
     run(work())
 

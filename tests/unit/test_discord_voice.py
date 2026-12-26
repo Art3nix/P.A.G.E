@@ -20,12 +20,8 @@ class Ear(OwnerEar):
     def __init__(self) -> None:
         self.time = 100.0
         self.sentences: list[Audio] = []
-        self.starts = 0
-        super().__init__(OWNER, self.sentences.append, self._count, lambda: self.time)
+        super().__init__(OWNER, self.sentences.append, lambda: self.time)
         self.event(5, {"user_id": str(OWNER), "ssrc": OWNER_SOUND, "speaking": 1})
-
-    def _count(self) -> None:
-        self.starts += 1
 
     def listen(self, first: int, count: int, source: int = OWNER_SOUND) -> None:
         for number in range(first, first + count):
@@ -68,14 +64,26 @@ def test_a_pause_ends_a_sentence_and_a_short_one_does_not() -> None:
     assert ear.sentences == []
     ear.wait(1)
     assert [length(sentence) for sentence in ear.sentences] == [1.5]
-    assert ear.starts == 1
+
+
+def test_a_sentence_can_be_looked_at_before_it_ends() -> None:
+    ear = Ear()
+    assert ear.voiced is None
+    assert ear.latest(1).samples == b""
+    ear.listen(1, 100)
+    assert ear.voiced is not None
+    assert round(ear.voiced, 2) == 2
+    assert length(ear.latest(0.5)) == 0.5
+    assert length(ear.latest(4)) == 2
+    ear.wait(1)
+    assert ear.voiced is None
 
 
 def test_coughs_are_ignored_and_endless_talk_is_cut() -> None:
     ear = Ear()
     ear.listen(1, 5)
     ear.wait(1)
-    assert (ear.sentences, ear.starts) == ([], 0)
+    assert ear.sentences == []
     ear.listen(10, LONGEST_SECONDS * 50 + 5)
     assert len(ear.sentences) == 1
 
@@ -142,7 +150,7 @@ def test_the_owner_is_recognised_by_the_key_if_discord_does_not_introduce_them()
     dave.broken = False
     ear.packet(seal(FRAME, 1, STRANGER_SOUND), OPEN)  # Without such keys, nobody is guessed.
     ear.wait(1)
-    assert ear.starts == 0
+    assert ear.voiced is None
     for number in range(1, 21):
         ear.time += 0.02
         ear.packet(seal(b"locked" + FRAME, number, OWNER_SOUND), Keys(KEY, dave))

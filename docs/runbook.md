@@ -106,6 +106,9 @@ page discord --download-speech    # up to 200 MB. Needs no Discord account
 Then press "Voice", allow the microphone and say "Page, system status". For eight seconds after an answer,
 a reply needs no "Page". Browsers allow the microphone only at `127.0.0.1` or over HTTPS.
 
+To interrupt it, just speak: after about three words it falls silent and answers you. "Stop" or "wait a second" only
+silences it. It ignores a cough or a "yes, yes". A voice call on Discord works the same way.
+
 ### Choose the voice
 
 Set `PAGE_VOICE` to one of these names, run `page discord --download-speech` with that setting in place, and
@@ -514,6 +517,8 @@ To rehearse, set `PAGE_DATA_DIR` to an empty folder and restore there.
 | The bot is online but silent | Compare `PAGE_DISCORD_OWNER_ID` with your user ID. On the server, mention the bot |
 | It joins a call but hears nothing | Look for `discord.decrypt` in the log. Leave the call and ask it to join again |
 | There is no voice, or "To add a voice, run ..." | Install the speech models, see "Use the dashboard" |
+| I heard something, but could not make out any words | Say it again, closer to the microphone. If it happens every time, look for errors in the terminal |
+| It pauses or stops by itself while it speaks | Its voice reaches the microphone. Turn the speakers down or use headphones, and teach it your voice, so that only you can interrupt it |
 | I did not recognise your voice | Say a longer sentence, or learn the voice again. Typing always works |
 | I can't recognise anyone yet | Run `page owner --download`, then restart `page web` |
 | I can't read what I know of your voice | Run `page owner --forget`, then teach it again |

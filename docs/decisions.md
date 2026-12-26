@@ -89,12 +89,19 @@ These replace Phase 1 of the build guide, which was an inbox.
     call it needs to be called by name, and answers in writing.
 37. **Speech runs on P.A.G.E's own machine:** Moonshine listens and a Piper voice speaks, both through
     `sherpa-onnx`. That costs nothing, and no recording leaves the machine or is stored. In a test on
-    generated speech, a listening model four times as large was not clearly better.
+    generated speech, a listening model four times as large was not clearly better. Moonshine fails on more
+    than about 9 seconds, so longer speech is cut at its quietest moments. In four generated sentences of 11
+    to 15 seconds, with and without noise, 5 or 6 of 193 words came out wrong.
 38. **P.A.G.E reads voice packets itself.** discord.py cannot, the usual extension does not support the
     end-to-end encryption that Discord requires since March 2026, and Pycord's support for it is not
     released. It relies on inner parts of discord.py, so that library stays on version 2.7.
 39. **New optional dependencies:** `discord.py[voice]`, and `sherpa-onnx` with `numpy`. Everything else
     works without them.
+40. **A few words interrupt P.A.G.E, not the first sound.** Three words, its name or a "stop". The words are
+    counted by the speech model, because length alone cannot tell a cough or P.A.G.E's own voice from a request.
+    Until they are certain, nothing is lost: the voice only pauses.
+41. **An interruption is a message of its own, not added to the text of the one before.** Sending the earlier
+    request again could do it twice. The model sees both and is told to answer them together.
 
 ### Projects and agents
 

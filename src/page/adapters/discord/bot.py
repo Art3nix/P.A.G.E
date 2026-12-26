@@ -19,8 +19,18 @@ import discord
 
 from page.adapters.discord.conversation import Answer, Conversation, run_now
 from page.adapters.discord.text import LONGEST_MESSAGE, literally
-from page.adapters.discord.voice import CallSound, ListeningClient, OwnerEar
-from page.adapters.speech.text import addressed, for_speech, split_message
+from page.adapters.discord.voice import PAUSE_SECONDS, CallSound, ListeningClient, OwnerEar
+from page.adapters.speech.text import (
+    FEW_WORDS_SECONDS,
+    LATEST_SECONDS,
+    WORTH_ASKING_SECONDS,
+    addressed,
+    for_speech,
+    is_echo,
+    split_message,
+    talks_over,
+    wants_quiet,
+)
 from page.core.chat import MAX_MESSAGE, Approval, Chat, Line, Who
 from page.core.errors import PageError
 from page.core.instant import InstantRoute
@@ -58,6 +68,8 @@ class _Question:
     key: str
     place: _Place
     spoken: bool = False
+    interrupts: bool = False
+    """Whether the owner said it before the answer to the last one was over."""
 
 
 @dataclass(frozen=True)
@@ -119,6 +131,18 @@ class Bot(discord.Client):
         self._seen: deque[int] = deque(maxlen=200)
         self._tasks: list[asyncio.Task[None]] = []
         self._busy = False
+        self._saying = ""
+        """What P.A.G.E is saying in the call, or said last."""
+        self._saying_reply = False
+        """Whether that is the answer to something that the owner said."""
+        self._spoke_until = 0.0
+        """When that was over."""
+        self._replying = False
+        """Whether such an answer is being made."""
+        self._understanding = False
+        """Whether a sentence of the owner is being turned into text."""
+        self._spoken_waiting = 0
+        """How many spoken questions are in the queue."""
         self._joining = asyncio.Lock()
         self._to_say: list[Notice] = []
         """Urgent messages to say as soon as the owner picks up."""
@@ -133,6 +157,7 @@ class Bot(discord.Client):
             ("listen", self._listen_next),
             ("look", self._look),
             ("tick", self._tick),
+            ("interruption", self._notice_interruption),
         ):
             self._tasks.append(asyncio.create_task(self._repeat(name, step)))
 
@@ -201,11 +226,15 @@ class Bot(discord.Client):
             self._be_quiet()
             self._conversation.stop()
         else:
+            self._spoken_waiting += question.spoken
             self._work.put_nowait(question)
 
     async def _answer_next(self) -> None:
+        self._replying = False
         item = await self._work.get()
-        self._busy = True
+        spoken = isinstance(item, _Question) and item.spoken
+        self._spoken_waiting -= spoken
+        self._busy, self._replying = True, spoken
         try:
             async with contextlib.AsyncExitStack() as stack:
                 with contextlib.suppress(discord.HTTPException):
@@ -221,14 +250,14 @@ class Bot(discord.Client):
         )
         if answer.approval is not None:
             await self._ask_approval(item.place, answer.approval)
-        if isinstance(item, _Question) and item.spoken:
+        if spoken:
             waiting = " I need your approval. The buttons are in our messages."
-            await self._speak(f"{answer.text}{waiting if answer.approval else ''}")
+            await self._speak(f"{answer.text}{waiting if answer.approval else ''}", reply=True)
 
     async def _answer(self, item: _Question | _Decision) -> Answer:
         def work() -> Answer:
             if isinstance(item, _Question):
-                return self._conversation.ask(item.text, item.key)
+                return self._conversation.ask(item.text, item.key, interrupts=item.interrupts)
             return self._conversation.decide(item.approval_id, approved=item.approved)
 
         try:
@@ -381,7 +410,7 @@ class Bot(discord.Client):
         if call is not None and call.channel.id == place.id:
             return place.name
         await self.leave_call()
-        ear = OwnerEar(self._owner_id, self._sounds.put_nowait, self._be_quiet)
+        ear = OwnerEar(self._owner_id, self._sounds.put_nowait)
         try:
             call = await place.connect(
                 cls=lambda client, channel: ListeningClient(client, channel, ear),
@@ -445,45 +474,111 @@ class Bot(discord.Client):
         call = self._call()
         if call is not None:
             call.ear.tick()
+            if call.is_paused() and not self._is_listening(call):
+                call.resume()  # It was no interruption after all, so nothing is left out.
         await asyncio.sleep(0.1)
+
+    def _is_listening(self, call: ListeningClient) -> bool:
+        """Whether the owner is speaking, or said something that is not text yet."""
+        return call.ear.voiced is not None or not self._sounds.empty() or self._understanding
+
+    async def _notice_interruption(self) -> None:
+        """Fall silent once the owner has said a few words. What they mean is decided later."""
+        await asyncio.sleep(0.2)
+        call = self._call()
+        if call is None or self._speech is None or not call.is_playing():
+            return
+        if (call.ear.voiced or 0) < FEW_WORDS_SECONDS:
+            return
+        latest = call.ear.latest(LATEST_SECONDS)
+        heard = await asyncio.to_thread(self._speech.transcribe, latest)
+        # If the owner has finished meanwhile, `_listen_next` has the whole sentence.
+        if call.ear.voiced is not None and call.is_playing() and talks_over(heard, self._saying):
+            call.pause()
 
     async def _listen_next(self) -> None:
         """Turn one sentence into text, and queue it if it was meant for P.A.G.E."""
         audio = await self._sounds.get()
+        self._understanding = True
+        try:
+            reply = await self._understand(audio)
+        finally:
+            self._understanding = False
+        if reply:
+            await self._speak(reply)
+
+    async def _understand(self, audio: Audio) -> str:
+        """Do what a sentence asks for. Returns what to say at once, if anything."""
         call = self._call()
         if call is None or self._speech is None:
-            return
-        with logged_action("discord.transcribe"):
-            said = await asyncio.to_thread(self._speech.transcribe, audio)
-        text = addressed(said, alone=self._is_alone(call)) if said else None
+            return ""
+        during_speech = self._is_speaking()
+        overlapped = self.loop.time() - audio.seconds - PAUSE_SECONDS < self._spoke_until
+        interrupts = self._replying or (during_speech and self._saying_reply)
+        try:
+            with logged_action("discord.transcribe"):
+                said = await asyncio.to_thread(self._speech.transcribe, audio)
+        except Exception:
+            # `logged_action` has noted it. The owner is waiting for an answer.
+            return (
+                "" if during_speech else "Sorry, I could not listen to that. Please say it again."
+            )
+        if during_speech:
+            if not talks_over(said, self._saying):
+                return ""  # A cough or a "yes, yes". P.A.G.E just goes on.
+            self._be_quiet()
+            if wants_quiet(addressed(said, alone=True) or ""):
+                self._conversation.stop()
+                return ""
+        elif overlapped and is_echo(said, self._saying):
+            return ""
+        if not said:
+            again = "Sorry, I did not catch that. Please say it again."
+            return again if audio.seconds >= WORTH_ASKING_SECONDS else ""
+        text = addressed(said, alone=self._is_alone(call))
         if text is None:
-            return
+            return ""
         if not text:
-            await self._speak("Yes?")
-            return
+            return "Yes?"
         place = await self._owner()
         await self._send(place, f"> You said: {literally(text)}")
-        self._take(_Question(text[:MAX_MESSAGE], f"voice-{uuid.uuid4().hex}", place, spoken=True))
+        key = f"voice-{uuid.uuid4().hex}"
+        self._take(_Question(text[:MAX_MESSAGE], key, place, spoken=True, interrupts=interrupts))
+        return ""
 
-    async def _speak(self, text: str) -> None:
-        """Say something, but only if nobody else is there to hear it."""
+    async def _speak(self, text: str, *, reply: bool = False) -> None:
+        """Say something once the owner is silent, but only if nobody else is there to hear it.
+
+        If the owner went on speaking, a `reply` is left to the answer to that.
+        """
         call = self._call()
         words = for_speech(text, "in our messages")
         if call is None or self._speech is None or not words or not self._is_alone(call):
             return
         with logged_action("discord.speak"):
             sound = CallSound(await asyncio.to_thread(self._speech.speak, words))
+        while call.is_connected() and self._is_listening(call):
+            await asyncio.sleep(0.05)
+        if reply and self._spoken_waiting:
+            return
         if call.is_connected() and self._is_alone(call):
             self._be_quiet()
-            call.play(sound)
+            self._saying, self._saying_reply = words, reply
+            call.play(sound, after=self._note_end)
+
+    def _note_end(self, error: Exception | None) -> None:
+        # Called in the thread that played the sound.
+        self._spoke_until = self.loop.time()
+        if error is not None:
+            log_failure("discord.play", type(error).__name__)
 
     def _is_speaking(self) -> bool:
         call = self._call()
-        return call is not None and call.is_playing()
+        return call is not None and (call.is_playing() or call.is_paused())
 
     def _be_quiet(self) -> None:
         call = self._call()
-        if call is not None and call.is_playing():
+        if call is not None:
             call.stop()
 
 

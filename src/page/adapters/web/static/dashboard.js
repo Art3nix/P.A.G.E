@@ -228,8 +228,10 @@ function chatFailed(error) {
 // Kept until it arrives, so that sending it again after a lost answer does nothing twice.
 let unsent = { text: "", key: "" };
 
-async function ask(text) {
-  if (text !== unsent.text) unsent = { text, key: newKey() };
+// `interrupts` tells P.A.G.E that this was said before its last answer was over.
+async function ask(text, interrupts = false) {
+  hush();
+  if (text !== unsent.text) unsent = { text, key: newKey(), interrupts };
   awaited = true;
   try {
     const chat = await call("/api/chat", unsent);
@@ -251,7 +253,7 @@ $("ask").addEventListener("submit", async (event) => {
   if (await ask($("words").value)) $("words").value = "";
 });
 $("stop").addEventListener("click", () => {
-  if (speaking) voice?.hush();
+  if (speaking) hush();
   else call("/api/chat/stop", {}).then(showChat).catch(fail);
 });
 $("private").addEventListener("change", (event) => {
@@ -276,63 +278,88 @@ $("no").addEventListener("click", () => decide(false));
 // ---- Voice
 
 let voice = null;
-let speaking = false;
+let speaking = null; // What is being read out, and whether that is an answer to the owner.
 let hearing = false;
 let followUntil = 0;
 
 function setMood() {
   const thinking = busy || hearing;
   globe.mood = thinking ? "thinking" : "idle";
-  voice?.setDeaf(thinking || speaking);
+  voice?.setDeaf(thinking && !speaking);
   $("stop").hidden = !busy && !speaking;
   const idle = voice ? "listening for “Page”" : "ready";
   $("doing").textContent = speaking ? "speaking" : thinking ? "thinking" : idle;
 }
 
+// Ends what is being read out, also if its sound is still on the way.
+function hush() {
+  if (speaking) speaking.hushed = true;
+  speaking = null;
+  voice?.hush();
+  setMood();
+}
+
 // Plays what the server says. Without voice, the text on the screen is enough.
 async function speak(path) {
   if (!voice) return;
-  speaking = true;
+  const speech = speaking = { isAnswer: !path.includes("?"), hushed: false };
   setMood();
   try {
     const answer = await send(path, {}, async (response) => response);
+    if (speech.hushed) return void answer.body.cancel();
     await voice?.play(answer);
     followUntil = performance.now() + FOLLOWING_MS;
   } catch (error) {
     if (error.code !== "not_found") throw error;
   } finally {
-    speaking = false;
+    if (speaking === speech) speaking = null; // Otherwise the next one has begun already.
     setMood();
   }
 }
 
 async function heard({ samples, rate }) {
-  if (busy || speaking || hearing) return;
+  if (hearing || (busy && !speaking)) return;
+  const during = speaking;
+  const over = voice.playing;
+  const began = performance.now() - (1000 * samples.byteLength) / 2 / rate;
   hearing = true;
   setMood();
   try {
-    const following = performance.now() < followUntil;
+    const following = during !== null || performance.now() < followUntil;
     const photo = await camera?.photo();
-    const path = `/api/voice/heard?rate=${rate}&following=${following}&photo=${photo?.size ?? 0}`;
+    const overlapped = began < voice.spokeUntil;
+    const about = new URLSearchParams({ rate, following, over, overlapped, photo: photo?.size ?? 0 });
+    const path = `/api/voice/heard?${about}`;
     const body = photo ? new Blob([samples, photo]) : samples;
     const options = { method: "POST", headers: { "Content-Type": "audio/l16" }, body };
     const { said } = await send(path, options, (response) => response.json());
     hearing = false;
+    if (said === null) voice?.resume(); // It was no interruption, so nothing is left out.
+    else hush();
     if (said) {
-      await ask(said);
+      await ask(said, during?.isAnswer);
     } else if (said === "") {
       // Only the name was said, so what comes next is meant for P.A.G.E.
       followUntil = performance.now() + FOLLOWING_MS;
       show("Yes?");
     }
   } catch (error) {
+    voice?.resume();
     // Others may talk in the room. That must not wipe the last answer from the screen.
-    if (error.code === "not_recognised") $("asked").textContent = error.message;
+    const quietly = ["not_recognised", "not_understood"];
+    if (quietly.includes(error.code)) $("asked").textContent = error.message;
     else fail(error);
   } finally {
     hearing = false;
     setMood();
   }
+}
+
+// Whether what was said last is reason enough to stop speaking.
+async function interrupts({ samples, rate }) {
+  const options = { method: "POST", headers: { "Content-Type": "audio/l16" }, body: samples };
+  const answer = await send(`/api/voice/interrupts?rate=${rate}`, options, (response) => response.json());
+  return answer.interrupts;
 }
 
 // The camera helps to tell who speaks. Without it, the voice has to be enough.
@@ -377,7 +404,7 @@ $("talk").addEventListener("click", async () => {
   if (voice) return endVoice();
   $("talk").disabled = true;
   $("doing").textContent = "waking my voice";
-  const started = new Voice(heard, (level) => { globe.loudness = level; });
+  const started = new Voice(heard, (level) => { globe.loudness = level; }, interrupts);
   try {
     await call("/api/voice", {});
     await started.start();
@@ -396,7 +423,7 @@ $("talk").addEventListener("click", async () => {
   }
 });
 addEventListener("keydown", (event) => {
-  if (event.key === "Escape") voice?.hush();
+  if (event.key === "Escape") hush();
 });
 
 // ---- Signing in, the clock and the start
