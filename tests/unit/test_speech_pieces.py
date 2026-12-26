@@ -8,8 +8,9 @@ import pytest
 
 from page.adapters.speech import local
 from page.adapters.speech.local import LocalSpeech
-from page.adapters.speech.models import LISTENER, SPEAKER
-from page.adapters.speech.pieces import LONGEST_PIECE, Sound, joined, short_pieces
+from page.adapters.speech.models import LISTENER, VOICES
+from page.adapters.speech.pieces import LONGEST_PIECE, joined, short_pieces
+from page.adapters.speech.sound import Samples
 from page.core.ports import Audio
 
 RATE = 16_000
@@ -17,9 +18,9 @@ MODEL_LIMIT = 148_350
 """Samples. Measured with the real model: one more, and it returns nothing."""
 
 
-def talk(seconds: float, *pauses: float) -> Sound:
+def talk(seconds: float, *pauses: float) -> Samples:
     """A steady tone that is silent for 0.2 seconds at each of `pauses`."""
-    sound = np.sin(np.arange(int(seconds * RATE), dtype=np.float32) / 5) / 2
+    sound = np.sin(np.arange(int(seconds * RATE)) / 5).astype(np.float32)
     for pause in pauses:
         sound[int(pause * RATE) : int((pause + 0.2) * RATE)] = 0
     return sound
@@ -67,7 +68,8 @@ class FakeModel:
 def test_a_long_recording_is_heard_to_its_end(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    for model in (LISTENER, SPEAKER):
+    voice = VOICES["amy"]
+    for model in (LISTENER, voice.model):
         for name in model.needed:
             (tmp_path / "speech" / model.name / name).mkdir(parents=True)
     ears = FakeModel()
@@ -83,6 +85,6 @@ def test_a_long_recording_is_heard_to_its_end(
         OfflineTts=lambda _: None,  # pyright: ignore[reportUnknownLambdaType]
     )
     monkeypatch.setattr(local, "import_module", lambda _: sherpa)  # pyright: ignore[reportUnknownLambdaType, reportUnknownArgumentType]
-    speech = LocalSpeech(tmp_path)
+    speech = LocalSpeech(tmp_path, voice)
     samples = (talk(11.4, 6) * 32767).astype("<i2").tobytes()
     assert speech.transcribe(Audio(samples, RATE)) == "part 1 part 2"

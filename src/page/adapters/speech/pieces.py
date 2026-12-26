@@ -1,7 +1,8 @@
 """Cutting a long recording into pieces that the listening model can take."""
 
 import numpy as np
-from numpy.typing import NDArray
+
+from page.adapters.speech.sound import Samples
 
 LONGEST_PIECE = 8.0
 """Seconds. Moonshine fails on more than about 9.2, silence around the words included, and
@@ -10,13 +11,11 @@ _LOOK_BACK = 3.0
 """How many seconds before the longest piece ends to look for a pause."""
 _PAUSE = 0.1
 
-type Sound = NDArray[np.floating]
 
-
-def short_pieces(sound: Sound, rate: int) -> list[Sound]:
+def short_pieces(sound: Samples, rate: int) -> list[Samples]:
     """Cut where it is quietest, which is most likely between two words. Nothing is left out."""
     longest, pause = int(LONGEST_PIECE * rate), int(_PAUSE * rate)
-    pieces: list[Sound] = []
+    pieces: list[Samples] = []
     while len(sound) > longest:
         start = longest - int(_LOOK_BACK * rate)
         power = np.square(sound[start:longest], dtype=np.float64)

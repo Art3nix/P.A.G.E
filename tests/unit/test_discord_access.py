@@ -10,7 +10,14 @@ from fake_discord import TOKEN
 
 from page.adapters.discord.access import TOKEN_NAME, read_token, save_token
 from page.adapters.speech import models
-from page.adapters.speech.models import SpeechModel, download_models, model_folder
+from page.adapters.speech.models import (
+    VOICES,
+    SpeechModel,
+    download_models,
+    find_voice,
+    model_folder,
+)
+from page.core.config import Settings
 from page.core.errors import PageError
 
 
@@ -53,3 +60,10 @@ def test_a_model_is_used_only_if_it_is_the_tested_one(
     assert [item.name for item in (data_dir / models.FOLDER).iterdir()] == ["tiny"]
     archive.unlink()
     download_models(data_dir, (right,))  # Already there, so nothing is fetched.
+
+
+def test_a_voice_is_chosen_by_name() -> None:
+    assert find_voice(Settings(data_dir=Path("/data")).voice) is VOICES["clara"]
+    assert find_voice(" Amy ") is VOICES["amy"]
+    with pytest.raises(PageError, match="PAGE_VOICE must be one of: clara, nora"):
+        find_voice("nobody")

@@ -100,11 +100,29 @@ To talk to it, install the speech models once and restart `page web`:
 
 ```sh
 uv sync --locked --no-dev --extra discord --extra speech
-page discord --download-speech    # about 130 MB. Needs no Discord account
+page discord --download-speech    # up to 200 MB. Needs no Discord account
 ```
 
 Then press "Voice", allow the microphone and say "Page, system status". For eight seconds after an answer,
 a reply needs no "Page". Browsers allow the microphone only at `127.0.0.1` or over HTTPS.
+
+### Choose the voice
+
+Set `PAGE_VOICE` to one of these names, run `page discord --download-speech` with that setting in place, and
+restart `page web` and `page discord`. A new voice is a download of 70 to 80 MB. All of them are women, and P.A.G.E
+needs the same time for each.
+
+| Name | Sounds like |
+| --- | --- |
+| `clara` | American, with a soft "s". The default |
+| `nora` | American, a little higher and quicker, with a soft "s" |
+| `ivy` | American, the highest of them |
+| `amy` | American, slower, with the least noise in the background |
+| `heather` | American, brighter |
+| `jenny` | British |
+| `linda` | American, slower, with the sharpest "s" |
+
+`clara`, `nora` and `ivy` share one download. The descriptions come from measurements, so listen for yourself.
 
 ## Teach it your voice and face
 
@@ -408,7 +426,7 @@ Set it up once:
 sudo apt install libopus0
 uv sync --locked --no-dev --extra discord --extra speech
 page discord --set-token          # asks for the token
-page discord --download-speech    # about 130 MB
+page discord --download-speech    # up to 200 MB
 page discord                      # runs until stopped
 ```
 

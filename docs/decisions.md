@@ -177,10 +177,19 @@ These replace the remaining phases of the build guide.
   no module needs drawing code. It loads nothing from the internet.
 - **Voice in the browser uses the models of the Discord bot.** The speech recognition of browsers would send
   recordings to their makers. Speech can never approve anything.
+- **The voice is a setting, `PAGE_VOICE`,** with a short list of tested Piper voices. Kokoro sounds more natural
+  by reputation, but on four processor cores it needed 8 seconds for 6 seconds of speech, and Piper 0.4. The
+  voice `heather` was trained on recordings that allow no commercial use, which is fine for one person at home.
+- **The voices are not the compressed ones.** Those are 45 MB smaller to download, but took four times as long to
+  speak on that machine, and none of them had less noise worth mentioning.
+- **Every voice is softened before it is heard.** The first voice had a much sharper "s" than the others. The
+  filter makes the "s" of that voice 7 decibels weaker and pauses 2 to 4 decibels quieter. A listening model
+  understood the result about as well as before.
 - **The page speaks an answer sentence by sentence, but not before the whole answer is written.** On four
   processor cores, an answer of 400 characters took 5.5 seconds to turn into sound, and its first sentence
-  0.5. Speaking while the model still writes would save a little more, but P.A.G.E could say "I've added it"
-  aloud before the check for promises without a tool has run.
+  0.5. That was with the compressed voices; the ones used now need about a quarter of that. Speaking while the
+  model still writes would save a little more, but P.A.G.E could say "I've added it" aloud before the check for
+  promises without a tool has run.
 - **The weather comes from Open-Meteo,** which is free for private use without an account. It gets the
   coordinates of the place that the owner sets.
 - **P.A.G.E recognises its owner and nobody else.** The voice decides, and the camera only changes how sure
