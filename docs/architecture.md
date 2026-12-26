@@ -185,17 +185,35 @@ The model only asks. These limits are in the code, not in the instructions to th
   it saved, moved or remembered something, or will do so, although no tool ran, it is told so once and may
   try again. If it insists, the answer ends with "Nothing was saved or changed just now".
 - If the owner gives an order such as "move the dentist to Friday" and a local model only asks back, it is
-  pointed to the tool once. This counts only for tools that the owner approves, so a wrong guess does
-  nothing. If the model asks again, or has tried the tool before, the owner sees its question.
+  pointed to the tool once. This counts for tools that the owner approves, so a wrong guess does
+  nothing, and for any request that is answered with "shall I?". If the model asks again, or has tried the tool before, the owner sees its question.
 
 The last 40 questions and answers are stored in the database, for the web page and Discord separately,
 so the conversation goes on after a restart. An exchange with anything private in it is never stored,
 and "new chat" deletes what is. Nothing of it is ever logged.
 
+**How answers stay short.** The built-in instructions ask for one or two sentences, without notes or
+offers. A small model does not always obey, so `core/manner.py` looks at the end of each finished answer:
+
+```mermaid
+flowchart TD
+  answer[the model's answer] --> talk{brainstorming or advisor talk?}
+  talk -- yes --> shown[shown as it is]
+  talk -- no --> asks{"you asked for something, and it only asks 'shall I?'"}
+  asks -- "yes, first time" --> again[the model is told to call the tool]
+  asks -- no --> cut["closing notes, offers and 'let me know' are cut off"]
+  cut --> shorter[shown, spoken and remembered without them]
+```
+
+A note stays if it contains a word such as "not", "problem" or "careful", and an answer is never left empty.
+While an answer is being written, its end may be visible for a moment before it is cut off.
+
 **What the model is told each time.** `Chat` puts these together: the built-in manner (a calm, dry
-butler who also says when a plan has a flaw), how to address the owner (`PAGE_ADDRESS`), the owner's own
+butler who also says when a plan has a flaw), the rules for short answers unless a module leads a longer
+conversation (`Guidance.conversation`), how to address the owner (`PAGE_ADDRESS`), the owner's own
 instructions if the model is local, what modules want it to know now, what the memory recalls for
-this question, and the time, both the owner's and UTC.
+this question, and the time where the owner is. Tool results reach it with local times only
+(`in_local_time`), so that it cannot mix up two clocks. A cloud model also gets the difference to UTC.
 
 **Which tools the model sees.** All tools together are longer than what a small local model can read at
 once, and Ollama refuses a request that does not fit. So `core/toolbox.py` works like a folder of notes
@@ -812,7 +830,7 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `addressed` | Decides whether a sentence was meant for P.A.G.E, and removes its name | `Bot`, `WebVoice` |
-| `for_speech` | Leaves out what sounds bad, puts pauses between lines, and shortens long answers | `Bot`, `WebVoice` |
+| `for_speech` | Leaves out what sounds bad, turns times and units into words with `said_aloud`, puts pauses between lines, and shortens long answers | `Bot`, `WebVoice` |
 | `spoken_pieces` | Cuts what `for_speech` returned into sentences, so that the first can be heard at once | `WebVoice` |
 | `talks_over` | Whether what was heard while P.A.G.E spoke should interrupt it | `Bot`, `WebVoice` |
 | `is_echo` | Whether what was heard is only P.A.G.E's own voice, also if some words were misheard | `Bot`, `WebVoice`, `talks_over` |
@@ -822,6 +840,12 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 | `split_message` | Cuts long text into several pieces | `Bot`, this file |
 | `LONGEST_SPOKEN` | How much of an answer is read out, in characters | This file |
 | `WORTH_ASKING_SECONDS` | How long a recording without words has to be before P.A.G.E asks to hear it again | `Bot`, `WebVoice` |
+
+### `adapters/speech/aloud.py`: times and units as words
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `said_aloud` | Writes times, dates, ranges, units, prices and a few abbreviations the way a person says them: "22:00" becomes "10 PM", "8:00–10:00" becomes "8 AM to 10 AM", "0.1 mm" becomes "0.1 millimeters". Only for the voice: the screen keeps the short form | `for_speech`; `is_echo` and `talks_over`, because speech recognition writes "5:30" for what the voice said |
 
 ### `adapters/speech/local.py`: hearing and speaking
 
@@ -1084,7 +1108,7 @@ It opens the inbox for reading only, and its one way to write is a new draft. Th
 | --- | --- | --- |
 | `Registry` | Collects what one module adds: `add_migrations`, `add_tool`, `add_phrase`, `add_command`, `add_job`, `add_guidance`, `add_recall`, `add_refusal`, `add_section`, `add_tile`, `add_signals`, `add_shortcuts`, `set_topic`, `set_laptop` and `set_panel` | Modules, `Modules` |
 | `Context` | What a module builds its service from: settings, clock, a database locked to its tables, its notifier, all briefing sections and signals, the kinds of events, the typed sentences, a way to make a backup, what failed lately, and a model if there is one | Modules |
-| `Guidance` | Instructions for the chat model, and whether the conversation needs a strong model or must stay private. `Modules` adds which module says so | Modules, `chat` |
+| `Guidance` | Instructions for the chat model, and whether the conversation needs a strong model, must stay private, or is a longer one in which questions are welcome. `Modules` adds which module says so | Modules, `chat` |
 | `Section` | One module's part of the briefing | Modules |
 | `Tile`, `Row`, `Button`, `Place` | One module's part of the dashboard: rows of facts, perhaps with a button, on the side about the owner or about the world | Modules, `server` |
 | `Signal` | Something the owner may want to hear about unasked. The same key is told once. An urgent one also comes in quiet hours. With an `event` name, schedules can wait for it, and a `silent` one is only for them | Modules, `initiative`, `schedules` |
@@ -1146,6 +1170,14 @@ There is one on the machine that P.A.G.E runs on, and one on the laptop.
 | `MAX_MESSAGE`, `MAX_HISTORY`, `MAX_CLOUD_HISTORY` | The longest message, and how much of the conversation a local and a cloud model see | `Chat`, `web` |
 | `LOCAL_ROOM`, `LOCAL_TOOLS` | How much a local model gets in one request, and how much of that is for tools | `Chat`, tests |
 | `MAX_ROUNDS`, `MAX_CALLS`, `MAX_INVALID_CALLS` | When a model that gets nowhere is stopped | `Chat` |
+
+### `core/manner.py`: what answers leave out
+
+| Name | What it does | Used by |
+| --- | --- | --- |
+| `without_extras` | Cuts closing notes, offers and pleasantries off an answer. With `keep_offers`, "Shall I move it?" stays | `Chat` |
+| `asks_permission` | Whether an answer ends by asking if P.A.G.E should do something. A choice between two things does not count | `Chat` |
+| `wants_action` | Whether the owner may have asked for something to be done, and not only to be told | `Chat` |
 
 ### `core/toolbox.py`: which tools a model sees
 
@@ -1267,6 +1299,7 @@ rules, so there is nothing to train.
 | `SystemClock` | The real clock. Tests use a fake one | `cli` |
 | `to_storage`, `from_storage` | Convert between a time and the UTC text in the database | Repositories, `migrations` |
 | `to_local`, `from_local` | Convert between UTC and the owner's wall-clock time | Services |
+| `in_local_time` | Turns the UTC times in a tool's result into local ones, before a model reads it | `Chat` |
 
 ### `core/logging.py`: logs without private text
 
@@ -2807,7 +2840,7 @@ What it does not change:
 | `LocalTime`, `Text`, `Name` | A time on the owner's clock, and one line of text that may or may not be empty | The inputs |
 | `LONGEST_TEXT` | How long a title or place may be | This file, `ical` |
 | `Changed` | What a change did, in words | `changes` |
-| `EventList`, `NextEvent`, `FreeTime`, `SyncResult` | The results. `note` says how fresh they are | `service`, `tools`, `panel.js` |
+| `EventList`, `NextEvent`, `FreeTime`, `SyncResult` | The results. `note` says if the copy is old or misses something, and is empty otherwise | `service`, `tools`, `panel.js` |
 | `EventView` | One event with its time in words, such as "Wed 9 Jan 15:00 to 16:00" | The results |
 | `Event` | One event as stored, with either times in UTC or whole days. `address` and `occurrence` say where it is in iCloud and which repetition it is | `ical`, `service`, `changes`, `repository` |
 | `Source` | A calendar that the last sync found | `service`, `changes`, `repository` |

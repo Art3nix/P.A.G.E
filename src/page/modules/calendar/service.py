@@ -222,7 +222,7 @@ class CalendarService:
         lines = [describe(event) for event in today.events] or ["No events today."]
         if today.not_shown:
             lines.append(f"And {today.not_shown} more.")
-        if self.is_doubtful(status):
+        if today.note:
             lines.append(today.note)
         return lines
 
@@ -309,8 +309,8 @@ class CalendarService:
         self._events.save_status(self._events.status().model_copy(update=changes))
 
     def note(self, status: SyncStatus) -> str:
-        """How fresh the copy is, and what may be missing."""
-        if status.synced_at is None:
+        """How old the copy is and what may be missing, or "" if there is nothing to worry about."""
+        if status.synced_at is None or not self._is_doubtful(status):
             return ""
         parts = [f"As of {_moment(to_local(status.synced_at, self._zone))}."]
         if status.problem:
@@ -321,7 +321,7 @@ class CalendarService:
             parts.append(status.gaps)
         return " ".join(parts)
 
-    def is_doubtful(self, status: SyncStatus) -> bool:
+    def _is_doubtful(self, status: SyncStatus) -> bool:
         """Whether the copy is old or has gaps, so that an answer should say so."""
         old = status.synced_at is None or self._is_old(status.synced_at)
         return bool(status.problem or status.gaps or old)

@@ -133,6 +133,7 @@ class BrainstormService:
             f"{_HOW}\n\nThe topic is: {session.topic}{earlier}",
             strong=True,
             private=session.private,
+            conversation=True,
         )
 
     def _keep(self, kind: str, text: str, request: AddNote | FinishSession) -> SessionView:

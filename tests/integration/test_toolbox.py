@@ -168,12 +168,11 @@ def test_a_follow_up_keeps_the_tools(page: Everything) -> None:
     assert "reminders_move" in page.offered()
 
 
-def test_the_time_is_told_in_local_time_and_utc(page: Everything) -> None:
+def test_the_model_sees_only_local_times(page: Everything) -> None:
     page.say("how late is it", text("Seven."))
     instructions = page.fake.requests[-1]["messages"][0]["content"]
-    assert (
-        "Tuesday 2030-01-01 07:00 for the owner, which is 2030-01-01 12:00 in UTC" in instructions
-    )
+    assert "It is now Tuesday 2030-01-01 07:00 for the owner." in instructions
+    assert "UTC" not in instructions
 
 
 def test_a_promise_without_a_tool_gets_a_second_try(page: Everything) -> None:
@@ -305,3 +304,43 @@ def test_what_the_model_notes_itself_is_not_noted_twice(page: Everything) -> Non
     page.say("order me a pizza", notes, text("I cannot do that yet, but I noted it."))
     issues = page.runner.run("repair_list", {}).model_dump()["issues"]
     assert [issue["title"] for issue in issues] == ["Order food"]
+
+
+def test_an_unwanted_offer_is_cut_off_without_asking_again(page: Everything) -> None:
+    view = page.say(
+        "is the laptop getting too hot?",
+        text("It is fine, at 45 \u00b0C.\n\nIf you\u2019d like, I can keep an eye on it."),
+    )
+    assert view.lines[-1].text == "It is fine, at 45 \u00b0C."
+    # What the model sees of its own answers is what the owner saw.
+    page.say("and now?", text("Still fine."))
+    assert "keep an eye" not in str(page.fake.requests[-1]["messages"])
+
+
+def test_a_request_needs_no_second_yes(page: Everything) -> None:
+    view = page.say(
+        "remind me to call Ada in about twenty minutes",
+        text("Certainly. Shall I set a reminder to call Ada in 20 minutes?"),
+        call(("reminders_add", {"text": "call Ada", "in_minutes": 20})),
+        text("You will be reminded at 07:20. Would you like me to add anything else?"),
+    )
+    assert "Do not ask back" in page.fake.requests[1]["messages"][-1]["content"]
+    assert [line.text for line in view.lines[1:]] == [
+        "Used reminders_add",
+        "You will be reminded at 07:20.",
+    ]
+
+
+def test_a_model_that_insists_on_asking_may_ask(page: Everything) -> None:
+    question = text("Shall I set it for 7:20?")
+    view = page.say("remind me to call Ada soon", question, question)
+    # An offer is not a claim, so there is no line that nothing was saved.
+    assert view.lines[-1].text == "Shall I set it for 7:20?"
+
+
+def test_a_thinking_partner_may_ask_and_offer(page: Everything) -> None:
+    page.runner.run("brainstorm_start", {"topic": "A name for the shop"})
+    answer = "Leaf is short. Would you like me to turn it around?"
+    view = page.say("what about Leaf as a name", text(answer))
+    assert view.lines[-1].text == answer
+    assert "Keep it short." not in page.fake.requests[-1]["messages"][0]["content"]

@@ -100,6 +100,8 @@ class Guidance:
     """This conversation needs the strongest model there is."""
     private: bool = False
     """This conversation must stay on hardware that the owner controls."""
+    conversation: bool = False
+    """This is a longer conversation, so questions and longer answers are welcome."""
     module: str = ""
     """Who says so. `Modules` fills this in."""
 

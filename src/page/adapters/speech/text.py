@@ -3,6 +3,8 @@
 import re
 from difflib import SequenceMatcher, get_close_matches
 
+from page.adapters.speech.aloud import said_aloud
+
 LONGEST_SPOKEN = 600
 FEW_WORDS = 3
 """So many words over P.A.G.E's voice are an interruption. Fewer are a cough or a "yes, yes"."""
@@ -87,7 +89,7 @@ def talks_over(heard: str, saying: str) -> bool:
         return True
     if said != heard:
         return _others(heard, saying) > 0
-    return len(_words(heard)) >= FEW_WORDS and not is_echo(heard, saying)
+    return len(_WORD.findall(heard)) >= FEW_WORDS and not is_echo(heard, saying)
 
 
 def is_echo(heard: str, saying: str) -> bool:
@@ -111,8 +113,8 @@ def _others(heard: str, saying: str) -> int:
 
 
 def _words(text: str) -> list[str]:
-    # Speech recognition writes "to-day".
-    return _WORD.findall(text.lower().replace("-", ""))
+    # Speech recognition writes "to-day", and "5:30" for what was said as "5 30".
+    return _WORD.findall(said_aloud(text).lower().replace("-", ""))
 
 
 def _like(word: str, own: list[str]) -> str:
@@ -122,10 +124,13 @@ def _like(word: str, own: list[str]) -> str:
 
 
 def for_speech(text: str, elsewhere: str) -> str:
-    """Leave out what sounds bad, and keep it short. `elsewhere` is where the whole text is."""
+    """Leave out what sounds bad, say times and units as words, and keep it short.
+
+    `elsewhere` is where the whole text is.
+    """
     text = _CODE.sub(" ", text)
     text = _LINK.sub(r"\1", text)
-    text = _ADDRESS.sub("a link", text)
+    text = said_aloud(_ADDRESS.sub("a link", text))
     # A line without a full stop, as in a list, still ends with a pause.
     lines = (" ".join(_MARKS.sub(" ", line).split()) for line in text.splitlines())
     text = " ".join(line if line[-1] in ".,:;!?" else f"{line}." for line in lines if line)
