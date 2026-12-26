@@ -24,6 +24,7 @@ OPEN_TOOLS = "open_tools"
 """The one tool that belongs to the core. It changes nothing, so it needs no permission."""
 _EARLIER_COUNTS = 0.5
 """How much the words of the question before count, so that "and tomorrow?" finds its module."""
+_MOST_LIKELY = 3
 # The runner checks all of these. In a description they only cost room.
 _LEFT_OUT = {
     "$defs",
@@ -32,6 +33,9 @@ _LEFT_OUT = {
     "minLength",
     "pattern",
 }
+_CLOCK_TIME = "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+"""How a model writes a time, such as 17:30. In a JSON schema, the format "time" means one with
+seconds and a zone. Ollama enforces that, so a model could never write a time that P.A.G.E takes."""
 
 
 @dataclass(frozen=True)
@@ -41,6 +45,9 @@ class Offer:
     tools: list[ToolSpec]
     index: str = ""
     """One line per module, or "" if all tools are there anyway."""
+    likely: tuple[str, ...] = ()
+    """The tools that the question seems to order, best first. The owner has to approve all of
+    them, so a wrong guess does no harm."""
 
     @property
     def size(self) -> int:
@@ -75,11 +82,19 @@ class Toolbox:
         opener = _opener([registry.module for registry in self._modules.active])
         left = room - len(index) - _size(opener)
         chosen: list[ToolSpec] = [opener]
-        for spec in self._by_rank(question, earlier, in_use, opened):
-            if _size(spec) <= left:
-                chosen.append(spec)
-                left -= _size(spec)
-        return Offer(chosen, index)
+        ordered: list[str] = []
+        is_order = True
+        for tool, spec, is_named in self._by_rank(question, earlier, in_use, opened):
+            if _size(spec) > left:
+                continue
+            chosen.append(spec)
+            left -= _size(spec)
+            if not tool.always:
+                # The best tool decides whether this is an order or a question.
+                is_order = is_order and (is_named or bool(ordered))
+                if is_order and is_named:
+                    ordered.append(tool.name)
+        return Offer(chosen, index, tuple(ordered[:_MOST_LIKELY]))
 
     def names(self, module: str) -> list[str] | None:
         """The tools of a working module, or None if there is no such module."""
@@ -107,8 +122,8 @@ class Toolbox:
 
     def _by_rank(
         self, question: str, earlier: str, in_use: Collection[str], opened: Sequence[str]
-    ) -> list[ToolSpec]:
-        """The tools worth showing, best first."""
+    ) -> list[tuple[Tool[BaseModel], ToolSpec, bool]]:
+        """The tools worth showing, best first, and whether the question seems to order each."""
         now, before = stems(question), stems(earlier)
         found = list(self._specs())
         texts = {tool.name: _words_of(registry, tool) for registry, tool, _ in found}
@@ -128,7 +143,7 @@ class Toolbox:
                 for word in words & (now | before)
             )
 
-        ranked: list[tuple[tuple[float, ...], ToolSpec]] = []
+        ranked: list[tuple[tuple[float, ...], Tool[BaseModel], ToolSpec]] = []
         for registry, tool, spec in found:
             module = registry.module
             topic_fit = fit(topics[module], topics.values())
@@ -137,9 +152,15 @@ class Toolbox:
             if not (place or tool.always or module in in_use or topic_fit or tool_fit):
                 continue
             rank = (place, tool.always, topic_fit + tool_fit + (module in in_use), tool_fit)
-            ranked.append((rank, spec))
+            ranked.append((rank, tool, spec))
         ranked.sort(key=lambda item: item[0], reverse=True)
-        return [spec for _, spec in ranked]
+        # An order starts with what to do: "move", "please cancel", "can you add".
+        meanings = (stems(word) for word in question.split())
+        verb = next((found for found in meanings if found), set[str]())
+        return [
+            (tool, spec, tool.access is Access.NEEDS_APPROVAL and bool(verb & texts[tool.name]))
+            for _, tool, spec in ranked
+        ]
 
 
 def _words_of(registry: Registry, tool: Tool[BaseModel]) -> set[str]:
@@ -162,7 +183,7 @@ def _opener(modules: Sequence[str]) -> ToolSpec:
 def _described(tool: Tool[BaseModel]) -> ToolSpec:
     text = tool.description
     if tool.access is Access.NEEDS_APPROVAL:
-        text = f"{text} The owner is asked to approve it first."
+        text = f"{text} Call it without asking: P.A.G.E asks the owner to approve."
     schema = shortened(tool.input_model.model_json_schema())
     properties = schema.get("properties")
     if isinstance(properties, dict):
@@ -193,6 +214,9 @@ def shortened(
         if key in _LEFT_OUT or (key == "default" and value in (None, "", False)):
             continue
         if key == "title" and isinstance(value, str):
+            continue
+        if key == "format" and value == "time":
+            result["pattern"] = _CLOCK_TIME
             continue
         if key == "properties":
             fields = cast(Mapping[str, Mapping[str, object]], value)

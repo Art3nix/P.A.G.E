@@ -73,8 +73,10 @@ Times in tool results are in UTC, unless the result says otherwise. Tell the own
 _CLAIM = re.compile(
     r"(?i)\b(?:I(?:'ll| will| have|'ve)(?: now| also| just)? (?:keep (?:that|this|it) in mind|"
     r"remember|remind|note[d]?|make a note|made a note|saved?|added?|set (?!aside)|scheduled?|"
-    r"created?|started?|deleted?|cancell?ed)|(?:has|have) been (?:set|saved|added|scheduled|"
-    r"created|started|deleted|cancell?ed|noted)|(?:noted|saved|done)[.!])"
+    r"created?|started?|deleted?|cancell?ed|moved?|changed?|rescheduled?|renamed?|updated?|"
+    r"adjust(?:ed)?|extend(?:ed)?)|(?:has|have) been (?:set|saved|added|scheduled|created|started|"
+    r"deleted|cancell?ed|noted|moved|changed|rescheduled|renamed|updated|adjusted|extended)|"
+    r"(?:noted|saved|done)[.!])"
 )
 """Says that something was done. A net for small models, which promise more than they do."""
 _REFUSAL = re.compile(
@@ -87,6 +89,11 @@ _CHECK = """\
 tool, so it is not. The owner's message was: “{question}” If that asks you to do or to remember \
 something, call the tool for it now, without asking back: {tools}. If it does not, answer again \
 without claiming it."""
+_ASKED_BACK = """\
+(From P.A.G.E, not from the owner.) The owner's message was: “{question}” Do not ask back and do \
+not look first if a tool can do that. Call the one that fits now, with what the owner said: \
+{tools}. It tells you if something is missing, and the owner sees every change before it \
+happens. If none fits, ask your question again."""
 _INTERRUPTED = """\
 The owner's last message interrupted your answer to the one before it, and may correct, complete \
 or replace that one. Answer both together. Your earlier answer was not heard to its end. What a \
@@ -180,7 +187,13 @@ class _Turn:
     used_a_tool: bool = False
     """Whether any tool ran, also one that only looks."""
     claim: Message | None = None
-    """An answer that said something was done although no tool ran. The next round points it out."""
+    """An answer that said something was done although no tool ran, or that asked back although
+    there is a tool. The next round points it out."""
+    tried_to_change: bool = False
+    """Whether the model called a tool that needs approval, whatever came of it. After that, a
+    question of the model has a reason."""
+    likely: tuple[str, ...] = ()
+    """The tools that the owner's message seems to order."""
     was_checked: bool = False
     """Whether that has happened already. The model gets only one more try."""
     failed: set[str] = field(default_factory=set[str])
@@ -468,10 +481,13 @@ class Chat:
                     self._make_private(turn)
                 if not answer.calls:
                     reply = answer.text.strip()
-                    if not turn.did_something and _CLAIM.search(reply):
-                        if not turn.was_checked and turn.rounds < MAX_ROUNDS:
-                            turn.claim, turn.was_checked = answer, True
-                            continue
+                    is_claim = not turn.did_something and _CLAIM.search(reply)
+                    asks_back = not turn.tried_to_change and turn.likely and "?" in reply
+                    may_check = not turn.was_checked and turn.rounds < MAX_ROUNDS
+                    if (is_claim or asks_back) and may_check:
+                        turn.claim, turn.was_checked = answer, True
+                        continue
+                    if is_claim:
                         log_failure("chat.claim", "empty_promise")
                         reply = f"{reply}\n\n{_NOT_DONE}"
                     if not turn.used_a_tool and _REFUSAL.search(reply):
@@ -506,6 +522,8 @@ class Chat:
         arguments.pop("request_key", None)
         try:
             tool = self._offered_tool(turn, call.name)
+            if tool.access is Access.NEEDS_APPROVAL:
+                turn.tried_to_change = True
             if "private" in tool.input_model.model_fields:
                 arguments["private"] = turn.private or arguments.get("private") is True
             if tool.private or arguments.get("private") is True:
@@ -630,6 +648,7 @@ class Chat:
             in_use, earlier = self._context(turn, history)
             offer = self._toolbox.fitting(turn.text, earlier, in_use, turn.opened, LOCAL_TOOLS)
             limit = MAX_HISTORY
+        turn.likely = offer.likely
         # A cloud model does not see a private message, so it cannot answer that one too.
         before = [item for item in history if item.role is Role.OWNER][-2:]
         together = turn.interrupted is not None and before == self._last_questions()
@@ -647,10 +666,13 @@ class Chat:
                 if tool.access is Access.READ
             }
             # The tools come best first.
-            doing = [tool.name for tool in offer.tools if tool.name not in {OPEN_TOOLS, *looks}]
-            question = turn.text[:_SHORT_RESULT]
-            check = _CHECK.format(
-                question=question, tools="the one that fits" if cloud else " or ".join(doing[:3])
+            doing = offer.likely or [
+                tool.name for tool in offer.tools if tool.name not in {OPEN_TOOLS, *looks}
+            ]
+            wording = _CHECK if _CLAIM.search(turn.claim.text) else _ASKED_BACK
+            check = wording.format(
+                question=turn.text[:_SHORT_RESULT],
+                tools="the one that fits" if cloud else " or ".join(doing[:3]),
             )
             messages += [turn.claim, Message(Role.OWNER, check, private=turn.private)]
         return messages, offer.tools

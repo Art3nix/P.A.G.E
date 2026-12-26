@@ -5,6 +5,7 @@ UTC wrong, and short text leaves room for more events.
 """
 
 from datetime import date, datetime, time, timedelta
+from enum import StrEnum
 from typing import Annotated, Self
 
 from pydantic import (
@@ -45,6 +46,32 @@ Name = Annotated[
 ]
 
 
+class DayName(StrEnum):
+    """A day as people say it. Small models often count to the wrong date, so code does that."""
+
+    TODAY = "today"
+    TOMORROW = "tomorrow"
+    MONDAY = "monday"
+    TUESDAY = "tuesday"
+    WEDNESDAY = "wednesday"
+    THURSDAY = "thursday"
+    FRIDAY = "friday"
+    SATURDAY = "saturday"
+    SUNDAY = "sunday"
+
+    def after(self, today: date) -> date:
+        """The date that this means. A weekday is always the next one after today."""
+        if self is DayName.TODAY:
+            return today
+        if self is DayName.TOMORROW:
+            return today + timedelta(days=1)
+        weekday = list(DayName).index(self) - 2
+        return today + timedelta(days=(weekday - today.weekday() - 1) % 7 + 1)
+
+
+Day = DayName | date
+
+
 class _Request(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -54,7 +81,7 @@ class NoInput(_Request):
 
 
 class ChosenDay(_Request):
-    day: date = Field(description="The date, as YYYY-MM-DD.")
+    day: Day = Field(description="A day such as friday, or a date as YYYY-MM-DD.")
 
 
 class FindFree(_Request):
@@ -100,7 +127,7 @@ class _NewEvent(_Lasting):
 
 
 class AddEvent(_NewEvent):
-    day: date = Field(description="The date, as YYYY-MM-DD.")
+    day: Day = Field(description="A day such as friday, or a date as YYYY-MM-DD.")
     time: LocalTime | None = Field(
         default=None, description="The start, as 17:30. Leave out for an all-day event."
     )
@@ -114,8 +141,6 @@ class AddEvent(_NewEvent):
             raise ValueError("give the time too, or leave out the length for an all-day event")
         if self.time is not None and self.last_day is not None:
             raise ValueError("last_day is only for all-day events")
-        if self.last_day is not None and self.last_day < self.day:
-            raise ValueError("last_day must not be before day")
         return self
 
 
@@ -140,8 +165,8 @@ class FitEvent(_NewEvent):
 
 class ChosenEvent(_Request):
     event: Name = Field(description="Words from the title of the event.")
-    event_day: date | None = Field(
-        default=None, description="The date it is on now. Leave out for the next one."
+    event_day: Day | None = Field(
+        default=None, description="The day it is on now. Leave out for the next one."
     )
     event_time: LocalTime | None = Field(
         default=None, description="When it starts now, if that is needed to tell events apart."
@@ -149,10 +174,12 @@ class ChosenEvent(_Request):
 
 
 class ChangeEvent(ChosenEvent, _Lasting):
-    new_day: date | None = None
+    new_day: Day | None = Field(
+        default=None, description="Such as friday. Leave out if the day stays the same."
+    )
     new_time: LocalTime | None = Field(default=None, description="The new start, as 17:30.")
-    new_title: Name | None = None
-    new_place: Text | None = None
+    new_title: Name | None = Field(default=None, description="Only if the owner renames it.")
+    new_place: Text | None = Field(default=None, description="Only if the owner names a new place.")
 
     @model_validator(mode="after")
     def _something(self) -> Self:

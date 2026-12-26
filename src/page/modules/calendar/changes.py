@@ -80,12 +80,15 @@ class CalendarEditor:
         self._calendar.require_copy()
         length = request.length or DEFAULT_LENGTH
         event = self._new_event(request)
+        day = self._calendar.date_of(request.day)
         if request.time is None:
-            last = request.last_day or request.day
-            days = {"first_day": request.day, "last_day": last, "busy": False}
+            last = request.last_day or day
+            if last < day:
+                raise PageError("input_invalid", "last_day must not be before day.")
+            days = {"first_day": day, "last_day": last, "busy": False}
             event = event.model_copy(update=days)
         else:
-            starts = self._moment(request.day, request.time)
+            starts = self._moment(day, request.time)
             event = _at(event, starts, length)
         return self._keep(request, self._plan_new(event))
 
@@ -114,7 +117,10 @@ class CalendarEditor:
             changes["place"] = clean(request.new_place)
         after = before.model_copy(update=changes)
         if after == before:
-            raise PageError("calendar_no_change", "The event is like that already.")
+            raise PageError(
+                "calendar_no_change",
+                f"The event is like that already: {describe(self._calendar.view(before))}",
+            )
         old, new = self._calendar.when(before), self._calendar.when(after)
         parts = [f"Change “{before.title}” in the calendar {before.calendar}."]
         moves = _times(after) != _times(before)
@@ -313,9 +319,10 @@ class CalendarEditor:
         """The events on the given day, or all that are not over yet, in order."""
         status = self._calendar.require_copy()
         today = self._calendar.this_day()
-        first = request.event_day or today
-        last = request.event_day or status.last_day or today
-        start = self._calendar.at(first, 0) if request.event_day else self._clock.now()
+        chosen = None if request.event_day is None else self._calendar.date_of(request.event_day)
+        first = chosen or today
+        last = chosen or status.last_day or today
+        start = self._calendar.at(first, 0) if chosen else self._clock.now()
         events = [
             *self._events.timed_between(start, self._calendar.at(last, 24)),
             *self._events.all_day_between(first, last),
@@ -333,20 +340,21 @@ class CalendarEditor:
         return event.starts_at and to_local(event.starts_at, self._zone).time()
 
     def _new_times(self, event: Event, request: ChangeEvent) -> dict[str, Any]:
+        new_day = None if request.new_day is None else self._calendar.date_of(request.new_day)
         if event.starts_at is None or event.ends_at is None:
             if request.new_time is not None or request.length:
                 raise PageError(
                     "calendar_all_day",
                     "That event lasts all day. Delete it and add one with a time instead.",
                 )
-            if request.new_day is None or event.first_day is None or event.last_day is None:
+            if new_day is None or event.first_day is None or event.last_day is None:
                 return {}
-            later = request.new_day - event.first_day
-            return {"first_day": request.new_day, "last_day": event.last_day + later}
+            later = new_day - event.first_day
+            return {"first_day": new_day, "last_day": event.last_day + later}
         starts = event.starts_at
-        if request.new_day is not None or request.new_time is not None:
+        if new_day is not None or request.new_time is not None:
             old = to_local(starts, self._zone)
-            starts = self._moment(request.new_day or old.date(), request.new_time or old.time())
+            starts = self._moment(new_day or old.date(), request.new_time or old.time())
         length = request.length or event.ends_at - event.starts_at
         return {"starts_at": starts, "ends_at": starts + length}
 

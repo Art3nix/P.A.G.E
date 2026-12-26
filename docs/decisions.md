@@ -277,6 +277,18 @@ These replace the remaining phases of the build guide.
 - **A team writes drafts, like a single agent.** It cannot act outside the project, so no step needs approval.
 - **One message at the end,** not one for each document.
 
+### Small models and calendar changes
+
+Tried with the real `qwen3:4b-instruct` and an invented calendar.
+
+- **A time goes to the model as a pattern, not as the format "time".** Ollama enforces that format with
+  seconds and a zone, such as `10:00:00Z`, and the calendar refuses a zone. So no new time ever worked.
+- **A day may be a word.** The model often counted to the wrong Friday. Listing the next dates in the
+  instructions made it worse. Copying the word "friday" works, and code turns the nine fixed words into a
+  date. That is a list of choices, not a parser of dates.
+- **A question instead of an action gets one push.** Asked to move an event, the model often asked which
+  one, although the tool finds that out. Other wordings of the instructions did not help reliably.
+
 ### Repairing itself
 
 - **P.A.G.E drafts fixes and never applies them.** A draft is a patch that the owner reviews with Git. It has no
@@ -291,6 +303,9 @@ These replace the remaining phases of the build guide.
 - **The agent is a loop of its own,** because modules never import each other. It may move to agents that
   work in several steps once the core offers them.
 - **Wrong tool input is logged as `input_invalid`,** no longer as a crash.
+- **For mistakes of a model, the agent is told where the cause usually is.** The place in the code is only the
+  check that noticed them. An agent once concluded from it that no change to the code could help, while the
+  tool demanded a form of time that it then refused.
 
 ## Findings for later phases (checked December 2026)
 

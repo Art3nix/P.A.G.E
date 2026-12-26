@@ -18,7 +18,8 @@ def register(registry: Registry, provider: CalendarProvider) -> None:
         "calendar appointment appointments meeting meetings event events "
         "schedule free busy day week monday tuesday wednesday thursday friday "
         "saturday sunday add put book plan find fit hours move postpone reschedule shift change "
-        "cancel delete dentist doctor gym training dinner trip",
+        "push delay back later earlier long longer shorter rename cancel delete dentist doctor "
+        "haircut gym training breakfast lunch dinner party trip",
     )
     context = registry.context
     events, clock, zone = SqliteEvents(context.database), context.clock, context.settings.zone

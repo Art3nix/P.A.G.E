@@ -19,6 +19,8 @@ from page.core.registry import Place, Row, Signal, Tile
 from page.modules.calendar.ical import clean, read_events
 from page.modules.calendar.models import (
     ChosenDay,
+    Day,
+    DayName,
     Event,
     EventList,
     EventView,
@@ -167,7 +169,7 @@ class CalendarService:
         return self._list(self.this_day() + _DAY, 1)
 
     def day(self, request: ChosenDay) -> EventList:
-        return self._list(request.day, 1)
+        return self._list(self.date_of(request.day), 1)
 
     def week(self, request: NoInput) -> EventList:
         """Today and the six days after it."""
@@ -370,6 +372,10 @@ class CalendarService:
 
     def this_day(self) -> date:
         return to_local(self._clock.now(), self._zone).date()
+
+    def date_of(self, day: Day) -> date:
+        """The date that a day such as "friday" means now."""
+        return day.after(self.this_day()) if isinstance(day, DayName) else day
 
     def _local_day(self, event: Event) -> date:
         return to_local(_start(event), self._zone).date()
