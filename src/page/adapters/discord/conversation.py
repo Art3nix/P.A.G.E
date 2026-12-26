@@ -52,13 +52,13 @@ class Conversation:
         self._chat = chat
         self._shown = 0
 
-    def ask(self, text: str, key: str) -> Answer:
+    def ask(self, text: str, key: str, *, interrupts: bool = False) -> Answer:
         switch = _PRIVATE.fullmatch(text.strip().rstrip(".!").lower())
         if switch is not None:
             return self._set_private(on=(switch["after"] or switch["before"]) == "on")
         self._modules.refresh()
         self._shown = 0
-        self._chat.send(text, key)
+        self._chat.send(text, key, interrupts=interrupts)
         return self._news()
 
     def decide(self, approval_id: str, *, approved: bool) -> Answer:

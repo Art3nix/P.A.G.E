@@ -1,13 +1,31 @@
 """Fitting text to a listener: what was said to P.A.G.E, and what it says aloud."""
 
 import re
+from difflib import SequenceMatcher, get_close_matches
 
 LONGEST_SPOKEN = 600
+FEW_WORDS = 3
+"""So many words over P.A.G.E's voice are an interruption. Fewer are a cough or a "yes, yes"."""
+FEW_WORDS_SECONDS = 0.8
+"""Nobody says that many words in less time, so there is no need to look for them earlier."""
+LATEST_SECONDS = 4.0
+"""How much of what was said last is searched for them. More would only take longer."""
 WORTH_ASKING_SECONDS = 2.0
 """A recording without words but this long was probably speech, not a cough or a door."""
 # Speech recognition also hears "Paige", "hay page" and "pay page".
 _GREETING = re.compile(
     r"^(?P<hey>(?:hey|hay|pay|hi|hello|ok|okay)[\s,]*)?(?:page|paige)\b(?P<pause>\s*[,.:!?]+)?\s*",
+    re.IGNORECASE,
+)
+_MISHEARD = 0.3
+"""How large a part of P.A.G.E's own words may be misheard and still be taken for its own."""
+_WORD = re.compile(r"[\w'\u2019]+")
+# A lone "stop" is sometimes misheard as "top" or "stock".
+_QUIET = re.compile(
+    r"(?:(?:no|ok|okay|please|page)[\s,.!]+)?"
+    r"(?:(?:s?top|stock|wait|enough|quiet|silence|shush)|hold on|be quiet|shut up|stop talking|"
+    r"that's enough)"
+    r"(?:[\s,.!]+(?:please|a (?:second|moment|minute)|it|now|stop|wait|page))*[\s.!]*",
     re.IGNORECASE,
 )
 _CODE = re.compile(r"```.*?```", re.DOTALL)
@@ -51,6 +69,56 @@ def addressed(text: str, *, alone: bool) -> str | None:
         # "Page five is missing" is a sentence, not a greeting.
         return text
     return text[match.end() :].strip()
+
+
+def wants_quiet(text: str) -> bool:
+    """Whether the owner only wants P.A.G.E to stop talking, such as "stop" or "wait a second"."""
+    return _QUIET.fullmatch(text.strip()) is not None
+
+
+def talks_over(heard: str, saying: str) -> bool:
+    """Whether what was heard while P.A.G.E said `saying` is meant to interrupt it.
+
+    That takes a few words, or its name, or a "stop". The microphone may also pick up P.A.G.E's own
+    voice, which never counts.
+    """
+    said = addressed(heard, alone=True) or ""
+    if wants_quiet(said):
+        return True
+    if said != heard:
+        return _others(heard, saying) > 0
+    return len(_words(heard)) >= FEW_WORDS and not is_echo(heard, saying)
+
+
+def is_echo(heard: str, saying: str) -> bool:
+    """Whether this is P.A.G.E's own voice, which said `saying`, and not a person.
+
+    One or two words can be the same by chance, so these are never taken for an echo.
+    """
+    count = len(_words(heard))
+    return count >= FEW_WORDS and _others(heard, saying) <= max(1, _MISHEARD * count)
+
+
+def _others(heard: str, saying: str) -> int:
+    """How many words are not from `saying`, where some are nearly the same or misheard.
+
+    Words that are the same count only next to each other: one alone can be there by chance.
+    """
+    own = _words(saying)
+    words = [_like(word, own) for word in _words(heard)]
+    same = SequenceMatcher(None, words, own, autojunk=False).get_matching_blocks()
+    return len(words) - sum(block.size for block in same if block.size > 1)
+
+
+def _words(text: str) -> list[str]:
+    # Speech recognition writes "to-day".
+    return _WORD.findall(text.lower().replace("-", ""))
+
+
+def _like(word: str, own: list[str]) -> str:
+    """The word of P.A.G.E that this one was misheard from ("cattle", "kettle"), or itself."""
+    alike = get_close_matches(word, own, 1, 0.65) if len(word) > 3 else []
+    return alike[0] if alike else word
 
 
 def for_speech(text: str, elsewhere: str) -> str:

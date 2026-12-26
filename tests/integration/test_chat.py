@@ -236,6 +236,33 @@ def test_the_same_call_twice_in_one_answer_starts_once(talk: Talk) -> None:
     assert len(talk.sessions()) == 1
 
 
+def test_an_interruption_is_answered_together_but_nothing_is_done_twice(talk: Talk) -> None:
+    start = call(("focus_start", {"task": "tea"}))
+    talk.say("go for tea", start, text("Going for tea, as you wish."))
+    assert "interrupted" not in str(talk.fake.requests)
+
+    talk.fake.brain = Script(start, text("It runs already."))
+    talk.chat.send("and nothing else please", "next", interrupts=True)
+    assert "interrupted your answer" in str(talk.fake.requests[-1]["messages"][0])
+    assert [message["content"] for message in talk.heard() if message["role"] == "user"] == [
+        "go for tea",
+        "and nothing else please",
+    ]
+    assert len(talk.sessions()) == 1
+
+    talk.say("and now", text("Quiet."))
+    assert "interrupted your answer" not in str(talk.fake.requests[-1]["messages"][0])
+
+
+def test_an_interruption_is_no_approval(talk: Talk) -> None:
+    talk.say("focus on tea for 5 minutes")
+    talk.say("get rid of it", call(("focus_delete", {"session_id": talk.sessions()[0]["id"]})))
+    talk.fake.brain = Script(text("Use the button."))
+    talk.chat.send("yes yes do it", "over", interrupts=True)
+    assert talk.chat.view().approval is None
+    assert len(talk.sessions()) == 1
+
+
 def test_a_message_sent_twice_is_taken_once(talk: Talk) -> None:
     talk.fake.brain = Script(text("Hi."))
     for _ in range(2):
