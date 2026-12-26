@@ -295,7 +295,20 @@ def test_only_what_is_meant_for_page_counts(talker: TestClient) -> None:
     assert hear(talker, "Page, system status.") == "system status."
     assert hear(talker, "Hey Paige!") == ""
     assert hear(talker, "And tomorrow?", following="true") == "And tomorrow?"
-    assert hear(talker, " ", following="true") is None
+    assert hear(talker, "  ") is None, "a short noise is nobody's business"
+
+
+@pytest.mark.parametrize(("seconds", "following"), [(3, "false"), (1, "true")])
+def test_speech_without_words_is_not_met_with_silence(
+    talker: TestClient, seconds: int, following: str
+) -> None:
+    answer = talker.post(
+        f"/api/voice/heard?rate=8000&following={following}",
+        content=b"  " * 8000 * seconds,
+        headers={"Content-Type": "audio/l16"},
+    )
+    assert (answer.status_code, answer.json()["code"]) == (400, "not_understood")
+    assert "say it again" in answer.json()["message"]
 
 
 def test_it_reads_out_the_latest_answer_and_its_own_messages(

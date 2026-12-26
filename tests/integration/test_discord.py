@@ -56,12 +56,14 @@ from page.core.runner import ToolRunner
 
 class FakeSpeech:
     def __init__(self) -> None:
-        self.next = "how much time is left"
+        self.next: str | Exception = "how much time is left"
         self.heard: list[Audio] = []
         self.spoken: list[str] = []
 
     def transcribe(self, audio: Audio) -> str:
         self.heard.append(audio)
+        if isinstance(self.next, Exception):
+            raise self.next
         return self.next
 
     def speak(self, text: str) -> Audio:
@@ -97,9 +99,10 @@ class Talk:
         self.server.sent.clear()
         return taken
 
-    async def talk(self, person: int, source: int, *, introduced: bool = False) -> None:
+    async def talk(
+        self, person: int, source: int, *, introduced: bool = False, seconds: float = 0.5
+    ) -> None:
         """Somebody speaks for a moment in the call."""
-        seconds = 0.5
         if not introduced:
             await self.server.announce(person, source)
         await asyncio.sleep(0.05)
@@ -316,6 +319,27 @@ def test_a_call_with_the_owner(tmp_path: Path, clock: FakeClock) -> None:
             await server.move(OWNER, None)
             await talk.until(lambda: BOT not in server.in_call)
             await talk.until(lambda: talk.link.channel() is None)
+
+    run(work())
+
+
+def test_speech_without_words_is_not_met_with_silence(tmp_path: Path, clock: FakeClock) -> None:
+    async def work() -> None:
+        async with connected(tmp_path, clock, room=LOUNGE) as talk:
+            server, speech = talk.server, talk.speech
+            await server.move(OWNER, LOUNGE)
+            await talk.until(lambda: speech.spoken == ["I'm listening."])
+            speech.next = ""
+            await talk.talk(OWNER, OWNER_SOUND)  # Too short: it could be a cough.
+            await talk.until(lambda: len(speech.heard) == 1)
+            await talk.talk(OWNER, OWNER_SOUND, seconds=2.5)
+            await talk.until(lambda: len(speech.spoken) == 2)
+            assert "did not catch that" in speech.spoken[1]
+            speech.next = RuntimeError("a broken model")
+            await talk.talk(OWNER, OWNER_SOUND)
+            await talk.until(lambda: len(speech.spoken) == 3)
+            assert "could not listen" in speech.spoken[2]
+            assert server.sent == []
 
     run(work())
 

@@ -20,7 +20,7 @@ import discord
 from page.adapters.discord.conversation import Answer, Conversation, run_now
 from page.adapters.discord.text import LONGEST_MESSAGE, literally
 from page.adapters.discord.voice import CallSound, ListeningClient, OwnerEar
-from page.adapters.speech.text import addressed, for_speech, split_message
+from page.adapters.speech.text import WORTH_ASKING_SECONDS, addressed, for_speech, split_message
 from page.core.chat import MAX_MESSAGE, Approval, Chat, Line, Who
 from page.core.errors import PageError
 from page.core.instant import InstantRoute
@@ -453,8 +453,15 @@ class Bot(discord.Client):
         call = self._call()
         if call is None or self._speech is None:
             return
-        with logged_action("discord.transcribe"):
-            said = await asyncio.to_thread(self._speech.transcribe, audio)
+        try:
+            with logged_action("discord.transcribe"):
+                said = await asyncio.to_thread(self._speech.transcribe, audio)
+        except Exception:
+            # `logged_action` has noted it. The owner is waiting for an answer.
+            await self._speak("Sorry, I could not listen to that. Please say it again.")
+            return
+        if not said and audio.seconds >= WORTH_ASKING_SECONDS:
+            await self._speak("Sorry, I did not catch that. Please say it again.")
         text = addressed(said, alone=self._is_alone(call)) if said else None
         if text is None:
             return

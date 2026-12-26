@@ -8,7 +8,8 @@ from typing import Any
 import numpy as np
 
 from page.adapters.speech.models import LISTENER, Voice, model_folder
-from page.adapters.speech.sound import soften
+from page.adapters.speech.pieces import joined, short_pieces
+from page.adapters.speech.sound import Samples, soften
 from page.core.ports import Audio
 
 _THREADS = 2
@@ -41,15 +42,19 @@ class LocalSpeech:
         self._speaker: Any = sherpa.OfflineTts(sherpa.OfflineTtsConfig(model=model))
 
     def transcribe(self, audio: Audio) -> str:
-        samples = np.frombuffer(audio.samples, dtype="<i2").astype(np.float32) / (_LOUDEST + 1)
+        samples = (np.frombuffer(audio.samples, "<i2") / (_LOUDEST + 1)).astype(np.float32)
         with self._lock:
-            stream = self._listener.create_stream()
-            stream.accept_waveform(
-                audio.rate,
-                np.pad(samples, (int(_QUIET_BEFORE * audio.rate), int(_QUIET_AFTER * audio.rate))),
-            )
-            self._listener.decode_stream(stream)
-            return str(stream.result.text).strip()
+            texts = [
+                self._recognise(piece, audio.rate) for piece in short_pieces(samples, audio.rate)
+            ]
+        return joined(texts)
+
+    def _recognise(self, piece: Samples, rate: int) -> str:
+        stream = self._listener.create_stream()
+        quiet = (int(_QUIET_BEFORE * rate), int(_QUIET_AFTER * rate))
+        stream.accept_waveform(rate, np.pad(piece, quiet))
+        self._listener.decode_stream(stream)
+        return str(stream.result.text).strip()
 
     def speak(self, text: str) -> Audio:
         with self._lock:

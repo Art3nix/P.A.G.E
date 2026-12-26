@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterator
 from threading import Lock
 
 from page.adapters.recognition.owner import OwnerCheck
-from page.adapters.speech.text import addressed, for_speech, spoken_pieces
+from page.adapters.speech.text import WORTH_ASKING_SECONDS, addressed, for_speech, spoken_pieces
 from page.core.chat import ChatView, Who
 from page.core.errors import PageError
 from page.core.ports import Audio, Speech
@@ -52,10 +52,17 @@ class WebVoice:
         """What was said to P.A.G.E, without its name. None if it was not meant for it.
 
         `following` means that P.A.G.E has just spoken, so that a reply needs no name. `photo` is
-        what the camera saw. Raises PageError if somebody else spoke to P.A.G.E.
+        what the camera saw. Raises PageError if somebody else spoke to P.A.G.E, or if there was
+        something to hear but no words in it.
         """
         audio = recording(samples, rate)
         text = self.wake().transcribe(audio)
+        if not text and (following or audio.seconds >= WORTH_ASKING_SECONDS):
+            raise PageError(
+                "not_understood",
+                "I heard something, but could not make out any words."
+                " If you meant me, please say it again, starting with \u201cPage\u201d.",
+            )
         said = addressed(text, alone=following) if text else None
         if said is None or self._owner is None or self._owner.is_owner(audio, photo):
             return said

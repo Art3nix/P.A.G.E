@@ -327,7 +327,8 @@ async function heard({ samples, rate }) {
     }
   } catch (error) {
     // Others may talk in the room. That must not wipe the last answer from the screen.
-    if (error.code === "not_recognised") $("asked").textContent = error.message;
+    const quietly = ["not_recognised", "not_understood"];
+    if (quietly.includes(error.code)) $("asked").textContent = error.message;
     else fail(error);
   } finally {
     hearing = false;
