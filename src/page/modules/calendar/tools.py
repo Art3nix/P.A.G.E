@@ -62,17 +62,24 @@ def add_tools(registry: Registry, service: CalendarService, editor: CalendarEdit
     add_change("calendar_add", "Add an event at a known day.", AddEvent, editor.plan_add)
     add_change(
         "calendar_fit",
-        "Find free time for something and add it there, such as two hours for the gym.",
+        "Find free time for something and add it there, such as two hours for sport.",
         FitEvent,
         editor.plan_fit,
     )
     add_change(
         "calendar_change",
-        "Move an event, or change its length, title or place.",
+        "Move, push back or reschedule an event, rename it, or change its place or length. Works"
+        " for any day: it looks the event up itself, by words from the title.",
         ChangeEvent,
         editor.plan_change,
     )
-    add_change("calendar_delete", "Delete or cancel an event.", DeleteEvent, editor.plan_delete)
+    add_change(
+        "calendar_delete",
+        "Delete or cancel an event. Works for any day: it looks the event up itself, by words from"
+        " the title.",
+        DeleteEvent,
+        editor.plan_delete,
+    )
     registry.add_job(Job("calendar_sync", service.sync_regularly, every=SYNC_EVERY))
     registry.add_section("Calendar", service.briefing)
     registry.add_signals(service.signals, {"soon": "a calendar event starts soon"})

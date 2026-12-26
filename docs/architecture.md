@@ -182,8 +182,11 @@ The model only asks. These limits are in the code, not in the instructions to th
 - It is stopped after 6 rounds, 8 tools or 2 invalid calls, and by the Stop button.
 - The page lists every tool that ran, so a claim with no tool behind it stands out. If a tool result is
   `Sourced`, such as a file search, the line also names the places it came from. If a model says that
-  it saved, set or remembered something although no tool ran, it is told so once and may try again. If it
-  insists, the answer ends with "Nothing was saved or changed just now".
+  it saved, moved or remembered something, or will do so, although no tool ran, it is told so once and may
+  try again. If it insists, the answer ends with "Nothing was saved or changed just now".
+- If the owner gives an order such as "move the dentist to Friday" and a local model only asks back, it is
+  pointed to the tool once. This counts only for tools that the owner approves, so a wrong guess does
+  nothing. If the model asks again, or has tried the tool before, the owner sees its question.
 
 The last 40 questions and answers are stored in the database, for the web page and Discord separately,
 so the conversation goes on after a restart. An exchange with anything private in it is never stored,
@@ -209,6 +212,9 @@ flowchart LR
   index[one line per module] --> request
   request -- "open_tools(part)" --> opened
 ```
+
+Ollama makes a model follow the description of a tool's input to the letter. So `shortened` must never
+allow only what the tool then refuses.
 
 Every module names its topic and a few words that point to it, with `registry.set_topic`. The request has
 a fixed size: instructions and tools come first, and the conversation gets what is left. The latest question
@@ -1084,9 +1090,9 @@ There is one on the machine that P.A.G.E runs on, and one on the laptop.
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `Toolbox` | `fitting` picks the tools for a question that fit into the given room, `everything` returns all of them, without private ones for a cloud model, and `names` lists those of one module | `Chat` |
-| `Offer` | The chosen tools and the index, and how long they are together | `Toolbox`, `Chat` |
+| `Offer` | The chosen tools and the index, how long they are together, and in `likely` the tools that the question seems to order, such as `calendar_change` for "move ..." | `Toolbox`, `Chat` |
 | `OPEN_TOOLS` | The name of the tool with which a model asks for the tools of another module. `Chat` answers it itself | `Chat` |
-| `shortened` | Makes the description of a tool's input shorter, by leaving out limits that `runner` checks anyway | This file, tests |
+| `shortened` | Makes the description of a tool's input shorter, by leaving out limits that `runner` checks anyway. A time becomes a pattern such as 17:30, because the standard format would demand seconds and a zone | This file, tests |
 
 ### `core/words.py`: comparing texts
 
@@ -2557,6 +2563,9 @@ These limits are in the code:
 - **Privacy.** A failure is kept as names from the code, never with the text of the exception. A wish from
   a private conversation never reaches an agent, until the owner approves a new wording. An agent can use
   a cloud model, and what it writes may end up in a public repository.
+- **Mistakes of a model.** For wrong tool input and empty promises, the place in the code is only where the
+  mistake was noticed. So the agent is told to compare what the model was allowed to write with what the tool
+  accepts, and which file adds the tool.
 - **The owner's own words wait.** What P.A.G.E notes after an "I cannot" is what the owner said, word for word.
   No agent gets it until the owner presses "Draft a fix" or words it differently.
 - **The agent** has four tools: find, read, replace and create, all on a copy in memory. It cannot run
@@ -2697,7 +2706,7 @@ If any of these questions gets the wrong answer, nothing is changed and the owne
 | `calendar_sync` | Reads the calendar again now | "refresh my calendar" | add |
 | `calendar_add` | Adds an event on a known day, with a time or all day | None. "Add an event" in the panel | approval |
 | `calendar_fit` | Finds the first free time that is long enough and adds the event there. The preview names up to three other free times | None. "Add an event" in the panel, without a time | approval |
-| `calendar_change` | Moves one event, or changes its length, title or place. The event is found by words from its title | None. A model fills it in | approval |
+| `calendar_change` | Moves one event, or changes its length, title or place. The event is found by words from its title. The day can be a weekday | None. A model fills it in | approval |
 | `calendar_delete` | Deletes one event, one time of a repeating event, or all of its repetitions | None. A model fills it in | approval |
 
 - **Tables:** `calendar_events` is the copy, `calendar_sources` lists the calendars and which may be
@@ -2732,6 +2741,7 @@ What it does not change:
 | `NoInput`, `ChosenDay`, `FindFree` | The inputs of the tools that read | `tools`, `service` |
 | `AddEvent`, `FitEvent`, `ChangeEvent`, `DeleteEvent` | The inputs of the tools that change something | `tools`, `changes` |
 | `ChosenEvent` | How an event is named: words from its title, and its day and time if needed | `ChangeEvent`, `DeleteEvent` |
+| `Day`, `DayName` | A date, or a day as people say it: today, tomorrow or a weekday. `CalendarService.date_of` works out the date, because small models often get it wrong. A weekday is the next one after today | The inputs, `service` |
 | `LocalTime`, `Text`, `Name` | A time on the owner's clock, and one line of text that may or may not be empty | The inputs |
 | `LONGEST_TEXT` | How long a title or place may be | This file, `ical` |
 | `Changed` | What a change did, in words | `changes` |

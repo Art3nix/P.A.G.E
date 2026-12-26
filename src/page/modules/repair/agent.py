@@ -51,6 +51,19 @@ _NOTHING_CHANGED = """\
 (From P.A.G.E.) No file has changed yet. Describing a change does not make it. Make it now with \
 replace_text or create_file, then summarise. If no change to the code can help, answer why."""
 
+_WRONG_INPUT = """\
+A model filled in this tool in a way that the check refuses. The place above only runs that \
+check, and there is nothing wrong with it. The cause is what the model was told or allowed to \
+write. Read the input model of the tool and its validators. Compare them with the description \
+and the schema that the model gets from src/page/core/toolbox.py. Ollama makes the model follow \
+that schema to the letter, the "format" of a text included, so look for input that the schema \
+demands and the check refuses. The tool is added in: {files}"""
+_EMPTY_PROMISE = """\
+A model said that something was done, but it called no tool. src/page/core/chat.py noticed that, \
+correctly. The cause is that the model did not find or understand the right tool, or that the \
+tool refused its input just before. Look at how tools are chosen and described in \
+src/page/core/toolbox.py."""
+
 
 class _Arguments(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -272,5 +285,21 @@ def _describe(issue: Issue, code: Mapping[str, str]) -> str:
     )
     return (
         f"While doing “{issue.action}”, P.A.G.E failed with {issue.code}, {issue.count} times.\n"
-        f"The text of the error is not kept, because it could be private.\n{place}\n\n{overview}"
+        "The text of the error is not kept, because it could be private.\n"
+        + "\n\n".join(filter(None, (place, _hint(issue, code), overview)))
     )
+
+
+def _hint(issue: Issue, code: Mapping[str, str]) -> str:
+    """Where to look when a model made the mistake. The place in the code misleads then."""
+    if issue.code == "empty_promise":
+        return _EMPTY_PROMISE
+    kind, _, tool = issue.action.partition(".")
+    if issue.code != "input_invalid" or kind != "tool":
+        return ""
+    files = [
+        name
+        for name, text in code.items()
+        if name.startswith("src/page/modules/") and "/tests/" not in name and f'"{tool}"' in text
+    ]
+    return _WRONG_INPUT.format(files=", ".join(files) or "not found, so search for its name")

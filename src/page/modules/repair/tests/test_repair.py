@@ -16,6 +16,7 @@ from page.core.errors import PageError
 from page.core.failures import FAILURES
 from page.core.instant import InstantRoute
 from page.core.jobs import JobRunner
+from page.core.logging import log_failure
 from page.core.modules import Modules
 from page.core.provider import Message, QuotaError, Role, Stop, ToolCall, ToolSpec
 from page.core.registry import Access, Registry, Tool
@@ -24,6 +25,7 @@ from page.modules.repair import register
 from page.modules.repair.agent import MAX_CHANGED, MAX_ROUNDS
 from page.modules.repair.models import Issue, IssueDetails, IssueList, NoInput, Outcome, Status
 from page.modules.repair.patches import changed_files, make_patch, sensitive_files
+from page.modules.repair.service import OFTEN
 from page.modules.repair.worker import CLAIM_LASTS, MAX_ATTEMPTS
 
 SHOP = "src/page/modules/shop/service.py"
@@ -381,6 +383,33 @@ def test_the_agent_gets_the_place_of_a_crash(tmp_path: Path, clock: FakeClock) -
     assert "tool.broken_run" in question.text
     assert "def crash(_: NoInput)" in question.text
     assert PRIVATE not in question.text
+    assert "filled in" not in question.text
+
+
+def test_the_agent_looks_behind_wrong_tool_input(tmp_path: Path, clock: FakeClock) -> None:
+    model = FakeModel(FIX, says("Done."))
+    shop = Workshop(tmp_path, clock, model)
+    shop.code.text["src/page/modules/broken/tools.py"] = 'add("broken_run", "Breaks.")\n'
+    shop.code.text["src/page/modules/broken/tests/test_it.py"] = 'run("broken_run")\n'
+    for _ in range(OFTEN):
+        with pytest.raises(PageError):
+            shop.runner.run("broken_run", {PRIVATE: 1})
+    shop.look()
+    shop.work()
+    question = model.asked[0][1].text
+    assert "what the model was told or allowed to write" in question
+    assert "is added in: src/page/modules/broken/tools.py\n" in question
+    assert PRIVATE not in question
+
+
+def test_the_agent_looks_behind_an_empty_promise(tmp_path: Path, clock: FakeClock) -> None:
+    model = FakeModel(FIX, says("Done."))
+    shop = Workshop(tmp_path, clock, model)
+    for _ in range(OFTEN):
+        log_failure("chat.claim", "empty_promise")
+    shop.look()
+    shop.work()
+    assert "it called no tool" in model.asked[0][1].text
 
 
 @pytest.mark.parametrize(

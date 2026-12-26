@@ -1,6 +1,6 @@
 """Changing the calendar through its tools, with an invented calendar service behind them."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -14,7 +14,7 @@ from page.core.ports import RemoteCalendar, RemoteObject
 from page.core.registry import Access
 from page.core.runner import ToolRunner
 from page.modules.calendar import register
-from page.modules.calendar.models import Changed, EventList
+from page.modules.calendar.models import Changed, DayName, EventList
 
 # Wednesday 9 January 2030, 09:00 in New York.
 NOW = datetime(2030, 1, 9, 14, tzinfo=UTC)
@@ -270,6 +270,34 @@ def test_changing_the_length_the_title_and_the_place(desk: Desk) -> None:
     assert desk.problem("change", event="dental", new_title="Dental check") == "calendar_no_change"
     assert desk.problem("change", event="dental") == "input_invalid"
     assert desk.problem("change", event="dental", new_time="08:00") == "calendar_in_the_past"
+
+
+def test_days_can_be_named(desk: Desk) -> None:
+    desk.load(DENTIST)
+    text = desk.preview("change", event="dentist", event_day="today", new_day="friday")
+    assert "To: Fri 11 Jan 15:00 to 16:00" in text
+    assert "To: Thu 10 Jan 15:00" in desk.preview("change", event="dentist", new_day="tomorrow")
+    # Today is a Wednesday, so this is the next one.
+    assert "To: Wed 16 Jan 15:00" in desk.preview("change", event="dentist", new_day="wednesday")
+    assert "Tue 15 Jan all day" in desk.preview("add", title="Trip", day="tuesday")
+    listed = desk.runner.run("calendar_day", {"day": "today"})
+    assert isinstance(listed, EventList)
+    assert [item.title for item in listed.events] == ["Dentist"]
+
+
+def test_what_was_shown_is_done_even_after_midnight(desk: Desk) -> None:
+    desk.load(event(":20300111T200000Z", ":20300111T210000Z", "Dentist"))
+    desk.preview("change", event="dentist", new_day="tomorrow")
+    desk.clock.advance(timedelta(hours=16))
+    assert "Thu 10 Jan 15:00" in desk.approve("change", event="dentist", new_day="tomorrow")
+
+
+def test_every_day_name_means_a_day_of_the_coming_week() -> None:
+    today = date(2030, 1, 9)
+    names = [name for name in DayName if name not in {DayName.TODAY, DayName.TOMORROW}]
+    days = [name.after(today) for name in names]
+    assert [f"{day:%A}".lower() for day in days] == names
+    assert sorted(days) == [today + timedelta(days=number) for number in range(1, 8)]
 
 
 def test_a_running_event_can_get_longer(desk: Desk) -> None:

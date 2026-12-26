@@ -1,7 +1,9 @@
 """Which tools a small local model gets, with all modules of P.A.G.E on."""
 
 import json
+import re
 from collections.abc import Generator
+from datetime import time
 from pathlib import Path
 
 import pytest
@@ -18,6 +20,7 @@ from page.core.registry import Guidance
 from page.core.router import Router
 from page.core.runner import ToolRunner
 from page.core.toolbox import OPEN_TOOLS, Toolbox, shortened
+from page.modules.calendar.models import ChangeEvent
 
 CHARACTERS_PER_TOKEN = 3
 """Fewer than measured with a real model (3.5), to be careful."""
@@ -74,6 +77,9 @@ def page(tmp_path: Path, clock: FakeClock) -> Generator[Everything]:
         ("dinner with Ada on Friday at seven", "calendar_add"),
         ("move the dentist to Friday", "calendar_change"),
         ("cancel the training tomorrow", "calendar_delete"),
+        ("push the team meeting back by an hour", "calendar_change"),
+        ("make lunch with Ada longer", "calendar_change"),
+        ("rename the haircut", "calendar_change"),
         ("will I need an umbrella?", "world_weather"),
         ("have someone research how tea shops make money", "projects_delegate"),
         ("where is that thought about a floating tea house", "ideas_find"),
@@ -182,6 +188,54 @@ def test_a_promise_without_a_tool_gets_a_second_try(page: Everything) -> None:
     # The reminder is gone once the tool ran, and it never becomes part of the conversation.
     assert page.fake.requests[2]["messages"][-1]["role"] == "tool"
     assert [line.text for line in view.lines[1:]] == ["Used memory_save", "Saved."]
+
+
+def test_a_promise_to_move_something_gets_a_second_try(page: Everything) -> None:
+    page.say(
+        "move the dentist to Friday",
+        text("I will move it to Friday. Please confirm."),
+        call(("calendar_change", {"event": "dentist", "new_day": "2030-01-04"})),
+        text("No calendar is connected."),
+    )
+    check = page.fake.requests[1]["messages"][-1]["content"]
+    assert "you called no tool" in check
+    assert "calendar_change" in check
+
+
+def test_a_model_can_write_a_time_that_the_calendar_takes(page: Everything) -> None:
+    # Ollama follows the schema to the letter. "format": "time" would demand seconds and a zone.
+    tools = {tool.name: tool for tool in Toolbox(page.modules).everything().tools}
+    assert all('"format": "time"' not in json.dumps(tool.parameters) for tool in tools.values())
+    properties = tools["calendar_change"].parameters["properties"]
+    assert isinstance(properties, dict)
+    pattern = str(properties["new_time"]["pattern"])  # pyright: ignore[reportUnknownArgumentType]
+    for moment, fits in (("17:30", True), ("00:00", True), ("24:00", False), ("17:30:00Z", False)):
+        assert bool(re.search(pattern, moment)) == fits
+    assert ChangeEvent.model_validate({"event": "tea", "new_time": "17:30"}).new_time == time(
+        17, 30
+    )
+
+
+def test_an_order_is_not_answered_with_a_question(page: Everything) -> None:
+    asks = text("Which dentist do you mean?")
+    change = call(("calendar_change", {"event": "dentist", "new_day": "friday"}))
+    page.say("could you move the dentist to Friday", asks, change, text("None is connected."))
+    check = page.fake.requests[1]["messages"][-1]["content"]
+    assert "Do not ask back" in check
+    assert "what the owner said: calendar_change." in check
+    # After it tried, its question has a reason.
+    view = page.say("move the dentist to Friday", change, text("Shall I add one?"))
+    assert view.lines[-1].text == "Shall I add one?"
+    # The model may insist, and the owner then sees its question.
+    view = page.say("move the dentist to Friday", asks, asks)
+    assert view.lines[-1].text == "Which dentist do you mean?"
+
+
+@pytest.mark.parametrize(
+    "message", ["I had a long day", "tell me about tea", "am I free on Friday?", "how are you"]
+)
+def test_a_talk_may_have_questions(page: Everything, message: str) -> None:
+    assert page.say(message, text("Hm. And you?")).lines[-1].text == "Hm. And you?"
 
 
 def test_a_repeated_promise_is_marked(page: Everything) -> None:
