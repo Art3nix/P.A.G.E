@@ -61,7 +61,6 @@ class _Sentence:
     decoder: Decoder = field(default_factory=Decoder)
     sound: bytearray = field(default_factory=bytearray)
     voiced: float = 0
-    announced: bool = False
 
 
 class OwnerEar:
@@ -71,12 +70,10 @@ class OwnerEar:
         self,
         owner_id: int,
         heard: Callable[[Audio], None],
-        started: Callable[[], None],
         now: Callable[[], float] = time.monotonic,
     ) -> None:
         self._owner_id = owner_id
         self._heard = heard
-        self._started = started
         self._now = now
         self._source: int | None = None
         """The number that marks the owner's packets in this call."""
@@ -117,6 +114,16 @@ class OwnerEar:
         if frame is not None:
             self._add(frame)
 
+    @property
+    def voiced(self) -> float | None:
+        """How many seconds of the current sentence have sound. None if the owner is silent."""
+        return self._sentence.voiced if self._sentence else None
+
+    def latest(self, seconds: float) -> Audio:
+        """The end of the sentence that the owner is still speaking."""
+        sound = self._sentence.sound if self._sentence else b""
+        return Audio(bytes(sound[-2 * int(seconds * _RATE) :]), _RATE)
+
     def tick(self) -> None:
         """Notice that the owner stopped speaking. Call it a few times per second."""
         sentence = self._sentence
@@ -154,9 +161,6 @@ class OwnerEar:
         sentence.sound += mono
         sentence.voiced += len(mono) / 2 / _RATE
         sentence.last = now
-        if not sentence.announced and sentence.voiced >= SHORTEST_SECONDS:
-            sentence.announced = True
-            self._started()
         if now - sentence.started >= LONGEST_SECONDS:
             self._finish(sentence)
 

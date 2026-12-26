@@ -87,6 +87,10 @@ _CHECK = """\
 tool, so it is not. The owner's message was: “{question}” If that asks you to do or to remember \
 something, call the tool for it now, without asking back: {tools}. If it does not, answer again \
 without claiming it."""
+_INTERRUPTED = """\
+The owner's last message interrupted your answer to the one before it, and may correct, complete \
+or replace that one. Answer both together. Your earlier answer was not heard to its end. What a \
+tool has already done is done: do not do it a second time."""
 _NOT_DONE = "(Nothing was saved or changed just now: no tool ran.)"
 
 type Start = Callable[[Callable[[], None]], None]
@@ -156,6 +160,8 @@ class _Turn:
     stop: Stop = field(default_factory=Stop)
     approved: ToolCall | None = None
     """The call that the owner has just approved. It runs next."""
+    interrupted: str | None = None
+    """The key of the message whose answer the owner interrupted with this one."""
     calls: deque[ToolCall] = field(default_factory=deque[ToolCall])
     rounds: int = 0
     calls_made: int = 0
@@ -237,8 +243,12 @@ class Chat:
                 can_ask_cloud=self._can_ask_cloud(),
             )
 
-    def send(self, text: str, key: str) -> None:
-        """Take a message from the owner. The same `key` is taken only once."""
+    def send(self, text: str, key: str, *, interrupts: bool = False) -> None:
+        """Take a message from the owner. The same `key` is taken only once.
+
+        `interrupts` means that the owner spoke while the answer before was read out. The model then
+        answers both messages together, but nothing that was done for the first is done again.
+        """
         text = text.strip()
         if not text or len(text) > MAX_MESSAGE:
             raise PageError("message_invalid", f"Write between 1 and {MAX_MESSAGE} characters.")
@@ -250,9 +260,10 @@ class Chat:
             if self._waiting is not None:
                 # Writing something else is not a yes.
                 self._drop_waiting()
+            interrupted = self._last_key if interrupts else None
             self._last_key = key
             self._last = None
-            turn = _Turn(key, text=text, private=self._private)
+            turn = _Turn(key, text=text, private=self._private, interrupted=interrupted)
             self._turn = turn
             self._say(Who.OWNER, text)
             self._history.append(Message(Role.OWNER, text, private=turn.private))
@@ -619,7 +630,11 @@ class Chat:
             in_use, earlier = self._context(turn, history)
             offer = self._toolbox.fitting(turn.text, earlier, in_use, turn.opened, LOCAL_TOOLS)
             limit = MAX_HISTORY
-        text = _joined(self._instructions(turn, cloud=cloud), offer.index)
+        # A cloud model does not see a private message, so it cannot answer that one too.
+        before = [item for item in history if item.role is Role.OWNER][-2:]
+        together = turn.interrupted is not None and before == self._last_questions()
+        note = _INTERRUPTED if together else ""
+        text = _joined(self._instructions(turn, cloud=cloud), offer.index, note)
         if not cloud:
             taken = len(text) + offer.size - len(offer.index)
             limit = min(limit, max(0, LOCAL_ROOM - taken))
@@ -639,6 +654,10 @@ class Chat:
             )
             messages += [turn.claim, Message(Role.OWNER, check, private=turn.private)]
         return messages, offer.tools
+
+    def _last_questions(self) -> list[Message]:
+        with self._lock:
+            return [item for item in self._history if item.role is Role.OWNER][-2:]
 
     def _context(self, turn: _Turn, history: Sequence[Message]) -> tuple[set[str], str]:
         """The modules that this conversation is about, and what the owner said before."""
@@ -758,8 +777,12 @@ class Chat:
 
 
 def _request_key(turn: _Turn, call: ToolCall) -> str:
-    """The same call twice in one turn gets the same key, so the tool does it only once."""
-    content = json.dumps([turn.key, call.name, dict(call.arguments)], sort_keys=True, default=str)
+    """The same call twice in one turn gets the same key, so the tool does it only once.
+
+    That also holds for a turn and the one that interrupted it.
+    """
+    key = turn.interrupted or turn.key
+    content = json.dumps([key, call.name, dict(call.arguments)], sort_keys=True, default=str)
     return hashlib.sha256(content.encode()).hexdigest()
 
 

@@ -2,16 +2,21 @@
 
 const LONGEST_SECONDS = 20;
 const SHORTEST_SECONDS = 0.35;
+const SHORTEST_STOP_SECONDS = 0.15; // While P.A.G.E speaks, a quick "stop" counts.
 const BEFORE_SECONDS = 0.35; // Kept from before the voice was noticed, so that no word is cut off.
 const PAUSE_SECONDS = 0.8; // This much silence ends a sentence.
 const QUIETEST_VOICE = 0.008;
 const TIMES_LOUDER = 3; // How much louder than the room a voice is.
+const FEW_WORDS_SECONDS = 0.8; // Nobody says a few words in less, so there is no need to look earlier.
+const LOOK_AGAIN_SECONDS = 0.4;
+const LATEST_SECONDS = 4; // How much of the last sound is searched for words.
 
 // Finds sentences in a stream of sound. `onSentence` gets a list of pieces for each.
 export class SentenceFinder {
   constructor(rate, onSentence) {
     this.rate = rate;
     this.onSentence = onSentence;
+    this.shortest = SHORTEST_SECONDS;
     this.room = 0.002; // How loud the room is without a voice.
     this.reset();
   }
@@ -21,6 +26,12 @@ export class SentenceFinder {
     this.sentence = null;
     this.quiet = 0;
     this.voiced = 0;
+  }
+
+  // The end of the sentence that is still being spoken.
+  latest(seconds) {
+    const all = this.sentence ?? [];
+    return all.slice(-Math.ceil((seconds * this.rate) / (all[0]?.length || 1)));
   }
 
   add(piece) {
@@ -50,7 +61,7 @@ export class SentenceFinder {
     this.reset();
     // Noise that never ends is the room, not a voice.
     if (tooLong) this.room = Math.max(this.room, loudness);
-    if (voiced >= SHORTEST_SECONDS) this.onSentence(sentence);
+    if (voiced >= this.shortest) this.onSentence(sentence);
   }
 }
 
@@ -93,12 +104,18 @@ export async function* soundFiles(reader) {
 }
 
 export class Voice {
-  // `onSentence` gets a recording. `onLevel` gets how loud P.A.G.E speaks, from 0 to 1.
-  constructor(onSentence, onLevel) {
+  // `onSentence` gets a recording. `onLevel` gets how loud P.A.G.E speaks, from 0 to 1. `interrupts`
+  // gets what was said last while P.A.G.E speaks, and answers whether that is reason to fall silent.
+  constructor(onSentence, onLevel, interrupts = async () => false) {
     this.onSentence = onSentence;
     this.onLevel = onLevel;
-    this.deaf = false; // While P.A.G.E thinks or speaks, so that it does not hear itself.
+    this.interrupts = interrupts;
+    this.deaf = false; // While P.A.G.E thinks.
     this.finish = null; // Ends what is playing.
+    this.spokeUntil = 0;
+    this.paused = false; // Somebody is talking over P.A.G.E, and may turn out to mean it.
+    this.looking = false;
+    this.lookAt = FEW_WORDS_SECONDS;
   }
 
   async start() {
@@ -109,31 +126,76 @@ export class Voice {
       audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
     });
     this.sound = new AudioContext();
+    this.speaker = new AudioContext(); // Apart from the microphone, so that it can pause alone.
     await this.sound.audioWorklet.addModule("/microphone.js");
     await this.sound.resume();
+    await this.speaker.resume();
     const rate = this.sound.sampleRate;
     this.finder = new SentenceFinder(rate, (pieces) => this.onSentence(toRecording(pieces, rate)));
     const microphone = new AudioWorkletNode(this.sound, "microphone", { numberOfOutputs: 0 });
     microphone.port.onmessage = ({ data }) => {
-      if (!this.deaf) this.finder.add(data);
+      if (this.deaf) return;
+      this.finder.shortest = this.playing ? SHORTEST_STOP_SECONDS : SHORTEST_SECONDS;
+      this.finder.add(data);
+      this.look().catch(() => {}); // Then P.A.G.E just goes on.
     };
     this.sound.createMediaStreamSource(this.stream).connect(microphone);
   }
 
   setDeaf(deaf) {
-    if (deaf && !this.deaf) this.finder?.reset();
+    if (deaf && !this.deaf) {
+      this.finder?.reset();
+      this.resume(); // The end of what was said will not come any more.
+    }
     this.deaf = deaf;
+  }
+
+  // Pauses the speech once somebody has said a few words over it. `onSentence` gets the whole
+  // sentence later, and must then call `hush` or `resume`.
+  async look() {
+    const { finder } = this;
+    if (finder.voiced < FEW_WORDS_SECONDS) this.lookAt = FEW_WORDS_SECONDS;
+    if (!this.finish || this.paused || this.looking || finder.voiced < this.lookAt) return;
+    this.lookAt = finder.voiced + LOOK_AGAIN_SECONDS;
+    this.looking = true;
+    const { finish } = this;
+    const { sentence } = finder;
+    try {
+      const said = await this.interrupts(toRecording(finder.latest(LATEST_SECONDS), finder.rate));
+      // Only if the sentence and the speech both still go on.
+      if (said && finder.sentence === sentence && this.finish === finish) this.pause();
+    } finally {
+      this.looking = false;
+    }
+  }
+
+  get playing() {
+    return this.finish !== null;
+  }
+
+  pause() {
+    this.paused = true;
+    this.speaker.suspend();
+  }
+
+  // Goes on where `pause` stopped it, so that nothing is left out.
+  resume() {
+    if (!this.paused) return;
+    this.paused = false;
+    this.speaker?.resume();
   }
 
   // Plays the sound files of an answer while they arrive, one right after the other. Ends when the
   // last is over or `hush` was called.
   async play(response) {
-    const { sound } = this;
+    this.hush(); // Never two answers at once.
+    const sound = this.speaker;
     const reader = response.body.getReader();
     const sources = [];
     let hushed = false;
+    let finish;
     const silence = new Promise((resolve) => {
-      this.finish = () => {
+      finish = this.finish = () => {
         hushed = true;
         reader.cancel().catch(() => {}); // The server then makes no more of it.
         sources.forEach((source) => source.stop());
@@ -147,7 +209,7 @@ export class Voice {
     const timer = setInterval(() => {
       meter.getFloatTimeDomainData(samples);
       const power = samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length;
-      this.onLevel(Math.min(1, Math.sqrt(power) * 5));
+      this.onLevel(this.paused ? 0 : Math.min(1, Math.sqrt(power) * 5));
     }, 50);
     const playAll = async () => {
       let end = 0; // When everything so far is over, on the clock of `sound`.
@@ -172,19 +234,23 @@ export class Voice {
     } finally {
       clearInterval(timer);
       meter.disconnect();
-      this.finish = null;
+      if (this.finish === finish) this.finish = null;
+      this.spokeUntil = performance.now();
       this.onLevel(0);
     }
   }
 
   hush() {
     this.finish?.();
+    this.finish = null;
+    this.resume();
   }
 
   stop() {
     this.hush();
     this.stream?.getTracks().forEach((track) => track.stop());
     this.sound?.close();
-    this.stream = this.sound = this.finder = undefined;
+    this.speaker?.close();
+    this.stream = this.sound = this.speaker = this.finder = undefined;
   }
 }

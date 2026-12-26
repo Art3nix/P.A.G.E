@@ -316,7 +316,8 @@ flowchart TD
 - **Approvals.** Only the owner's press of a button counts. Saying or typing "yes" does not.
 - **"Private on"** and "private off", written or spoken, do what the "Private" box does on the web page:
   cloud models are not asked. It is off again after a restart.
-- **"Stop"** ends the current answer at once. Starting to speak also silences P.A.G.E.
+- **"Stop"** ends the current answer at once. A few words said over P.A.G.E silence it too: see "How to
+  interrupt P.A.G.E".
 - **No words in what it heard?** If the owner is alone in the call and spoke for 2 seconds or more, P.A.G.E
   asks to hear it again. Shorter sounds are taken for a cough.
 - **Speech stays on this machine.** Discord itself can read every written message and answer, also
@@ -420,10 +421,48 @@ sequenceDiagram
 - **An answer is spoken sentence by sentence.** Making speech takes less than a tenth of the time that it
   lasts, so the first sentence plays while the others are still being made. Speaking starts only when the
   whole answer is written, because `Chat` may still correct a claim that something was done.
-- While it speaks, it does not listen, so that it does not hear itself. "Stop" ends the speech, and the
-  sentences that were not made yet are never made.
+- While it speaks, it still listens, but only for an interruption: see the next section. When speech ends early,
+  the sentences that were not made yet are never made. While it thinks, it does not listen.
 - Browsers allow the microphone only on the machine itself (`127.0.0.1`) or over HTTPS.
 - Its own messages are read out too while the voice is on.
+
+## How to interrupt P.A.G.E
+
+On the dashboard and in a Discord call, P.A.G.E keeps speaking until you have said a few words. The two only
+differ in who hears you: `voice.js` with `WebVoice`, or `OwnerEar` with `Bot`. The rules are the same functions in
+`adapters/speech/text.py`.
+
+```mermaid
+flowchart TD
+  sound[you make a sound while P.A.G.E speaks] --> long{0.8 seconds of voice?}
+  long -- "yes, look at the last 4 seconds" --> over{"talks_over: 3 words, its name, or a stop?"}
+  over -- not yet --> long
+  over -- yes --> pause[the voice pauses]
+  long -- no --> pauseless[it goes on speaking]
+  pause --> end1[you finish the sentence]
+  pauseless --> end1
+  end1 --> all{"talks_over: the whole sentence?"}
+  all -- "no: a cough, 'yes, yes', its own voice" --> on[it goes on where it was, nothing is left out]
+  all -- "only a stop" --> silent[silence, and no question]
+  all -- yes --> drop[the rest of the speech is dropped]
+  drop --> chat["Chat.send(interrupts=True): answers this and the message before together"]
+```
+
+- **A cough or a word or two change nothing.** They are not answered either. So a short answer such as "yes"
+  counts only once P.A.G.E is silent.
+- **"Stop", "wait a second" and similar** end the speech without a new question.
+- **Together with the message before.** The model sees both messages, its own answer and what the tools did.
+  An extra instruction tells it to answer both together and to repeat nothing. If it still makes exactly the same
+  tool call, the call has the same key as before, so tools that take a key do it only once.
+- **An interruption never approves anything.** It counts as writing something else, which drops a call that
+  waits for approval.
+- **P.A.G.E does not interrupt itself.** The browser and Discord remove the sound of the speakers from the
+  microphone. For what gets through, `is_echo` compares the words with what P.A.G.E is saying. That also holds for
+  a sentence that began during the speech and ended after it, so P.A.G.E does not answer itself.
+- **Only the owner interrupts.** Discord knows who speaks. On the dashboard the voice must be the owner's, once it
+  has been learned. Only a plain "stop" is taken from anybody.
+- **On Discord, P.A.G.E does not start to speak while you do.** If you go on after a pause while it still thinks,
+  the first answer is only written, and the spoken one covers both.
 
 ## How P.A.G.E knows its owner
 
@@ -670,6 +709,8 @@ It listens on this machine only. Reaching it from another device needs a private
 | `GET /api/dashboard` | The tiles of all modules, the names that run something, the latest messages and whether there is a voice | `Modules.tiles`, `InstantRoute.shortcuts` |
 | `POST /api/voice` | Opens the speech models | `WebVoice.wake` |
 | `POST /api/voice/heard` | Takes the recording of one sentence and returns its words, or nothing if it was not for P.A.G.E. A photo may follow the sound; `?photo=` is its size. Answers 403 if somebody else spoke | `WebVoice.hear` |
+| `POST /api/voice/heard?over=true` | The same for a sentence said while P.A.G.E spoke. Nothing means that it goes on speaking, and an empty text that it only falls silent. With `?overlapped=true` the speech ended first, and only P.A.G.E's own voice is left out | `WebVoice.hear_over`, `hear` |
+| `POST /api/voice/interrupts` | Takes the last seconds of a sentence that still goes on, and says whether P.A.G.E should pause | `WebVoice.interrupts` |
 | `GET /api/owner` | Whether the owner's voice and face are known, and how many samples a lesson takes | `OwnerCheck.known` |
 | `POST /api/owner/voice`, `/api/owner/face` | Takes one sentence or one photo of a lesson, and returns how many are left | `OwnerCheck.learn_voice`, `learn_face` |
 | `POST /api/owner/forget` | Deletes the prints | `OwnerCheck.forget` |
@@ -700,7 +741,7 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 | `connection.js` | Talks to the server. Both pages use it |
 | `dashboard.html`, `dashboard.css`, `dashboard.js` | The dashboard: its structure, look and behaviour |
 | `globe.js`, `land.js` | Draws the globe and its rings, and where there is land (from Natural Earth, which is in the public domain) |
-| `voice.js`, `microphone.js` | Finds sentences in what the microphone hears, and plays the sentences of an answer while they arrive |
+| `voice.js`, `microphone.js` | Finds sentences in what the microphone hears, plays the sentences of an answer while they arrive, and pauses them when somebody talks over them |
 | `camera.js` | Takes photos with the camera |
 | `lesson.js` | The "Know me" window, which teaches P.A.G.E the owner's voice and face |
 | `saira-*.woff2`, `saira-LICENSE.txt` | The typeface Saira Semi Condensed and its open licence |
@@ -709,7 +750,7 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `WebVoice` | `wake` opens the speech models at the first use, `hear` turns a recording into a sentence for P.A.G.E or nothing, says so if it found no words, and refuses other people than the owner, `say` turns a text into sound files, one per sentence, each made when it is asked for | `create_app` |
+| `WebVoice` | `wake` opens the speech models at the first use, `hear` turns a recording into a sentence for P.A.G.E or nothing, says so if it found no words, and refuses other people than the owner, `interrupts` and `hear_over` judge what is said while P.A.G.E speaks, `say` turns a text into sound files, one per sentence, each made when it is asked for | `create_app` |
 | `latest_answer` | What to read out after a question, also that an approval is waiting | `create_app` |
 | `LoadSpeech` | The type of the function that opens the speech models | `cli`, `create_app` |
 | `recording` | Checks that what the page sent can be sound | `WebVoice`, `create_app` |
@@ -720,7 +761,7 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `serve` | Stays connected until stopped. While the discord module is off, it waits without a connection | `cli` |
-| `Bot` | One connection: takes messages, button presses and sentences from a call, queues them, and sends answers and notices | `serve` |
+| `Bot` | One connection: takes messages, button presses and sentences from a call, queues them, and sends answers and notices. Pauses its voice when the owner talks over it, and goes on if that was nothing | `serve` |
 | `CallLink` | Lets the discord module use the bot's call from another thread. Implements `VoiceCall` | `cli`, `with_call` |
 | `is_on` | Whether the discord module is on | `serve`, `Bot` |
 | `CHANNEL` | `discord`: the name of the module, and of this channel in the outbox | This file |
@@ -731,7 +772,7 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `Conversation` | `ask`, `decide` and `stop`, on top of `Chat`. Waits for the answer and returns only new lines. Also understands "private on" and "private off" | `Bot` |
+| `Conversation` | `ask`, `decide` and `stop`, on top of `Chat`. `ask` can say that the message interrupted an answer. Waits for the answer and returns only new lines. Also understands "private on" and "private off" | `Bot` |
 | `Answer` | The new lines, which model answered, and a call that waits for approval | `Bot` |
 | `run_now` | Makes `Chat` work in the thread that calls it | `serve`, tests |
 
@@ -739,7 +780,7 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `OwnerEar` | Picks the owner's packets, decrypts them and cuts them into sentences. `event` learns which packets are the owner's, `packet` takes one, `tick` notices a pause | `Bot`, `ListeningClient` |
+| `OwnerEar` | Picks the owner's packets, decrypts them and cuts them into sentences. `event` learns which packets are the owner's, `packet` takes one, `tick` notices a pause. `voiced` and `latest` show a sentence that is not over yet | `Bot`, `ListeningClient` |
 | `ListeningClient` | discord.py's voice connection, which also passes on what it receives. `listen` starts taking sound, and `has_keys` tells whether the end-to-end keys are agreed | `Bot` |
 | `CallSound` | Turns P.A.G.E's voice into the format of a call | `Bot` |
 | `Keys`, `EndToEnd` | The two keys that open a packet right now | `OwnerEar`, `ListeningClient` |
@@ -767,6 +808,11 @@ and `page.js` the behaviour. `page.js` loads the panel of each module and gives 
 | `addressed` | Decides whether a sentence was meant for P.A.G.E, and removes its name | `Bot`, `WebVoice` |
 | `for_speech` | Leaves out what sounds bad, puts pauses between lines, and shortens long answers | `Bot`, `WebVoice` |
 | `spoken_pieces` | Cuts what `for_speech` returned into sentences, so that the first can be heard at once | `WebVoice` |
+| `talks_over` | Whether what was heard while P.A.G.E spoke should interrupt it | `Bot`, `WebVoice` |
+| `is_echo` | Whether what was heard is only P.A.G.E's own voice, also if some words were misheard | `Bot`, `WebVoice`, `talks_over` |
+| `wants_quiet` | Whether a sentence only asks for silence, such as "stop" | `Bot`, `WebVoice`, `talks_over` |
+| `FEW_WORDS` | How many words interrupt P.A.G.E: 3 | This file |
+| `FEW_WORDS_SECONDS`, `LATEST_SECONDS` | After how much voice P.A.G.E looks for them, and in how much of the last sound. `voice.js` has the same numbers | `Bot` |
 | `split_message` | Cuts long text into several pieces | `Bot`, this file |
 | `LONGEST_SPOKEN` | How much of an answer is read out, in characters | This file |
 | `WORTH_ASKING_SECONDS` | How long a recording without words has to be before P.A.G.E asks to hear it again | `Bot`, `WebVoice` |
@@ -1085,7 +1131,7 @@ There is one on the machine that P.A.G.E runs on, and one on the laptop.
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `Chat` | `send` takes a message and tries the instant route, then the models that the router lists. A slow tool runs in the background even without a model. `view` shows where things stand, `decide` answers an approval, `set_private` keeps what follows local, `ask_cloud` puts the last question to a cloud model too, `stop` and `clear` do what they say | `web`, `cli` |
+| `Chat` | `send` takes a message and tries the instant route, then the models that the router lists. With `interrupts`, the model answers it together with the message before. A slow tool runs in the background even without a model. `view` shows where things stand, `decide` answers an approval, `set_private` keeps what follows local, `ask_cloud` puts the last question to a cloud model too, `stop` and `clear` do what they say | `web`, `cli` |
 | `Transcript` | The interface of what keeps the conversation | `Chat`; implemented by `StoredTranscript` |
 | `ChatView`, `Line`, `Who` | What the page shows: lines by the owner, the assistant, a tool or a problem | `web`, `cli` |
 | `Approval` | A call that waits for the owner, with its exact effect | `ChatView` |

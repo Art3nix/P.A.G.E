@@ -130,6 +130,7 @@ class _Switch(_Body):
 class _Say(_Body):
     text: str = Field(max_length=MAX_MESSAGE)
     key: str = Field(min_length=1, max_length=100)
+    interrupts: bool = False
 
 
 class _Choice(_Body):
@@ -253,9 +254,27 @@ def create_app(
             raise PageError("request_invalid", "The page sent something unexpected.")
         samples, photo = body[: len(body) - size], body[len(body) - size :]
         following = request.query_params.get("following") == "true"
+        over = request.query_params.get("over") == "true"
+        overlapped = request.query_params.get("overlapped") == "true"
 
         def work() -> object:
-            return {"said": voice.hear(samples, rate, following=following, photo=photo)}
+            if over:
+                return {"said": voice.hear_over(samples, rate, photo=photo)}
+            said = voice.hear(
+                samples, rate, following=following, overlapped=overlapped, photo=photo
+            )
+            return {"said": said}
+
+        return await _answer(work, VOICE_LIMIT_SECONDS)
+
+    async def interrupts(request: Request) -> Response:
+        """Whether the sound of the last seconds is reason enough for P.A.G.E to stop speaking."""
+        _expect(request, RECORDING)
+        rate = _number(request, "rate")
+        samples = await _body(request, LARGEST_RECORDING)
+
+        def work() -> object:
+            return {"interrupts": voice.interrupts(samples, rate)}
 
         return await _answer(work, VOICE_LIMIT_SECONDS)
 
@@ -349,7 +368,7 @@ def create_app(
 
         def work() -> object:
             modules.refresh()
-            chat.send(body.text, body.key)
+            chat.send(body.text, body.key, interrupts=body.interrupts)
             return asdict(chat.view())
 
         return await _answer(work)
@@ -489,6 +508,7 @@ def create_app(
             route("/api/dashboard", dashboard, "GET"),
             route("/api/voice", wake_voice, "POST"),
             route("/api/voice/heard", hear, "POST"),
+            route("/api/voice/interrupts", interrupts, "POST"),
             route("/api/voice/speech", speak, "GET"),
             route("/api/owner", knows, "GET"),
             route("/api/owner/voice", learn_voice, "POST"),
