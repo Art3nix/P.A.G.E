@@ -3,7 +3,14 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from page.core.clock import SystemClock, from_local, from_storage, to_local, to_storage
+from page.core.clock import (
+    SystemClock,
+    from_local,
+    from_storage,
+    in_local_time,
+    to_local,
+    to_storage,
+)
 
 BERLIN = ZoneInfo("Europe/Berlin")  # clocks change on 31 March and 27 October 2030
 
@@ -53,3 +60,11 @@ def test_repeated_wall_time_uses_fold() -> None:
     first = from_local(datetime(2030, 10, 27, 2, 30), BERLIN)  # noqa: DTZ001
     second = from_local(datetime(2030, 10, 27, 2, 30, fold=1), BERLIN)  # noqa: DTZ001
     assert (first.hour, second.hour) == (0, 1)
+
+
+def test_times_in_a_result_become_local() -> None:
+    result = '{"at":"2030-07-01T10:00:00Z","seen":"2030-01-01T23:30:00.5Z","text":"at 10:00Z"}'
+    assert in_local_time(result, BERLIN) == (
+        '{"at":"Mon 2030-07-01 12:00","seen":"Wed 2030-01-02 00:30","text":"at 10:00Z"}'
+    )
+    assert in_local_time('"2030-99-01T10:00:00Z"', BERLIN) == '"2030-99-01T10:00:00Z"'

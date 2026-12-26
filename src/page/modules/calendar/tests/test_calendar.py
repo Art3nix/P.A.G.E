@@ -100,7 +100,7 @@ def test_today_shows_events_in_the_owners_time(calendar: Calendar) -> None:
     )
     today = calendar.show()
     assert today.period == "Wed 9 Jan"
-    assert today.note == "As of Wed 9 Jan 09:00."
+    assert today.note == ""
     assert calendar.lines() == [
         "all day|Birthday",
         "11:00 to 12:00|Call",
@@ -280,7 +280,7 @@ def test_a_failed_sync_keeps_the_old_copy_and_says_so(calendar: Calendar) -> Non
     assert calendar.show().note == "As of Wed 9 Jan 09:00. The last update failed: It is down."
     calendar.provider.problem = None
     calendar.load()
-    assert calendar.show().note == "As of Wed 9 Jan 11:00."
+    assert calendar.show().note == ""
 
 
 def test_a_calendar_that_is_refused_is_named(calendar: Calendar) -> None:
@@ -374,10 +374,9 @@ def test_typed_answers(calendar: Calendar) -> None:
     def say(sentence: str) -> list[str]:
         return calendar.instant.answer(sentence).text.split("\n")
 
-    as_of = "As of Wed 9 Jan 09:00."
-    assert say("what do I have today") == ["Wed 9 Jan:", "11:00 to 22:00: Workshop", as_of]
-    assert say("what's on tomorrow") == ["Thu 10 Jan:", "No events.", as_of]
-    assert say("what's my next event") == ["Next: Wed 9 Jan 11:00 to 22:00: Workshop", as_of]
+    assert say("what do I have today") == ["Wed 9 Jan:", "11:00 to 22:00: Workshop"]
+    assert say("what's on tomorrow") == ["Thu 10 Jan:", "No events."]
+    assert say("what's my next event") == ["Next: Wed 9 Jan 11:00 to 22:00: Workshop"]
     assert say("when do I have 2 free hours")[:2] == [
         "Free time:",
         "Wed 9 Jan 09:00 to 11:00 (2 h)",

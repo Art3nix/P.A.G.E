@@ -113,4 +113,4 @@ class AdvisorService:
             f"- {memory.kind.value}: {memory.text}" for memory in self._memories.all()
         )[-_LONGEST_MEMORY:]
         about = f"What you may remember about the owner:\n{known}" if known else ""
-        return Guidance(f"{_HOW}\n\n{about}".strip(), private=True)
+        return Guidance(f"{_HOW}\n\n{about}".strip(), private=True, conversation=True)

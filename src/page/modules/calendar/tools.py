@@ -145,7 +145,7 @@ def _events(result: EventList) -> str:
 def _next(result: NextEvent) -> str:
     lines = [f"Now: {describe(event)}" for event in result.now]
     lines.append(f"Next: {describe(result.next)}" if result.next else "Nothing else is planned.")
-    return "\n".join([*lines, result.note])
+    return "\n".join(filter(None, [*lines, result.note]))
 
 
 def _free(result: FreeTime) -> str:
@@ -158,4 +158,4 @@ def _free(result: FreeTime) -> str:
 
 def _answer(title: str, lines: list[str], not_shown: int, note: str) -> str:
     more = [f"And {not_shown} more."] if not_shown else []
-    return "\n".join([f"{title}:", *lines, *more, note])
+    return "\n".join(filter(None, [f"{title}:", *lines, *more, note]))

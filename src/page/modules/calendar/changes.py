@@ -430,7 +430,7 @@ class CalendarEditor:
     def _text(self, parts: Sequence[str]) -> str:
         """The preview, with a warning if the copy behind it may be out of date."""
         status = self._calendar.require_copy()
-        warning = self._calendar.note(status) if self._calendar.is_doubtful(status) else ""
+        warning = self._calendar.note(status)
         return " ".join(part for part in [*parts, warning] if part)
 
 

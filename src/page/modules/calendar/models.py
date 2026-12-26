@@ -242,7 +242,7 @@ class EventView(BaseModel):
 
 class EventList(BaseModel):
     note: str
-    """How fresh this is, and what may be missing."""
+    """How old this is and what may be missing, or "" if it is up to date."""
     period: str
     events: list[EventView]
     not_shown: int

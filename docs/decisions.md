@@ -215,6 +215,12 @@ These replace the remaining phases of the build guide.
 - **A cloud model still gets all tools.** It has room, and opening a module would cost a request.
 - **Models get the owner's local time.** This tells a cloud service the offset from UTC, which it could guess
   from when requests arrive. The name of the time zone still stays here.
+- **Answers are kept short in code too.** The instructions ask for it, but a small model still ended answers with
+  offers and notes about the time in a test. Patterns take these off, except in brainstorming and advisor talks.
+- **A request is its own permission.** P.A.G.E does not ask in words whether it should go on. The approval button
+  stays for everything that needed it before.
+- **Only local times reach a model,** because it showed UTC to the owner. The voice says times in the 12-hour
+  form, since "10 PM" is clearer to hear than "22 hundred".
 - **A promise without a tool is checked in code,** with a pattern, because a small model said "I'll keep that
   in mind" and saved nothing.
 - **Agents may use 10 requests of the strong cloud model a day** until its real limit is known, then half of it.
