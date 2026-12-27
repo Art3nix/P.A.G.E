@@ -229,6 +229,24 @@ class Modules:
                     found.append(tile)
         return found
 
+    def waiting(self) -> list[Row]:
+        """What waits for the owner: modules that do not work, and what the others report."""
+        found = [
+            Row(f"{module.name.capitalize()} does not work", module.error.message, urgent=True)
+            for module in self._all
+            if module.state is State.FAILED and module.error is not None
+        ]
+        for registry in self.active:
+            for function in registry.waiting:
+                try:
+                    found += function()
+                except Exception as error:
+                    log_failure("module.waiting", type(error).__name__)
+                    found.append(
+                        Row(f"What {registry.module} has for you could not be read.", urgent=True)
+                    )
+        return found
+
     def signals(self) -> list[Signal]:
         """What the working modules noticed. Keys get the module's name, so they cannot clash."""
         found: list[Signal] = []

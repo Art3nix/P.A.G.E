@@ -265,7 +265,10 @@ $("private").addEventListener("change", (event) => {
 
 function decide(approved) {
   awaited = true;
-  call("/api/chat/approval", { id: $("gate").dataset.id, approved }).then(showChat).catch((error) => {
+  call("/api/chat/approval", { id: $("gate").dataset.id, approved }).then((chat) => {
+    showChat(chat);
+    loadTiles().catch(fail);
+  }).catch((error) => {
     awaited = false;
     fail(error);
     loadChat().catch(fail);

@@ -75,6 +75,7 @@ whether the text is still true, so reread the parts you touched.
   preview said is carried out.
 - Agents may read public web pages, only ones that a search found or the task names, and only through
   `Fetcher`, which refuses private addresses. Their one result is a draft.
+- Agents follow playbooks, so the owner approves every word of one. Files and web pages stay material.
 - P.A.G.E starts only programs from the owner's `actions.json`. No tool may add to it or change it, and a
   model chooses a name, never arguments.
 - P.A.G.E reads only folders that the owner added with `page files add`. No tool may add one, and cloud models

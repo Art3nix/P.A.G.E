@@ -264,6 +264,7 @@ class Registry:
         default_factory=list[Callable[[str, bool], None]]
     )
     tiles: list[Callable[[], Tile]] = field(default_factory=list[Callable[[], Tile]])
+    waiting: list[Callable[[], list[Row]]] = field(default_factory=list[Callable[[], list[Row]]])
     signals: list[Callable[[], list[Signal]]] = field(
         default_factory=list[Callable[[], list[Signal]]]
     )
@@ -334,6 +335,13 @@ class Registry:
     def add_tile(self, function: Callable[[], Tile]) -> None:
         """Show facts on the dashboard. `function` is asked every few seconds, so be quick."""
         self.tiles.append(function)
+
+    def add_waiting(self, function: Callable[[], list[Row]]) -> None:
+        """List what waits for a decision of the owner, for the "Needs you" card of the dashboard.
+
+        Like a tile, it is asked every few seconds.
+        """
+        self.waiting.append(function)
 
     def add_signals(
         self, function: Callable[[], list[Signal]], events: Mapping[str, str] | None = None

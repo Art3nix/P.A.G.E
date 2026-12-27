@@ -7,6 +7,7 @@ from page.modules.projects.models import (
     ArchiveProject,
     ChosenFile,
     ChosenGoal,
+    ChosenPlaybook,
     ChosenProject,
     ChosenRole,
     ChosenTask,
@@ -16,6 +17,8 @@ from page.modules.projects.models import (
     GoalStatus,
     GoalView,
     NoInput,
+    Playbook,
+    PlaybookList,
     ProjectDetails,
     ProjectList,
     Pursue,
@@ -24,6 +27,7 @@ from page.modules.projects.models import (
     ReplaceFile,
     RoleList,
     SaveFile,
+    SavePlaybook,
     TaskKind,
     TaskList,
     TaskStatus,
@@ -38,6 +42,7 @@ def add_tools(registry: Registry, service: ProjectService) -> None:
     _add_project_tools(registry, service)
     _add_file_tools(registry, service)
     _add_agent_tools(registry, service)
+    _add_playbook_tools(registry, service)
     _add_phrases(registry)
 
 
@@ -224,6 +229,47 @@ def _add_agent_tools(registry: Registry, service: ProjectService) -> None:
     )
 
 
+def _add_playbook_tools(registry: Registry, service: ProjectService) -> None:
+    registry.add_tool(
+        Tool(
+            "projects_playbooks",
+            "List the playbooks: how the owner wants agents to do a kind of work.",
+            Access.READ,
+            NoInput,
+            service.playbooks,
+        )
+    )
+    registry.add_tool(
+        Tool(
+            "projects_read_playbook",
+            "Read one playbook.",
+            Access.READ,
+            ChosenPlaybook,
+            service.read_playbook,
+        )
+    )
+    registry.add_tool(
+        Tool(
+            "projects_save_playbook",
+            "Write down how agents should do a kind of work from now on, or replace that text.",
+            Access.NEEDS_APPROVAL,
+            SavePlaybook,
+            service.save_playbook,
+            service.describe_save_playbook,
+        )
+    )
+    registry.add_tool(
+        Tool(
+            "projects_delete_playbook",
+            "Delete a playbook.",
+            Access.NEEDS_APPROVAL,
+            ChosenPlaybook,
+            service.delete_playbook,
+            service.describe_delete_playbook,
+        )
+    )
+
+
 def _add_phrases(registry: Registry) -> None:
     """Only for looking. A sentence that starts something needs a model to be understood."""
     registry.add_phrase(
@@ -278,6 +324,35 @@ def _add_phrases(registry: Registry) -> None:
             "which roles are there",
         )
     )
+    registry.add_phrase(
+        Phrase(
+            "projects_playbooks",
+            (
+                "(list|show) [me] [all|my|the] playbooks",
+                "(what|which) playbooks (are there|do I have)",
+            ),
+            _playbooks,
+            "show my playbooks",
+        )
+    )
+    registry.add_phrase(
+        Phrase(
+            "projects_read_playbook",
+            ("(show|open|read) [me] [the|my] playbook {playbook}",),
+            _playbook,
+            "show playbook business plan",
+            {"playbook": Text()},
+        )
+    )
+
+
+def _playbooks(found: PlaybookList) -> str:
+    lines = [f"- {item.name}: for {item.purpose}" for item in found.playbooks]
+    return "\n".join(lines) or "There are no playbooks yet."
+
+
+def _playbook(found: Playbook) -> str:
+    return f"{found.name}, for {found.purpose}:\n{found.text}"
 
 
 def _delegated(task: TaskView) -> str:

@@ -244,6 +244,21 @@ def test_a_goal_is_added_once_and_only_a_few(office: Office) -> None:
         )
 
 
+def test_a_step_follows_the_playbook_of_its_own_work(office: Office) -> None:
+    for name in ("research", "shop opening"):
+        playbook = {"playbook": name, "purpose": name, "text": f"The way of {name}."}
+        office.runner.run("projects_save_playbook", playbook, approved=True)
+    office.model.answers = [
+        plan(step("researcher", "Do research on tea prices")),
+        document("Prices"),
+    ]
+    office.pursue("Plan the shop opening")
+    office.work(2)
+    task = office.model.asked[1][1].text
+    assert "The way of research." in task
+    assert "The way of shop opening." not in task
+
+
 def test_sentences(office: Office) -> None:
     def say(sentence: str) -> str:
         return office.instant.answer(sentence).text

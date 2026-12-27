@@ -176,6 +176,9 @@ def test_an_approval_in_the_chat(tmp_path: Path, clock: FakeClock) -> None:
         while (chat := owner.get("/api/chat").json())["busy"]:
             time.sleep(0.01)
         assert "tea" in chat["approval"]["effect"]
+        [card, *_] = owner.get("/api/dashboard").json()["tiles"]
+        assert (card["title"], card["rows"][0]["text"]) == ("Needs you", "An approval")
+        assert "tea" in card["rows"][0]["detail"]
         decision = {"id": chat["approval"]["id"], "approved": True}
         assert owner.post("/api/chat/approval", json=decision).is_success
         while (chat := owner.get("/api/chat").json())["busy"]:
@@ -244,6 +247,16 @@ def test_the_dashboard_shows_modules_and_names_that_do_something(owner: TestClie
     button = tiles["To do"]["rows"][0]["button"]
     owner.post(f"/api/tools/{button['tool']}", json={"input": button["input"]})
     assert "To do" not in {tile["title"] for tile in owner.get("/api/dashboard").json()["tiles"]}
+
+
+def test_one_card_lists_what_needs_the_owner(owner: TestClient) -> None:
+    def waiting() -> list[str]:
+        first = owner.get("/api/dashboard").json()["tiles"][0]
+        return [row["text"] for row in first["rows"]] if first["title"] == "Needs you" else []
+
+    assert waiting() == ["Broken does not work"]
+    owner.post("/api/modules/broken", json={"on": False})
+    assert waiting() == []
 
 
 # Voice

@@ -11,6 +11,7 @@ LONGEST_FILE = 40_000
 LONGEST_INSTRUCTIONS = 4000
 LONGEST_FILE_NAME = 120
 LONGEST_GOAL = 2000
+LONGEST_PLAYBOOK = 4000
 DEFAULT_ROLE = "analyst"
 _SEGMENT = re.compile(r"\w([\w .,()&+'-]*[\w)])?")
 
@@ -64,6 +65,17 @@ type _Role = Annotated[
         max_length=40,
         pattern=r"^[^\W\d_][\w &'/-]*$",
     ),
+]
+type _Playbook = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        to_lower=True,
+        min_length=3,
+        max_length=60,
+        pattern=r"^[^\W_][\w ,&'/-]*$",
+    ),
+    Field(description="What the work is called, such as 'business plan'."),
 ]
 type _RoleText = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=10, max_length=1500)
@@ -187,6 +199,32 @@ class AddRole(_Request):
 
 class ChosenRole(_Request):
     role: _Role
+
+
+class ChosenPlaybook(_Request):
+    playbook: _Playbook
+
+
+class SavePlaybook(ChosenPlaybook):
+    purpose: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=3, max_length=150)
+    ] = Field(description="For which work it is, such as 'business plans and offers'.")
+    text: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=10, max_length=LONGEST_PLAYBOOK)
+    ] = Field(description="How the owner wants it done, step by step, in their own words.")
+    private: _Private = False
+
+
+class Playbook(BaseModel):
+    """How the owner wants a kind of work done."""
+
+    name: str
+    purpose: str
+    text: str
+
+
+class PlaybookList(BaseModel):
+    playbooks: list[Playbook]
 
 
 class Role(BaseModel):

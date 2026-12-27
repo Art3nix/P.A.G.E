@@ -313,6 +313,24 @@ Tried with the real `qwen3:4b-instruct` and an invented calendar.
   check that noticed them. An agent once concluded from it that no change to the code could help, while the
   tool demanded a form of time that it then refused.
 
+### Ideas from FounderOS
+
+Only ideas were taken from that project, no code.
+
+- **A playbook is text that agents follow, so it needs approval.** Everything else that an agent reads is
+  only material. A role was not enough: it says who does the work, not how the owner wants it.
+- **The playbook that a task names is handed over by code, alone.** In a test with `qwen3:4b-instruct`, an agent
+  that also saw the others opened a wrong one and followed that. Only if no name fits does the agent choose.
+- **A changed fact replaces the old one without approval,** because nothing is lost: the old one is kept, and
+  undo brings it back.
+- **Code notices similar facts, the model decides.** Asked by the instructions alone, a small model would not
+  look for older facts. An error with the number of the old fact makes it choose.
+- **A new topic no longer needs a description from the model.** The small model forgot it, and got the error only
+  after the owner had approved the fact. Now the topic's name fills in.
+- **The source of a fact is the owner's own message,** added by the chat. A source that a model writes could
+  be invented.
+- **One card for all that waits.** Drafts and fixes are no longer repeated on their modules' tiles.
+
 ## Findings for later phases (checked December 2026)
 
 - **MCP Python SDK:** version 2 is current. `FastMCP` is now `MCPServer`, and older examples fail.

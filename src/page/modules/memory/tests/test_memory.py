@@ -13,6 +13,7 @@ from page.core.config import Settings
 from page.core.errors import PageError
 from page.core.instant import InstantRoute
 from page.core.modules import Modules, installed
+from page.core.provider import Message, Role, ToolCall
 from page.core.router import Router
 from page.core.runner import ApprovalRequiredError, ToolRunner
 from page.core.transcript import StoredTranscript
@@ -79,9 +80,9 @@ def test_reading_and_searching_a_topic(desk: Desk) -> None:
         desk.run("read", topic="music")
 
 
-def test_a_new_topic_needs_its_line_in_the_index(desk: Desk) -> None:
-    with pytest.raises(PageError, match="new topic"):
-        desk.save("food", "Likes waffles.", look="")
+def test_a_new_topic_gets_a_line_in_the_index_even_if_the_model_forgets_it(desk: Desk) -> None:
+    desk.save("food", "Likes waffles.", look="")
+    assert desk.run("index").topics[0].description == "anything about food"
 
 
 @pytest.mark.parametrize("text", ["My salary is low.", "Takes medication.", "The sister is Ada."])
@@ -139,6 +140,87 @@ def test_undo(desk: Desk, clock: FakeClock) -> None:
     assert "waffles" in desk.recall("waffles")
 
 
+def test_a_new_fact_replaces_the_one_that_is_no_longer_true(desk: Desk, clock: FakeClock) -> None:
+    old = desk.save("devices", "Works on a red laptop.")
+    clock.advance(timedelta(days=30))
+    with pytest.raises(PageError, match=f"replaces={old.id}"):
+        desk.save("devices", "Works on a blue laptop.")
+    change = {"replaces": old.id, "request_key": "a"}
+    new = desk.save("devices", "Works on a blue laptop.", **change)
+    assert desk.save("devices", "Works on a blue laptop.", **change) == new
+    assert [fact.text for fact in desk.run("read", topic="devices").facts] == [new.text]
+    assert "red" not in desk.recall("Which laptop?")
+    assert f"(fact {new.id})" in desk.recall("Which laptop?")
+    [tile] = desk.modules.tiles()
+    assert tile.rows[0].detail == "devices, instead of: Works on a red laptop."
+    desk.instant.answer("forget that")
+    assert [fact.text for fact in desk.run("read", topic="devices").facts] == [old.text]
+
+
+def test_two_similar_facts_can_both_be_true(desk: Desk) -> None:
+    desk.save("devices", "Has a red laptop.")
+    desk.save("devices", "Has a blue laptop.", replaces=0)
+    desk.save("devices", "has a red laptop")
+    assert len(desk.run("read", topic="devices").facts) == 2
+
+
+def test_only_a_current_fact_of_the_same_topic_can_be_replaced(desk: Desk) -> None:
+    food = desk.save("food", "Likes waffles.")
+    desk.run("save_personal", approved=True, topic="food", text="Secretly eats olives.")
+    for wrong in (99, food.id + 1):  # A private fact must not show, not even that it is there.
+        with pytest.raises(PageError, match=f"no fact {wrong}"):
+            desk.save("food", "Eats no olives.", replaces=wrong)
+    with pytest.raises(PageError, match="about food"):
+        desk.save("travel", "Likes trains.", replaces=food.id)
+    with pytest.raises(ApprovalRequiredError, match="It replaces “Likes waffles"):
+        desk.run("save_personal", topic="food", text="Allergic to waffles.", replaces=food.id)
+
+
+def test_forgetting_a_fact_also_forgets_what_it_replaced(desk: Desk) -> None:
+    old = desk.save("food", "Likes waffles.")
+    new = desk.save("food", "Dislikes waffles.", replaces=old.id)
+    with pytest.raises(ApprovalRequiredError, match="before goes with it"):
+        desk.run("forget", fact_id=new.id)
+    desk.run("forget", approved=True, fact_id=new.id)
+    with desk.modules.database.read() as connection:
+        assert connection.execute("SELECT count(*) FROM memory_facts").fetchone()[0] == 0
+
+
+def test_how_do_you_know_that(desk: Desk, clock: FakeClock) -> None:
+    old = desk.save("food", "Likes waffles.", said="Waffles are great")
+    clock.advance(timedelta(days=30))
+    desk.save("food", "Is tired of waffles.", replaces=old.id, said="No more waffles for me")
+    text = desk.instant.answer("how do you know I like waffles?").text
+    assert "Is tired of waffles." in text
+    assert "“No more waffles for me”" in text
+    assert "Before, from" in text
+    assert text.endswith("Likes waffles.")
+    assert desk.instant.answer("when did I tell you about olives").text == (
+        "I remember nothing about that."
+    )
+
+
+def test_private_words_are_not_kept_as_a_source(desk: Desk) -> None:
+    desk.save("food", "Likes waffles.", said="My doctor hates it, but I like waffles")
+    secret = {"topic": "food", "text": "Secretly eats olives.", "said": "I eat olives at night"}
+    desk.run("save_personal", approved=True, **secret)
+    assert [item.said for item in desk.run("origin", words="waffles olives").origins] == [
+        None,
+        None,
+    ]
+
+
+def test_the_chat_adds_the_words_of_the_owner_itself(desk: Desk) -> None:
+    router = Router(desk.modules.database, desk.modules.clock, desk.local)
+    chat = Chat(desk.modules, desk.runner, desk.instant, router, start=lambda work: work())
+    fact = {"topic": "food", "text": "Likes waffles.", "when_to_look": "meals", "said": "Invented"}
+    call = Message(Role.MODEL, "", (ToolCall("memory_save", fact),))
+    desk.local.replies = [call, Message(Role.MODEL, "Noted.")]
+    chat.send("Remember that I like waffles", "1")
+    [origin] = desk.run("origin", words="waffles").origins
+    assert origin.said == "Remember that I like waffles"
+
+
 def test_undoing_the_only_fact_of_a_topic_empties_the_index(desk: Desk) -> None:
     desk.save("food", "Likes waffles.")
     assert desk.instant.answer("forget that").text == "Forgotten: Likes waffles."
@@ -161,7 +243,7 @@ def test_the_index_cannot_grow_without_end(desk: Desk) -> None:
         desk.save(f"topic {number}", "Something.")
     with pytest.raises(PageError, match="40 topics"):
         desk.save("one more", "Something.")
-    desk.save("topic 1", "Something else.")
+    desk.save("topic 1", "Another one.")
 
 
 def test_export_as_files(desk: Desk, tmp_path: Path) -> None:

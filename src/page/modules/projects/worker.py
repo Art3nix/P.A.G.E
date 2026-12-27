@@ -21,11 +21,12 @@ from page.core.errors import PageError
 from page.core.logging import log_failure, logged_action
 from page.core.ports import Clock, Notifier, WebReader
 from page.core.provider import ModelProvider, Stop
-from page.modules.projects.agents import BUILT_IN_ROLES, run_agent
+from page.modules.projects.agents import BUILT_IN_ROLES, fitting_playbook, run_agent
 from page.modules.projects.models import (
     Goal,
     GoalStatus,
     GoalTask,
+    Playbook,
     Project,
     ProjectFile,
     Role,
@@ -76,6 +77,8 @@ class Tasks(Protocol):
     def files(self, project_id: int) -> list[ProjectFile]: ...
 
     def roles(self) -> list[Role]: ...
+
+    def playbooks(self) -> list[Playbook]: ...
 
     def open_goals(self) -> list[Goal]: ...
 
@@ -182,6 +185,9 @@ class AgentWorker:
             if goal is not None and task.kind is not TaskKind.WRITE:
                 self._lead(goal, task, worker, project, files, today, model, watch)
             else:
+                playbooks = self._tasks.playbooks()
+                # A step also names the goal of the whole team, which is not its own work.
+                work = task.instructions if goal is None else task.instructions.split("\n\n")[0]
                 text = run_agent(
                     self._role(task.agent),
                     task.instructions,
@@ -194,6 +200,8 @@ class AgentWorker:
                     self._web,
                     # The words of a step come from a model, so its links are not the owner's.
                     None if goal is None else goal.text,
+                    playbooks,
+                    fitting_playbook(work, playbooks),
                 )
         if watch.timed_out:
             raise PageError("agent_slow", "The agent took too long and was stopped.")

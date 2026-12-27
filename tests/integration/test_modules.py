@@ -247,6 +247,7 @@ def test_what_modules_offer_the_dashboard_and_the_chat_fails_alone(load: Load) -
         )
         registry.add_tile(lambda: Tile("Good", [Row("Fine")]))
         registry.add_tile(lambda: Tile("Empty", []))
+        registry.add_waiting(lambda: [Row("A draft")])
         registry.add_signals(lambda: [Signal("a", "Ice.")])
         registry.add_recall(lambda question, private: f"{question} {private}")
         registry.add_shortcuts(
@@ -268,7 +269,11 @@ def test_what_modules_offer_the_dashboard_and_the_chat_fails_alone(load: Load) -
         def recall(question: str, private: bool) -> str:
             raise RuntimeError(f"{question} {private}")
 
+        def waiting() -> list[Row]:
+            raise RuntimeError("private text")
+
         registry.add_tile(tile)
+        registry.add_waiting(waiting)
         registry.add_signals(crash)
         registry.add_recall(recall)
 
@@ -278,6 +283,10 @@ def test_what_modules_offer_the_dashboard_and_the_chat_fails_alone(load: Load) -
     assert [(tile.title, tile.rows[0].text) for tile in modules.tiles()] == [
         ("Bad", "This could not be read."),
         ("Good", "Fine"),
+    ]
+    assert [row.text for row in modules.waiting()] == [
+        "What bad has for you could not be read.",
+        "A draft",
     ]
     assert [signal.key for signal in modules.signals()] == ["good.a"]
     assert modules.recall("tea", private=True) == ["tea True"]

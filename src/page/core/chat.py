@@ -540,6 +540,9 @@ class Chat:
                 arguments["private"] = turn.private or arguments.get("private") is True
             if tool.private or arguments.get("private") is True:
                 self._make_private(turn)
+            if "said" in tool.input_model.model_fields:
+                # The owner's own words, not what a model makes of them.
+                arguments["said"] = None if turn.private else turn.text
             if "request_key" in tool.input_model.model_fields:
                 arguments["request_key"] = _request_key(turn, call)
             result = self._runner.run(call.name, arguments, approved=approved)

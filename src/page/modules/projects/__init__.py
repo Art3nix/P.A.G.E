@@ -18,7 +18,7 @@ def register(registry: Registry, web: WebReader | None = None) -> None:
         "projects with files, and agents that research, plan and write",
         "project projects agent agents research investigate analyse analyze "
         "report document draft plan business file files write review role "
-        "compare find team goal",
+        "compare find team goal playbook playbooks",
     )
     context = registry.context
     store = SqliteProjects(context.database)
@@ -37,4 +37,5 @@ def register(registry: Registry, web: WebReader | None = None) -> None:
         {"draft": "an agent has finished a draft", "goal": "a team of agents is done with a goal"},
     )
     registry.add_tile(service.tile)
+    registry.add_waiting(service.waiting)
     registry.set_panel(folder / "panel.js")

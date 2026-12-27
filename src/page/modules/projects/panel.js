@@ -44,7 +44,23 @@ export function mount(root, page) {
       </form>
       <h3>Agents</h3>
       <ul class="list" data-part="tasks"></ul>
-    </div>`;
+    </div>
+    <details data-part="playbooks">
+      <summary>Playbooks</summary>
+      <p class="muted">Write down once how you want a kind of work done. Agents follow it in every project.</p>
+      <ul class="list" data-part="shelf"></ul>
+      <form data-part="write">
+        <div class="row">
+          <label class="grow">Name <input name="playbook" maxlength="60" required autocomplete="off"
+            placeholder="business plan"></label>
+          <label class="grow">For which work <input name="purpose" maxlength="150" required
+            autocomplete="off"></label>
+        </div>
+        <label>How to do it <textarea name="text" minlength="10" maxlength="4000" rows="6"
+          required></textarea></label>
+        <button>Save playbook</button>
+      </form>
+    </details>`;
   const part = (name) => root.querySelector(`[data-part="${name}"]`);
   let current = null; // The name of the chosen project.
   let reading = null; // The file that is open.
@@ -67,6 +83,27 @@ export function mount(root, page) {
     part("roles").replaceChildren(
       ...found.roles.map((role) => new Option(role.description.slice(0, 80), role.name)));
     askAboutRole();
+  }
+
+  async function loadPlaybooks() {
+    const { playbooks } = await page.run("projects_playbooks", {});
+    part("shelf").replaceChildren(
+      ...(playbooks.length ? playbooks.map(playbookRow) : [none("No playbooks yet.")]));
+  }
+
+  function playbookRow(playbook) {
+    const edit = button("Edit", () => {
+      const fields = part("write").elements;
+      fields.playbook.value = playbook.name;
+      fields.purpose.value = playbook.purpose;
+      fields.text.value = playbook.text;
+      fields.text.focus();
+    });
+    const remove = button("Delete", async () => {
+      await act("projects_delete_playbook", { playbook: playbook.name });
+      loadPlaybooks().catch(page.fail);
+    });
+    return row(playbook.name, playbook.purpose, edit, remove);
   }
 
   function button(text, action) {
@@ -197,6 +234,17 @@ export function mount(root, page) {
       loadRoles().catch(page.fail);
     }
   });
+  part("write").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.target;
+    const { playbook, purpose, text } = form.elements;
+    const input = { playbook: playbook.value, purpose: purpose.value, text: text.value };
+    if (await act("projects_save_playbook", input)) {
+      form.reset();
+      loadPlaybooks().catch(page.fail);
+    }
+  });
+  part("playbooks").addEventListener("toggle", () => loadPlaybooks().catch(page.fail));
   part("delegate").elements.agent.addEventListener("input", askAboutRole);
   part("upload").addEventListener("change", async (event) => {
     const chosen = [...event.target.files];

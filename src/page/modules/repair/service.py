@@ -201,9 +201,18 @@ class RepairService:
                 if self._can_draft and item.status in {Status.OPEN, Status.FAILED}
                 else None,
             )
-            for item in self._open()[:_SHOWN]
+            for item in self._open()
+            if item.status is not Status.DRAFTED
         ]
-        return Tile("Repairs", rows)
+        return Tile("Repairs", rows[:_SHOWN])
+
+    def waiting(self) -> list[Row]:
+        """The drafted fixes that the owner has not reviewed yet."""
+        return [
+            Row(item.title, f"Issue {item.id}: a drafted fix to review")
+            for item in self._open()
+            if item.status is Status.DRAFTED
+        ]
 
     def _open(self) -> Sequence[Issue]:
         found = [
@@ -238,6 +247,4 @@ def _is_ripe(issue: Issue) -> bool:
 def _state(issue: Issue) -> str:
     if issue.status is Status.OPEN:
         return f"{issue.count}x" if issue.count > 1 else "new"
-    return {Status.DRAFTED: "review", Status.FAILED: "no draft"}.get(
-        issue.status, issue.status.value
-    )
+    return "no draft" if issue.status is Status.FAILED else issue.status.value

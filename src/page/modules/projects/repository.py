@@ -14,6 +14,7 @@ from page.modules.projects.models import (
     GoalStatus,
     GoalTask,
     GoalView,
+    Playbook,
     Project,
     ProjectFile,
     ProjectSummary,
@@ -184,6 +185,29 @@ class SqliteProjects:
     def delete_role(self, name: str) -> None:
         with self._database.write() as connection:
             connection.execute("DELETE FROM projects_roles WHERE name = ?", (name,))
+
+    # Playbooks
+
+    def playbooks(self) -> list[Playbook]:
+        with self._database.read() as connection:
+            rows = connection.execute(
+                "SELECT name, purpose, text FROM projects_playbooks ORDER BY name"
+            )
+            return [Playbook(**dict(row)) for row in rows]
+
+    def save_playbook(self, playbook: Playbook, now: datetime) -> None:
+        with self._database.write() as connection:
+            connection.execute(
+                "INSERT INTO projects_playbooks (name, purpose, text, updated_at)"
+                " VALUES (?, ?, ?, ?) ON CONFLICT (name) DO UPDATE SET"
+                " purpose = excluded.purpose, text = excluded.text,"
+                " updated_at = excluded.updated_at",
+                (playbook.name, playbook.purpose, playbook.text, to_storage(now)),
+            )
+
+    def delete_playbook(self, name: str) -> None:
+        with self._database.write() as connection:
+            connection.execute("DELETE FROM projects_playbooks WHERE name = ?", (name,))
 
     # Tasks
 
