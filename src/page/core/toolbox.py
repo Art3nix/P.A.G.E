@@ -188,7 +188,8 @@ def _described(tool: Tool[BaseModel]) -> ToolSpec:
     properties = schema.get("properties")
     if isinstance(properties, dict):
         # Ours to fill in, not the model's.
-        properties.pop("request_key", None)  # pyright: ignore[reportUnknownMemberType]
+        for name in ("request_key", "said"):
+            properties.pop(name, None)  # pyright: ignore[reportUnknownMemberType]
     return ToolSpec(tool.name, text, schema)
 
 

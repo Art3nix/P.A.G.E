@@ -9,13 +9,14 @@ from typing import Protocol
 
 from page.core.errors import PageError
 from page.core.ports import Clock
-from page.core.registry import Row, Signal, Tile
+from page.core.registry import Button, Row, Signal, Tile
 from page.modules.projects.agents import BUILT_IN_ROLES
 from page.modules.projects.models import (
     AddRole,
     ArchiveProject,
     ChosenFile,
     ChosenGoal,
+    ChosenPlaybook,
     ChosenProject,
     ChosenRole,
     ChosenTask,
@@ -28,6 +29,8 @@ from page.modules.projects.models import (
     GoalStatus,
     GoalView,
     NoInput,
+    Playbook,
+    PlaybookList,
     Project,
     ProjectDetails,
     ProjectFile,
@@ -40,6 +43,7 @@ from page.modules.projects.models import (
     Role,
     RoleList,
     SaveFile,
+    SavePlaybook,
     TaskList,
     TaskView,
 )
@@ -47,6 +51,8 @@ from page.modules.projects.models import (
 MOST_OPEN_TASKS = 10
 """How many tasks may wait, so that a confused model cannot keep the agents busy for days."""
 MOST_ROLES = 50
+MOST_PLAYBOOKS = 30
+"""Every playbook costs a line in every task, so there is a limit."""
 MOST_OPEN_GOALS = 3
 FORGOTTEN_AFTER = timedelta(days=2)
 """From here on, a draft that nobody has read is worth a word."""
@@ -107,6 +113,14 @@ class Store(Protocol):
         ...
 
     def delete_role(self, name: str) -> None: ...
+
+    def playbooks(self) -> list[Playbook]: ...
+
+    def save_playbook(self, playbook: Playbook, now: datetime) -> None:
+        """Also replaces one of the same name."""
+        ...
+
+    def delete_playbook(self, name: str) -> None: ...
 
     def add_task(
         self,
@@ -358,6 +372,46 @@ class ProjectService:
             raise PageError("projects_role_unknown", f"You have added no role {request.role}.")
         return f"Delete the role “{role.name}”: {role.description}"
 
+    def playbooks(self, request: NoInput) -> PlaybookList:
+        del request
+        return PlaybookList(playbooks=self._store.playbooks())
+
+    def read_playbook(self, request: ChosenPlaybook) -> Playbook:
+        found = self._playbook(request.playbook)
+        if found is None:
+            names = ", ".join(item.name for item in self._store.playbooks()) or "none yet"
+            raise PageError(
+                "projects_playbook_unknown",
+                f"There is no playbook {request.playbook}. There are: {names}.",
+            )
+        return found
+
+    def save_playbook(self, request: SavePlaybook) -> Playbook:
+        """Write down how a kind of work is done. The same name replaces the old text."""
+        self._check_playbook(request)
+        playbook = Playbook(name=request.playbook, purpose=request.purpose, text=request.text)
+        self._store.save_playbook(playbook, self._clock.now())
+        return playbook
+
+    def describe_save_playbook(self, request: SavePlaybook) -> str:
+        self._check_playbook(request)
+        old = self._playbook(request.playbook)
+        start = "Save the new playbook" if old is None else "Replace the text of the playbook"
+        lost = "" if old is None else " The old text is lost."
+        return (
+            f"{start} “{request.playbook}”, for {request.purpose}. Agents will follow it.{lost}"
+            f"\n\n{request.text}"
+        )
+
+    def delete_playbook(self, request: ChosenPlaybook) -> Deleted:
+        """Delete a playbook. Deleting it again is fine."""
+        self._store.delete_playbook(request.playbook)
+        return Deleted(deleted=request.playbook)
+
+    def describe_delete_playbook(self, request: ChosenPlaybook) -> str:
+        found = self.read_playbook(request)
+        return f"Delete the playbook “{found.name}”. This cannot be undone.\n\n{found.text}"
+
     def agents(self, request: NoInput) -> TaskList:
         """The latest tasks of all projects, newest first, and the goals that teams work on."""
         del request
@@ -418,7 +472,7 @@ class ProjectService:
         ]
 
     def tile(self) -> Tile:
-        """What the agents do now, and which drafts are ready."""
+        """What the agents do now."""
         rows = [
             Row(
                 f"{task.agent.capitalize()} in {task.project}",
@@ -437,14 +491,45 @@ class ProjectService:
             )
             for goal in self._store.goal_views(MOST_OPEN_GOALS, working=True)
         ]
-        rows += [Row(line) for line in self.briefing()]
         return Tile("Agents", rows or [Row("All agents are free")])
+
+    def waiting(self) -> list[Row]:
+        """The drafts that the owner has not accepted yet, the oldest first."""
+        drafts = [
+            (file, project)
+            for project in self._store.projects()
+            if not project.archived
+            for file in self._store.file_list(project.id)
+            if file.draft
+        ]
+        drafts.sort(key=lambda draft: draft[0].updated_at)
+        return [
+            Row(
+                file.name,
+                f"A draft in {project.name}",
+                button=Button(
+                    "Keep", "projects_keep_file", {"project": project.name, "file": file.name}
+                ),
+            )
+            for file, project in drafts
+        ]
 
     # Helpers
 
     def _require_model(self) -> None:
         if not self._can_delegate:
             raise PageError("projects_no_model", "Agents need a model, and none is set up.")
+
+    def _playbook(self, name: str) -> Playbook | None:
+        return next((item for item in self._store.playbooks() if item.name == name), None)
+
+    def _check_playbook(self, request: SavePlaybook) -> None:
+        _refuse_private(request.private)
+        others = [item for item in self._store.playbooks() if item.name != request.playbook]
+        if len(others) >= MOST_PLAYBOOKS:
+            raise PageError(
+                "projects_too_many_playbooks", f"There are {MOST_PLAYBOOKS} playbooks already."
+            )
 
     def _goal(self, goal_id: int) -> GoalView:
         goal = self._store.goal_view(goal_id)

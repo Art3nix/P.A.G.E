@@ -1,11 +1,17 @@
 """The memory tools, and the sentences that run them without a model."""
 
-from page.core.phrases import Phrase
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from page.core.clock import to_local
+from page.core.phrases import Phrase, Text
 from page.core.registry import Access, Registry, Tool
 from page.modules.memory.models import (
     ChosenFact,
     FindFacts,
     NoInput,
+    Origin,
+    OriginList,
     ReadTopic,
     SaveFact,
     TopicList,
@@ -15,6 +21,11 @@ from page.modules.memory.service import MemoryService
 
 
 def add_tools(registry: Registry, service: MemoryService) -> None:
+    zone = registry.context.settings.zone
+
+    def explained(found: OriginList) -> str:
+        return _origins(found, zone)
+
     add, read, approve = Access.ADD, Access.READ, Access.NEEDS_APPROVAL
     registry.add_tool(
         Tool(
@@ -32,7 +43,7 @@ def add_tools(registry: Registry, service: MemoryService) -> None:
     registry.add_tool(
         Tool(
             "memory_save_personal",
-            "Remember something personal: health, money, other people, feelings.",
+            "Remember something personal. Only for health, money, other people and feelings.",
             approve,
             SaveFact,
             service.save_personal,
@@ -57,6 +68,17 @@ def add_tools(registry: Registry, service: MemoryService) -> None:
     )
     registry.add_tool(
         Tool("memory_find", "Search the memory by words.", read, FindFacts, service.find)
+    )
+    registry.add_tool(
+        Tool(
+            "memory_origin",
+            "Say how P.A.G.E knows a fact about the owner: when they said it, in which words, and"
+            " what was true before.",
+            read,
+            FindFacts,
+            service.origins,
+            private=True,
+        )
     )
     registry.add_tool(
         Tool("memory_undo", "Take back what was remembered last.", add, NoInput, service.undo)
@@ -90,6 +112,19 @@ def add_tools(registry: Registry, service: MemoryService) -> None:
     )
     registry.add_phrase(
         Phrase(
+            "memory_origin",
+            (
+                "how do you know [that] I {words}",
+                "when did I tell you [that] I {words}",
+                "when did I tell you about {words}",
+            ),
+            explained,
+            "how do you know that I like tea",
+            {"words": Text()},
+        )
+    )
+    registry.add_phrase(
+        Phrase(
             "memory_undo",
             ("(forget|undo) (that|the last (memory|fact))", "don't remember that"),
             _undone,
@@ -106,6 +141,23 @@ def _index(found: TopicList) -> str:
     if found.private_topics:
         lines.append(f"- {found.private_topics} more, only for private conversations")
     return "\n".join(["I keep notes on:", *lines]) if lines else "Nothing yet."
+
+
+def _origins(found: OriginList, zone: ZoneInfo) -> str:
+    if not found.origins:
+        return "I remember nothing about that."
+    return "\n".join(_origin(item, zone) for item in found.origins)
+
+
+def _origin(item: Origin, zone: ZoneInfo) -> str:
+    def day(moment: datetime) -> str:
+        return f"{to_local(moment, zone):%-d %B %Y}"
+
+    text = f"{item.fact.text} I noted that on {day(item.fact.created_at)}"
+    text += f", when you said: “{item.said}”" if item.said else "."
+    for old in item.earlier:
+        text += f" Before, from {day(old.created_at)}: {old.text}"
+    return text
 
 
 def _undone(result: Undone) -> str:

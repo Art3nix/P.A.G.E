@@ -39,4 +39,5 @@ def register(registry: Registry, code: OwnCode) -> None:
     registry.add_recall(service.collect_quietly)
     registry.add_section("Repairs", service.briefing)
     registry.add_tile(service.tile)
+    registry.add_waiting(service.waiting)
     registry.set_panel(folder / "panel.js")

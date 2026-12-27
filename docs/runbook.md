@@ -167,7 +167,8 @@ them, and "pause schedule 2" and "resume schedule 2" do what they say.
 ## Memory
 
 It remembers everyday things by itself and shows them on the dashboard for a day, with an Undo button.
-"Forget that" takes back the last one. To read all of it, run `page memory export /path/to/new/folder`.
+"Forget that" takes back the last one. When something changes, just say so: the new fact takes the place of
+the old one. "How do you know that I like tea" says when you said it, and what was true before. To read all of it, run `page memory export /path/to/new/folder`.
 
 ## Answer from your files
 
@@ -317,6 +318,10 @@ a search go to Tavily.
 
 For a role that is not there, describe it: "let a tax adviser who knows small companies look at this".
 "Which roles are there" lists them.
+
+To say once how you want a kind of work done, write a playbook: under Playbooks on the Projects card, or in
+the chat, "save a playbook for business plans: start with the numbers, one page at most". Name it like the
+work, because an agent gets it by itself when its task contains that name. "Show my playbooks" lists them.
 
 Agents share the models with the chat, and take at most half of the free cloud quota of a day. With a
 local model, the chat is slower while one works. A private conversation cannot hand anything over.

@@ -588,8 +588,9 @@ def test_typed_sentences(workshop: Open) -> None:
     assert "You review it" in shop.instant.answer("fix issue 1").text
     shop.work()
     assert SHOP in shop.instant.answer("show issue 1").text
-    [tile] = shop.modules.tiles()
-    assert tile.rows[0].value == "review"
+    assert shop.modules.tiles() == []
+    [row] = shop.modules.waiting()
+    assert (row.text, row.detail) == ("read recipes aloud", "Issue 1: a drafted fix to review")
     assert shop.modules.sections()[0].lines == [
         "A draft is ready for review: 1. read recipes aloud"
     ]

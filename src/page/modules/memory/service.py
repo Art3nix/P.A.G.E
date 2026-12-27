@@ -5,6 +5,10 @@ and goes to the model with every question. The facts of a topic are read only wh
 because the model opens the topic, or because their words fit the question. So the memory can grow
 without making every question longer.
 
+A fact that is no longer true is replaced, not deleted: only the new one is used, and the old one is
+kept to tell what was true before. Saving something that sounds like an older fact asks the model
+which of the two it is.
+
 Everyday facts are saved at once and can be undone. Personal ones need the owner's approval, and
 cloud models never get them.
 """
@@ -25,6 +29,8 @@ from page.modules.memory.models import (
     FactList,
     FindFacts,
     NoInput,
+    Origin,
+    OriginList,
     ReadTopic,
     SaveFact,
     Topic,
@@ -37,6 +43,11 @@ MOST_TOPICS = 40
 """Every topic costs a line in every question, so there is a limit."""
 MOST_RECALLED = 5
 _LONGEST_RECALL = 1200
+_LONGEST_QUOTE = 300
+_MOST_ORIGINS = 3
+_SAME_THING = 0.5
+"""The share of words that two facts have in common if they are probably about the same thing."""
+_IN_MANY_FACTS = stems("owner user prefers likes wants uses")
 _SHOWN_ROWS = 4
 # A net under the model's own judgement, not a replacement for it.
 _PERSONAL = re.compile(
@@ -54,15 +65,23 @@ class Facts(Protocol):
 
     def save(
         self, request: SaveFact, description: str, now: datetime, *, private: bool
-    ) -> Fact: ...
+    ) -> Fact | None:
+        """None if the fact that it should replace is not in use."""
+        ...
 
     def all(self) -> list[Fact]:
         """Every fact in use, oldest first."""
         ...
 
-    def undo(self, fact_id: int, now: datetime) -> None: ...
+    def origin(self, fact: Fact) -> Origin: ...
 
-    def delete(self, fact_id: int) -> None: ...
+    def undo(self, fact_id: int, now: datetime) -> None:
+        """Also brings back what it replaced."""
+        ...
+
+    def delete(self, fact_id: int) -> None:
+        """Also deletes what it replaced."""
+        ...
 
 
 class MemoryService:
@@ -83,8 +102,10 @@ class MemoryService:
         return self._save(request, private=True)
 
     def describe_personal(self, request: SaveFact) -> str:
+        old = self._replaced(request)
+        instead = f"It replaces “{old.text}” " if old else ""
         return (
-            f"Remember this under “{request.topic}”: “{request.text}” "
+            f"Remember this under “{request.topic}”: “{request.text}” {instead}"
             "Only a model on your own hardware will get to see it."
         )
 
@@ -103,6 +124,11 @@ class MemoryService:
     def find(self, request: FindFacts) -> FactList:
         found = _matching(request.words, [fact for fact in self._facts.all() if not fact.private])
         return FactList(facts=found)
+
+    def origins(self, request: FindFacts) -> OriginList:
+        """When the owner said something, in which words, and what was true before."""
+        found = _matching(request.words, self._facts.all())[:_MOST_ORIGINS]
+        return OriginList(origins=[self._facts.origin(fact) for fact in found])
 
     def undo(self, request: NoInput) -> Undone:
         """Take back what was remembered last, if that was not long ago."""
@@ -134,7 +160,8 @@ class MemoryService:
         fact = self._get(request.fact_id)
         if fact is None:
             raise PageError("memory_unknown", f"There is no fact {request.fact_id}.")
-        return f"Forget this about “{fact.topic}”: “{fact.text}” This cannot be undone."
+        older = " What was true before goes with it." if self._facts.origin(fact).earlier else ""
+        return f"Forget this about “{fact.topic}”: “{fact.text}”{older} This cannot be undone."
 
     def recall(self, question: str, private: bool) -> str:
         """The index, and the facts whose words fit the question."""
@@ -155,7 +182,7 @@ class MemoryService:
             )
         fitting = _matching(question, facts)[:MOST_RECALLED]
         if fitting:
-            text = "\n".join(f"- {fact.topic}: {fact.text}" for fact in fitting)
+            text = "\n".join(f"- {fact.topic}: {fact.text} (fact {fact.id})" for fact in fitting)
             parts.append(f"From your memory, perhaps useful now:\n{text[:_LONGEST_RECALL]}")
         return "\n\n".join(parts)
 
@@ -168,7 +195,7 @@ class MemoryService:
         rows = [
             Row(
                 fact.text,
-                fact.topic,
+                self._detail(fact),
                 button=Button("Undo", "memory_undo_one", {"fact_id": fact.id}),
             )
             for fact in recent[:_SHOWN_ROWS]
@@ -190,7 +217,45 @@ class MemoryService:
         files["INDEX.md"] = "\n".join([*index, ""])
         return files
 
+    def _detail(self, fact: Fact) -> str:
+        earlier = self._facts.origin(fact).earlier
+        return f"{fact.topic}, instead of: {earlier[0].text}" if earlier else fact.topic
+
+    def _replaced(self, request: SaveFact) -> Fact | None:
+        """The fact that this one replaces. Refuses if the model has to say first which it is."""
+        # What stays hidden from the model must not show in an error either.
+        visible = [fact for fact in self._facts.all() if request.private or not fact.private]
+        if request.replaces:
+            old = next((fact for fact in visible if fact.id == request.replaces), None)
+            if old is None:
+                raise PageError("memory_unknown", f"There is no fact {request.replaces}.")
+            if old.topic != request.topic:
+                raise PageError(
+                    "memory_other_topic", f"Fact {old.id} is about {old.topic}: “{old.text}”"
+                )
+            return old
+        if request.replaces is None:
+            for fact in reversed(visible):
+                if fact.topic == request.topic and _about_the_same(fact.text, request.text):
+                    raise PageError(
+                        "memory_similar",
+                        f"Nothing is saved yet. Fact {fact.id} says: “{fact.text}” Call this"
+                        f" again with replaces={fact.id} if that is no longer true, or with"
+                        " replaces=0 if both are true.",
+                    )
+        return None
+
     def _save(self, request: SaveFact, *, private: bool) -> Fact:
+        for fact in self._facts.all():
+            if (fact.topic, fact.private) == (request.topic, private) and _same_words(
+                fact.text, request.text
+            ):
+                return fact
+        self._replaced(request)
+        said = request.said
+        if private or request.private or not said or _PERSONAL.search(said):
+            said = None
+        request = request.model_copy(update={"said": said and said[:_LONGEST_QUOTE]})
         topics = {topic.name: topic for topic in self._facts.topics()}
         known = topics.get(request.topic)
         if known is None:
@@ -201,16 +266,17 @@ class MemoryService:
                     f" {', '.join(name for name, topic in topics.items() if topic.facts)}.",
                 )
             if not request.when_to_look:
-                raise PageError(
-                    "memory_no_description",
-                    f"“{request.topic}” is a new topic. Say in when_to_look when it is worth"
-                    " reading, or use a topic from the index.",
-                )
-            if private or _PERSONAL.search(request.when_to_look):
+                # Small models often forget it. The name of the topic says enough.
+                about = f"anything about {request.topic}"
+                request = request.model_copy(update={"when_to_look": about})
+            if private or _PERSONAL.search(f"{request.topic} {request.when_to_look}"):
                 # The line in the index goes to every model, so it must not give anything away.
                 request = request.model_copy(update={"when_to_look": ""})
         description = known.description if known else request.when_to_look
-        return self._facts.save(request, description, self._clock.now(), private=private)
+        saved = self._facts.save(request, description, self._clock.now(), private=private)
+        if saved is None:
+            raise PageError("memory_unknown", f"There is no fact {request.replaces}.")
+        return saved
 
     def _read(self, request: ReadTopic, *, private: bool) -> FactList:
         if request.topic not in {topic.name for topic in self._facts.topics()}:
@@ -221,6 +287,17 @@ class MemoryService:
 
     def _get(self, fact_id: int) -> Fact | None:
         return next((fact for fact in self._facts.all() if fact.id == fact_id), None)
+
+
+def _same_words(one: str, other: str) -> bool:
+    return one.casefold().rstrip(" .") == other.casefold().rstrip(" .")
+
+
+def _about_the_same(one: str, other: str) -> bool:
+    """Whether one fact may be a newer version of the other."""
+    first, second = stems(one) - _IN_MANY_FACTS, stems(other) - _IN_MANY_FACTS
+    shorter = min(len(first), len(second))
+    return shorter > 0 and len(first & second) / shorter >= _SAME_THING
 
 
 def _matching(text: str, facts: Sequence[Fact]) -> list[Fact]:

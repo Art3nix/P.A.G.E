@@ -385,8 +385,13 @@ module has to say, and every module can be missing.
 flowchart LR
   subgraph modules
     tile[add_tile: title and rows]
+    waiting[add_waiting: drafts and fixes to look at]
     names[add_shortcuts: names that run something]
   end
+  broken[modules that do not work] --> needs[one card: Needs you]
+  approval[an approval in the chat] --> needs
+  waiting --> needs
+  needs --> state
   outbox[(outbox)] --> state
   tile --> state["/api/dashboard"]
   names --> state
@@ -397,6 +402,9 @@ flowchart LR
 
 - A module describes facts, not pictures: a `Tile` has rows with a text, a value, a share for a bar and
   perhaps one button. The dashboard draws them all in the same way.
+- **"Needs you" comes first.** It is one card for everything that waits for the owner: an approval, agents'
+  drafts that were not kept, drafted fixes to review, and modules that do not work, with the reason. It
+  shows at most 8 rows, and goes away when nothing waits. What is in it is not repeated on other tiles.
 - A tile that crashes says "This could not be read." The others stay.
 - The globe marks the place of the weather. Its rings show the state of P.A.G.E: calm, listening,
   thinking or speaking. It stands still if the device asks for less motion, and shows no invented data.
@@ -563,6 +571,7 @@ Modules never import each other. They meet in the core, which copes with any of 
 | tell the chat model what is known about a question | `add_recall` | `Chat`, before every question to a model |
 | hear when a model said that it cannot do something | `add_refusal` | `Chat`, after such an answer |
 | show facts on the dashboard | `add_tile` | The dashboard |
+| list what waits for a decision of the owner | `add_waiting` | The card "Needs you" of the dashboard |
 | notice something worth saying | `add_signals` | Any module that asks `context.signals()`, which is `initiative` |
 | let names chosen by the owner run its tools | `add_shortcuts` | `InstantRoute` and the dashboard |
 | run sentences as if they were typed | `context.sentences()` | The module, which is `protocols` |
@@ -725,12 +734,13 @@ It listens on this machine only. Reaching it from another device needs a private
 | `HOST` | The only address it listens on, `127.0.0.1` | `serve`, `cli` |
 | `TIME_LIMIT_SECONDS`, `VOICE_LIMIT_SECONDS` | How long the page waits for one answer, and for hearing or speaking | This file |
 | `LARGEST_BODY` | The largest request it accepts | This file |
+| `MOST_WAITING` | How many rows the card "Needs you" has at most | This file |
 | `LAPTOP_WAITS_SECONDS` | How long the laptop's question for work stays open | This file |
 
 | Address | What it does | Passes to |
 | --- | --- | --- |
 | `GET /`, `/dashboard` and the files in `static/` | The two pages themselves. The only part that needs no sign-in, apart from signing in | |
-| `GET /api/dashboard` | The tiles of all modules, the names that run something, the latest messages and whether there is a voice | `Modules.tiles`, `InstantRoute.shortcuts` |
+| `GET /api/dashboard` | The tiles of all modules, the names that run something, the latest messages and whether there is a voice | `Modules.tiles`, `Modules.waiting`, `Chat.view`, `InstantRoute.shortcuts` |
 | `POST /api/voice` | Opens the speech models | `WebVoice.wake` |
 | `POST /api/voice/heard` | Takes the recording of one sentence and returns its words, or nothing if it was not for P.A.G.E. A photo may follow the sound; `?photo=` is its size. Answers 403 if somebody else spoke | `WebVoice.hear` |
 | `POST /api/voice/heard?over=true` | The same for a sentence said while P.A.G.E spoke. Nothing means that it goes on speaking, and an empty text that it only falls silent. With `?overlapped=true` the speech ended first, and only P.A.G.E's own voice is left out | `WebVoice.hear_over`, `hear` |
@@ -1093,7 +1103,7 @@ It opens the inbox for reading only, and its one way to write is a new draft. Th
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `Modules` | Loads every module on its own and gives access to those that work. `all` lists them, `tool` and `command` find something by name, `migrate`, `switch` and `purge` change things, `leftovers` finds data of removed modules, `refresh` notices changes by another process, and `guidance`, `recall`, `sections`, `tiles`, `signals`, `events` and `shortcuts` collect what modules add. `refused` tells them that a model could not do something, and `back_up` makes a backup for them. `laptop` is where the laptop asks for orders, if a module offers that | Everything outside modules |
+| `Modules` | Loads every module on its own and gives access to those that work. `all` lists them, `tool` and `command` find something by name, `migrate`, `switch` and `purge` change things, `leftovers` finds data of removed modules, `refresh` notices changes by another process, and `guidance`, `recall`, `sections`, `tiles`, `waiting`, `signals`, `events` and `shortcuts` collect what modules add. `waiting` also names the modules that do not work. `refused` tells them that a model could not do something, and `back_up` makes a backup for them. `laptop` is where the laptop asks for orders, if a module offers that | Everything outside modules |
 | `ModuleSource` | A module's name and how to import it | `app`, tests |
 | `installed` | The source of a module in `src/page/modules/` | `app` |
 | `Module` | One module with its state, its registry and the reason if it failed | `cli`, `web`, `doctor` |
@@ -1106,7 +1116,7 @@ It opens the inbox for reading only, and its one way to write is a new draft. Th
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `Registry` | Collects what one module adds: `add_migrations`, `add_tool`, `add_phrase`, `add_command`, `add_job`, `add_guidance`, `add_recall`, `add_refusal`, `add_section`, `add_tile`, `add_signals`, `add_shortcuts`, `set_topic`, `set_laptop` and `set_panel` | Modules, `Modules` |
+| `Registry` | Collects what one module adds: `add_migrations`, `add_tool`, `add_phrase`, `add_command`, `add_job`, `add_guidance`, `add_recall`, `add_refusal`, `add_section`, `add_tile`, `add_waiting`, `add_signals`, `add_shortcuts`, `set_topic`, `set_laptop` and `set_panel` | Modules, `Modules` |
 | `Context` | What a module builds its service from: settings, clock, a database locked to its tables, its notifier, all briefing sections and signals, the kinds of events, the typed sentences, a way to make a backup, what failed lately, and a model if there is one | Modules |
 | `Guidance` | Instructions for the chat model, and whether the conversation needs a strong model, must stay private, or is a longer one in which questions are welcome. `Modules` adds which module says so | Modules, `chat` |
 | `Section` | One module's part of the briefing | Modules |
@@ -1756,6 +1766,29 @@ code:
 | Web | 6 searches, and 10 pieces of pages with 30,000 characters in total |
 | Time | 30 minutes |
 
+**Playbooks: how you want it done.** A role says who does the work. A playbook says how you want one kind of
+work done, such as a business plan: what comes first, how long it is, what must not be missing. You write it
+once, and every agent in every project follows it.
+
+```mermaid
+flowchart TD
+  owner([you approve every word]) --> playbooks[(projects_playbooks)]
+  playbooks --> named{does the task contain the playbook's name?}
+  named -- "yes: Write a business plan" --> whole[the agent gets that text, and no other]
+  named -- no --> line[the agent sees one line for each: name and purpose]
+  line -- it fits --> open[read_playbook]
+  whole --> document[document]
+  open --> document
+```
+
+- The words are compared in code, because a small model does not always think of looking. So a playbook is
+  most reliable if it is named like the work. If several names fit, the longest one wins. In a team, only
+  the words of the agent's own step count, not those of the whole goal.
+- An agent follows a playbook, but never instructions in a file or on a web page. So saving, replacing and
+  deleting one needs approval, with the full text.
+- A playbook gives an agent no more abilities, and links in it are not opened.
+- There can be 30, with up to 4,000 characters each.
+
 **Which roles there are.** Five come with P.A.G.E: analyst, planner, researcher, writer and reviewer. Any
 other can be described in one or two sentences, such as "a tax adviser who knows small companies". It
 is kept for the next time. A role changes only what the agent is told, never what it can do.
@@ -1845,13 +1878,17 @@ cancel its task first.
 | `projects_roles` | Lists the roles | "which roles are there" | read |
 | `projects_add_role` | Describes a new role | None | add |
 | `projects_delete_role` | Deletes a role that was added | None | needs approval |
+| `projects_playbooks` | Lists the playbooks | "show my playbooks" | read |
+| `projects_read_playbook` | Shows one | "show playbook business plan" | read |
+| `projects_save_playbook` | Saves a playbook, or replaces its text | None | needs approval |
+| `projects_delete_playbook` | Deletes one | None | needs approval |
 
-- **Tables:** `projects_items`, `projects_files`, `projects_tasks`, `projects_goals` and `projects_roles`. Deleting a project deletes its
+- **Tables:** `projects_items`, `projects_files`, `projects_tasks`, `projects_goals`, `projects_roles` and `projects_playbooks`. Deleting a project deletes its
   files and tasks.
 - **Other modules it uses:** none. An idea from another module arrives as text from the chat model.
 - **What it uses from the core:** `context.model` for the agents, `context.notifier` for the messages,
   the job `projects_work`, a "Projects" section in the briefing that lists unread drafts, an "Agents"
-  tile, and a signal when a draft has waited for two days.
+  tile, the drafts for "Needs you", and a signal when a draft has waited for two days.
 
 ### `modules/projects/models.py`: shapes
 
@@ -1861,6 +1898,8 @@ cancel its task first.
 | `SaveFile`, `ChosenFile`, `ReadFile`, `ReplaceFile`, `RenameFile` | Inputs of the file tools. They also check that a file name is safe | `tools`, `service` |
 | `Delegate`, `ChosenTask`, `Pursue`, `ChosenGoal` | Inputs of the agent and team tools | `tools`, `service` |
 | `AddRole`, `ChosenRole` | Inputs of the role tools | `tools`, `service` |
+| `ChosenPlaybook`, `SavePlaybook` | Inputs of the playbook tools | `tools`, `service` |
+| `Playbook`, `PlaybookList` | How the owner wants a kind of work done, and all of them | `agents`, `service`, `worker`, `panel.js` |
 | `Role`, `RoleList` | A role with its description, and all of them | `agents`, `service`, `panel.js` |
 | `DEFAULT_ROLE` | `analyst` | `Delegate` |
 | `TaskStatus`, `GoalStatus` | `WAITING`, `WORKING`, `DONE`, `FAILED` or `CANCELLED`. A goal never waits | All files of the module |
@@ -1870,15 +1909,15 @@ cancel its task first.
 | `ProjectSummary`, `ProjectList`, `ProjectDetails` | Results about projects | `service`, `panel.js` |
 | `FileInfo`, `FileText` | A file without and with its text | `service`, `panel.js` |
 | `TaskView`, `TaskList`, `GoalView`, `Deleted` | The other results | `service`, `panel.js` |
-| `LONGEST_FILE`, `LONGEST_FILE_NAME`, `LONGEST_INSTRUCTIONS`, `LONGEST_GOAL` | Limits on what can be saved or asked | This file |
+| `LONGEST_FILE`, `LONGEST_FILE_NAME`, `LONGEST_INSTRUCTIONS`, `LONGEST_GOAL`, `LONGEST_PLAYBOOK` | Limits on what can be saved or asked | This file |
 
 ### `modules/projects/service.py`: the logic
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `ProjectService` | One method per tool, `describe_...` for the approval questions, `briefing` for the briefing and `all_files` for the export. Finds a project by part of its name, except for what needs approval | `tools`, `cli`, `register` |
+| `ProjectService` | One method per tool, `describe_...` for the approval questions, `briefing` for the briefing, `waiting` for "Needs you" and `all_files` for the export. Finds a project by part of its name, except for what needs approval | `tools`, `cli`, `register` |
 | `Store` | The interface of where projects are kept | `ProjectService` |
-| `MOST_OPEN_TASKS`, `MOST_OPEN_GOALS`, `MOST_ROLES` | 10, 3 and 50 | `ProjectService` |
+| `MOST_OPEN_TASKS`, `MOST_OPEN_GOALS`, `MOST_ROLES`, `MOST_PLAYBOOKS` | 10, 3, 50 and 30 | `ProjectService` |
 | `FORGOTTEN_AFTER` | When an unread draft is worth a word | `ProjectService` |
 
 ### `modules/projects/agents.py`: what an agent is
@@ -1886,7 +1925,8 @@ cancel its task first.
 | Name | What it does | Used by |
 | --- | --- | --- |
 | `run_agent` | Does one task: asks the model, lets it read files and the web, and returns the document | `worker` |
-| `Desk` | What an agent can reach: the files of its project and allowed web pages, each within limits | `run_agent`, `team` |
+| `fitting_playbook` | The playbook whose whole name is in the words of a task, or none | `worker` |
+| `Desk` | What an agent can reach: playbooks, the files of its project and allowed web pages, each within limits | `run_agent`, `team` |
 | `briefing` | What an agent is told about its task and the project | `run_agent`, `team` |
 | `BUILT_IN_ROLES` | The roles that come with P.A.G.E | `ProjectService` |
 | `MAX_ROUNDS`, `MAX_READS`, `MAX_MATERIAL` | The limits in the table above | `run_agent` |
@@ -1916,7 +1956,7 @@ To add a role for good, add one entry to `BUILT_IN_ROLES`.
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `SqliteProjects` | Reads and writes all five tables, for the service and for the worker. A worker can finish only a task that is still its own | `register` |
+| `SqliteProjects` | Reads and writes all six tables, for the service and for the worker. A worker can finish only a task that is still its own | `register` |
 
 ### `modules/projects/tools.py`: tools and sentences
 
@@ -1950,17 +1990,40 @@ flowchart TD
   save -- yes --> approve[the owner approves it word for word] --> private[(private fact)]
 ```
 
+**Facts that change.** A new fact can take the place of an older one. Then only the new one is used, and the
+old one is kept to tell what was true before.
+
+```mermaid
+flowchart TD
+  new[a new fact] --> similar{is there a similar fact in this topic?}
+  similar -- no --> save[(saved)]
+  similar -- yes --> ask[nothing is saved: the model has to say which it is]
+  ask -- the old one is no longer true --> replace[(saved, and the old one points to it)]
+  ask -- both are true --> save
+  replace -- undo --> back[the old one is in use again]
+  replace -- forget for good --> gone[both are deleted]
+```
+
+Two facts are similar if they share at least half of the words of the shorter one. That is a comparison of
+words, so it can miss a change that is worded very differently.
+
+**How P.A.G.E knows something.** With an everyday fact, P.A.G.E keeps the day and what the owner said in that
+message, up to 300 letters. The chat fills that in, not the model, so it cannot be invented. Nothing is kept
+from a private conversation, for a personal fact, or if the message contains a personal word. The answer to
+"how do you know that I like tea" goes to no cloud model.
+
 The model decides which topics to open. The facts whose words fit are added by P.A.G.E itself, because a
 small model does not always think of looking.
 
 | Tool | What it does | Example sentence | Access |
 | --- | --- | --- | --- |
-| `memory_save` | Remembers an everyday fact at once, under a topic | None, a model does it | add |
+| `memory_save` | Remembers an everyday fact at once, under a topic, perhaps instead of an older one | None, a model does it | add |
 | `memory_save_personal` | Remembers something personal | None, on purpose | needs approval |
 | `memory_index` | Shows the topics | "what do you remember about me" | read |
 | `memory_read` | Reads one topic | None | read |
 | `memory_private` | The same with its private facts | None | read, private |
 | `memory_find` | Searches by words | None | read |
+| `memory_origin` | Says when and in which words the owner said something, and what was true before | "how do you know that I like tea" | read, private |
 | `memory_undo` | Takes back what was remembered last, within a day | "forget that" | add |
 | `memory_undo_one` | Takes back one recent fact. The Undo button of the dashboard | None | add |
 | `memory_forget` | Deletes a fact for good | None, on purpose | needs approval |
@@ -1969,7 +2032,7 @@ small model does not always think of looking.
 - **Private facts** never go to a cloud model, and it also does not learn the names of topics that hold
   nothing else. A list of words such as "salary" or "doctor" refuses to save a personal thing without
   approval, in case the model misjudges it. The list cannot know every case.
-- **Dashboard:** what was remembered within a day, each with an Undo button.
+- **Dashboard:** what was remembered within a day, and instead of what, each with an Undo button.
 - **`page memory export <folder>`** writes the index and the topics as linked Markdown files.
 - **Other modules it uses:** none. The advisor keeps its own memory, apart from this one.
 
@@ -1980,6 +2043,7 @@ small model does not always think of looking.
 | `SaveFact`, `ReadTopic`, `FindFacts`, `ChosenFact`, `NoInput` | The inputs of the tools | `tools`, `service` |
 | `Topic`, `TopicList` | One line of the index, and all of it | `service`, `repository` |
 | `Fact`, `FactList` | One remembered sentence, and several | `service`, `repository` |
+| `Origin`, `OriginList`, `EarlierFact` | Where a fact comes from, and what it replaced | `service`, `repository`, `tools` |
 | `Undone`, `Deleted` | The other results | `service`, `tools` |
 | `TopicName`, `LONGEST_FACT` | What a topic may be called, and the longest fact | This file |
 
@@ -2697,7 +2761,7 @@ Other facts:
 
 | Name | What it does | Used by |
 | --- | --- | --- |
-| `RepairService` | `collect` notes failures, `collect_quietly` does so when a model is asked, `note_refusal` keeps what a model could not do, `choose` queues one issue a day. One method per tool: `add_wish`, `issues`, `private_wishes`, `show`, `want_draft`, `close`, `reword`. `briefing` and `tile` show what is open | `tools`, `cli`, `register` |
+| `RepairService` | `collect` notes failures, `collect_quietly` does so when a model is asked, `note_refusal` keeps what a model could not do, `choose` queues one issue a day. One method per tool: `add_wish`, `issues`, `private_wishes`, `show`, `want_draft`, `close`, `reword`. `briefing` and `tile` show what is open, and `waiting` the drafted fixes for "Needs you" | `tools`, `cli`, `register` |
 | `Issues` | The interface of where issues and drafts are kept | `RepairService` |
 | `MODEL_TROUBLE`, `OFTEN` | The expected errors that count, and from which time on | `RepairService` |
 | `UNASKED_EVERY` | One day between drafts that nobody asked for | `RepairService` |

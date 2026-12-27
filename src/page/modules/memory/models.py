@@ -39,8 +39,13 @@ class SaveFact(_Request):
     ] = Field(description="One fact in one sentence that makes sense on its own.")
     when_to_look: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] = Field(
         default="",
-        description="For a new topic: when this topic is worth reading. One line for the index.",
+        description="For a new topic: when it is worth reading.",
     )
+    replaces: int | None = Field(
+        default=None,
+        description="The older fact that this makes untrue, or 0.",
+    )
+    said: str | None = Field(default=None, description="Filled in by P.A.G.E.")
     request_key: str | None = Field(default=None, max_length=100)
     private: _Private = False
 
@@ -78,6 +83,27 @@ class TopicList(BaseModel):
     topics: list[Topic]
     private_topics: int = 0
     """How many more there are that hold only private facts. Their names are private too."""
+
+
+class EarlierFact(BaseModel):
+    """What was true before."""
+
+    text: str
+    created_at: datetime
+
+
+class Origin(BaseModel):
+    """Where a fact comes from."""
+
+    fact: Fact
+    said: str | None
+    """The owner's words, or None if they were not kept."""
+    earlier: list[EarlierFact]
+    """What it replaced, the latest first."""
+
+
+class OriginList(BaseModel):
+    origins: list[Origin]
 
 
 class FactList(BaseModel):

@@ -45,6 +45,7 @@ from page.core.jobs import JobRunner
 from page.core.logging import log_failure, logged_action
 from page.core.modules import Modules, State
 from page.core.ports import LaptopDoor, LaptopReport, Order, OrderResult
+from page.core.registry import Place, Row, Tile
 from page.core.router import Mode, Router
 from page.core.runner import ToolRunner
 from page.core.transcript import StoredTranscript
@@ -58,6 +59,8 @@ VOICE_LIMIT_SECONDS = 60
 LAPTOP_WAITS_SECONDS = 25
 """How long the laptop's question for an order stays open, so that an order arrives at once."""
 _LOOK_FOR_ORDERS_EVERY = 0.5
+MOST_WAITING = 8
+"""How many rows the card "Needs you" has at most."""
 _SIGNED_IN_SECONDS = 90 * 24 * 3600
 _HEADERS = {
     "Content-Security-Policy": (
@@ -223,6 +226,16 @@ def create_app(
     async def state(_: Request) -> Response:
         return await _answer(describe_state)
 
+    def needs_you() -> list[Tile]:
+        """One card with everything that waits for the owner. No card if nothing does."""
+        approval = chat.view().approval
+        rows = [Row("An approval", approval.effect[:200], urgent=True)] if approval else []
+        rows += modules.waiting()
+        if len(rows) > MOST_WAITING:
+            more = len(rows) - MOST_WAITING
+            rows = [*rows[:MOST_WAITING], Row(f"And {more} more")]
+        return [Tile("Needs you", rows, Place.YOU)] if rows else []
+
     async def dashboard(_: Request) -> Response:
         def work() -> object:
             modules.refresh()
@@ -230,7 +243,7 @@ def create_app(
                 "timezone": modules.settings.timezone,
                 "models": describe_models(),
                 "voice": load_speech is not None,
-                "tiles": [asdict(tile) for tile in modules.tiles()],
+                "tiles": [asdict(tile) for tile in (*needs_you(), *modules.tiles())],
                 "shortcuts": [shortcut.name for shortcut in instant.shortcuts()],
                 "examples": instant.examples(),
             }

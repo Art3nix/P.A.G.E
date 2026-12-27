@@ -671,6 +671,75 @@ def test_a_forgotten_draft_is_mentioned(desk: Desk) -> None:
     assert desk.modules.signals() == [silent]
 
 
+def test_drafts_wait_for_the_owner_until_they_are_kept(desk: Desk) -> None:
+    desk.create()
+    desk.delegate()
+    assert desk.modules.waiting() == []
+    desk.work()
+    [row] = desk.modules.waiting()
+    assert (row.text, row.detail) == ("Business plan Tea shop.md", "A draft in Tea shop")
+    assert row.button is not None
+    desk.runner.run(row.button.tool, row.button.input)
+    assert desk.modules.waiting() == []
+
+
+PLAYBOOK: dict[str, Any] = {
+    "playbook": "Business plan",
+    "purpose": "plans for a new business",
+    "text": "Start with the numbers. At most one page.",
+}
+
+
+def test_an_agent_gets_the_playbook_that_its_task_names(desk: Desk, model: FakeModel) -> None:
+    desk.create()
+    desk.run("save_playbook", approved=True, **PLAYBOOK)
+    desk.run(
+        "save_playbook", approved=True, playbook="offer", purpose="offers", text="Name one price."
+    )
+    desk.delegate("Write a business plan")
+    desk.work()
+    [_, task] = model.asked[0]
+    assert task.text.endswith("usual way:\nStart with the numbers. At most one page.")
+    assert "offer" not in task.text
+    assert model.tools[0] == []
+
+
+def test_an_agent_can_open_another_playbook(desk: Desk, model: FakeModel) -> None:
+    desk.create()
+    desk.run("save_playbook", approved=True, **PLAYBOOK)
+    names = ("Business Plan", "missing")
+    opens = tuple(ToolCall("read_playbook", {"playbook": name}) for name in names)
+    model.answers = [Message(Role.MODEL, "", opens), written(PLAN)]
+    desk.delegate("Say whether a tea shop can work")
+    desk.work()
+    assert "- business plan: for plans for a new business" in model.asked[0][1].text
+    results = [json.loads(item.text) for item in model.asked[-1] if item.role is Role.TOOL]
+    assert results[0]["follow_every_point"] == PLAYBOOK["text"]
+    assert "no such playbook" in results[1]["error"]
+
+
+def test_playbooks_are_saved_replaced_and_deleted_only_with_approval(desk: Desk) -> None:
+    with pytest.raises(ApprovalRequiredError, match=r"Save the new playbook .*\n\nStart with"):
+        desk.run("save_playbook", **PLAYBOOK)
+    for _ in range(2):
+        desk.run("save_playbook", approved=True, **PLAYBOOK)
+    changed: dict[str, Any] = {**PLAYBOOK, "text": "Start with the customer."}
+    with pytest.raises(ApprovalRequiredError, match="old text is lost"):
+        desk.run("save_playbook", **changed)
+    desk.run("save_playbook", approved=True, **changed)
+    say = desk.instant.answer
+    assert say("show my playbooks").text == "- business plan: for plans for a new business"
+    assert "Start with the customer." in say("show playbook business plan").text
+    with pytest.raises(PageError, match="private"):
+        desk.run("save_playbook", approved=True, private=True, **PLAYBOOK)
+    with pytest.raises(ApprovalRequiredError, match="cannot be undone"):
+        desk.run("delete_playbook", playbook="business plan")
+    for _ in range(2):
+        desk.run("delete_playbook", approved=True, playbook="business plan")
+    with pytest.raises(PageError, match="none yet"):
+        desk.run("read_playbook", playbook="business plan")
+
+
 def test_a_sentence_hands_work_to_an_agent(desk: Desk) -> None:
     desk.create()
     route = InstantRoute(desk.modules, ToolRunner(desk.modules))
